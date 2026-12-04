@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288">
+
+    <!-- Dark Studio Outer Frame Disc (inside 288dp Android 12+ icon safe zone) -->
+    <path
+        android:fillColor="#141720"
+        android:strokeColor="#2A3142"
+        android:strokeWidth="3"
+        android:pathData="M144,64 A80,80 0 1,1 143.99,64 Z" />
+
+    <!-- Dashed Calibration Ring -->
+    <path
+        android:strokeColor="#5B8DEF"
+        android:strokeAlpha="0.45"
+        android:strokeWidth="2.5"
+        android:pathData="M144,76 A68,68 0 0,1 206,116 M208,166 A68,68 0 0,1 168,208 M120,208 A68,68 0 0,1 80,166 M80,118 A68,68 0 0,1 122,78" />
+
+    <!-- Left Caliper Bracket -->
+    <path
+        android:strokeColor="#94A3B8"
+        android:strokeWidth="4.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M116,108 H100 V180 H116" />
+
+    <!-- Right Caliper Bracket -->
+    <path
+        android:strokeColor="#94A3B8"
+        android:strokeWidth="4.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M172,108 H188 V180 H172" />
+
+    <!-- Vertical Playhead Cut Bar -->
+    <path
+        android:fillColor="#F3F4F6"
+        android:pathData="M122,114 H130 V174 H122 Z" />
+
+    <!-- Precision Cobalt Play Blade -->
+    <path
+        android:fillColor="#5B8DEF"
+        android:pathData="M136,114 L172,144 L136,174 Z" />
+</vector>

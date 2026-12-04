@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cutclip.ai/schemas/composition_blueprint.schema.json",
+  "title": "CompositionBlueprint",
+  "description": "Deterministic Edit Decision List (EDL) + Remotion/FFmpeg rendering instructions shared across AI Director, Director's Deck UI, and 4K Render Cluster.",
+  "type": "object",
+  "required": [
+    "blueprint_id",
+    "project_id",
+    "version",
+    "profile",
+    "canvas",
+    "timeline_segments",
+    "captions",
+    "audio_mix",
+    "platform_packages"
+  ],
+  "properties": {
+    "blueprint_id": { "type": "string" },
+    "project_id": { "type": "string" },
+    "version": { "type": "integer", "minimum": 1 },
+    "profile": {
+      "type": "object",
+      "required": ["category", "pacing_style", "loop_enabled"],
+      "properties": {
+        "category": { "type": "string" },
+        "pacing_style": { "type": "string", "enum": ["viral_fast", "conversational", "beat_synced", "cinematic", "corporate"] },
+        "loop_enabled": { "type": "boolean" },
+        "color_lut": { "type": "string" },
+        "ai_sharpen": { "type": "boolean", "default": true }
+      }
+    },
+    "canvas": {
+      "type": "object",
+      "required": ["aspect_ratio", "width", "height", "fps", "safe_zone"],
+      "properties": {
+        "aspect_ratio": { "type": "string", "enum": ["9:16", "16:9", "4:5"] },
+        "width": { "type": "integer" },
+        "height": { "type": "integer" },
+        "fps": { "type": "integer", "enum": [24, 30, 60] },
+        "safe_zone": {
+          "type": "object",
+          "properties": {
+            "top_pct": { "type": "number" },
+            "bottom_pct": { "type": "number" },
+            "right_pct": { "type": "number" }
+          }
+        }
+      }
+    },
+    "viral_hook": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "source_clip_id": { "type": "string" },
+        "source_start_sec": { "type": "number" },
+        "source_end_sec": { "type": "number" },
+        "hook_text": { "type": "string" },
+        "hook_type": { "type": "string", "enum": ["curiosity", "contrarian", "shock_value", "visual_reveal", "question"] }
+      }
+    },
+    "timeline_segments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["segment_id", "clip_id", "source_start_sec", "source_end_sec", "timeline_start_sec", "timeline_end_sec"],
+        "properties": {
+          "segment_id": { "type": "string" },
+          "clip_id": { "type": "string" },
+          "is_hook": { "type": "boolean", "default": false },
+          "source_start_sec": { "type": "number", "minimum": 0 },
+          "source_end_sec": { "type": "number", "minimum": 0 },
+          "timeline_start_sec": { "type": "number", "minimum": 0 },
+          "timeline_end_sec": { "type": "number", "minimum": 0 },
+          "speed": { "type": "number", "default": 1.0 },
+          "crop_focal_point": {
+            "type": "object",
+            "properties": {
+              "x": { "type": "number", "minimum": 0, "maximum": 1 },
+              "y": { "type": "number", "minimum": 0, "maximum": 1 }
+            }
+          },
+          "zoom_keyframes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "at_sec": { "type": "number" },
+                "scale": { "type": "number" },
+                "easing": { "type": "string", "enum": ["linear", "ease_in_out", "punch"] }
+              }
+            }
+          },
+          "transition_in": {
+            "type": "string",
+            "enum": ["hard_cut", "crossfade_100ms", "whoosh_slide", "flash_beat", "zoom_in"]
+          },
+          "sfx_cue": { "type": ["string", "null"] },
+          "b_roll_overlay": {
+            "type": ["object", "null"],
+            "properties": {
+              "query": { "type": "string" },
+              "asset_uri": { "type": ["string", "null"] },
+              "opacity": { "type": "number" }
+            }
+          },
+          "excluded_by_user": { "type": "boolean", "default": false }
+        }
+      }
+    },
+    "captions": {
+      "type": "object",
+      "required": ["template_id", "words"],
+      "properties": {
+        "template_id": { "type": "string", "enum": ["hormozi_punch", "aesthetic_minimal", "high_contrast_fb", "corporate_clean"] },
+        "font_family": { "type": "string" },
+        "position_y_pct": { "type": "number" },
+        "words": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["word_id", "text", "start_sec", "end_sec"],
+            "properties": {
+              "word_id": { "type": "string" },
+              "text": { "type": "string" },
+              "start_sec": { "type": "number" },
+              "end_sec": { "type": "number" },
+              "emphasis": { "type": "boolean", "default": false },
+              "color_hex": { "type": "string" },
+              "emoji": { "type": ["string", "null"] },
+              "deleted": { "type": "boolean", "default": false }
+            }
+          }
+        }
+      }
+    },
+    "audio_mix": {
+      "type": "object",
+      "required": ["vocal_chain", "bg_music"],
+      "properties": {
+        "vocal_chain": {
+          "type": "object",
+          "properties": {
+            "denoise_model": { "type": "string" },
+            "eq_preset": { "type": "string" },
+            "target_lufs": { "type": "number" },
+            "true_peak_db": { "type": "number" },
+            "gain_db": { "type": "number" }
+          }
+        },
+        "bg_music": {
+          "type": "object",
+          "properties": {
+            "track_id": { "type": ["string", "null"] },
+            "genre": { "type": "string" },
+            "bpm": { "type": ["number", "null"] },
+            "base_volume": { "type": "number" },
+            "ducked_volume": { "type": "number" },
+            "duck_attack_ms": { "type": "integer", "default": 50 },
+            "duck_release_ms": { "type": "integer", "default": 300 }
+          }
+        }
+      }
+    },
+    "platform_packages": {
+      "type": "object",
+      "properties": {
+        "youtube": {
+          "type": "object",
+          "properties": {
+            "title_variants": { "type": "array", "items": { "type": "string" } },
+            "description": { "type": "string" },
+            "tags": { "type": "array", "items": { "type": "string" } },
+            "chapters": { "type": "array", "items": { "type": "object" } },
+            "recommended_post_time": { "type": "string" }
+          }
+        },
+        "instagram": {
+          "type": "object",
+          "properties": {
+            "caption": { "type": "string" },
+            "hashtags": { "type": "array", "items": { "type": "string" } },
+            "cover_frame_sec": { "type": "number" },
+            "recommended_post_time": { "type": "string" }
+          }
+        },
+        "facebook": {
+          "type": "object",
+          "properties": {
+            "caption": { "type": "string" },
+            "silent_first_captions": { "type": "boolean", "default": true },
+            "recommended_post_time": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}

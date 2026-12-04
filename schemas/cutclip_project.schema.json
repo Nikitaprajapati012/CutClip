@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cutclip.ai/schemas/cutclip_project.schema.json",
+  "title": "CutClipProject",
+  "description": "Top-level project state combining raw media assets, AI directing profile, active blueprint, and platform-bifurcated publishing metadata.",
+  "type": "object",
+  "required": [
+    "project_id",
+    "user_id",
+    "title",
+    "category",
+    "status",
+    "quality_preset",
+    "raw_clips",
+    "target_platforms"
+  ],
+  "properties": {
+    "project_id": { "type": "string", "format": "uuid" },
+    "user_id": { "type": "string", "format": "uuid" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "category": {
+      "type": "string",
+      "enum": [
+        "auto_detect",
+        "cooking_food",
+        "mini_vlog",
+        "daily_routine",
+        "grwm_gurwm",
+        "travel",
+        "fashion",
+        "dancing",
+        "corporate_explainer",
+        "long_form"
+      ]
+    },
+    "detected_category": { "type": "string" },
+    "status": {
+      "type": "string",
+      "enum": ["draft", "uploading", "analyzing", "ready_for_review", "rendering", "completed", "failed"]
+    },
+    "edit_mode": {
+      "type": "string",
+      "enum": ["full_auto", "hybrid_auto", "manual"],
+      "default": "hybrid_auto"
+    },
+    "quality_preset": {
+      "type": "string",
+      "enum": ["1080p_30fps", "1080p_60fps", "4k_30fps", "4k_60fps"],
+      "default": "4k_60fps"
+    },
+    "voice_settings": {
+      "type": "object",
+      "properties": {
+        "preserve_original_voice": { "type": "boolean", "default": true },
+        "noise_reduction_strength": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.75 },
+        "de_reverb": { "type": "boolean", "default": true },
+        "target_lufs": { "type": "number", "default": -14.0 },
+        "voiceover_language": { "type": "string", "default": "en" }
+      }
+    },
+    "raw_clips": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["clip_id", "filename", "uri", "duration_sec", "width", "height", "fps"],
+        "properties": {
+          "clip_id": { "type": "string" },
+          "filename": { "type": "string" },
+          "uri": { "type": "string" },
+          "proxy_uri": { "type": "string" },
+          "duration_sec": { "type": "number", "minimum": 0 },
+          "width": { "type": "integer" },
+          "height": { "type": "integer" },
+          "fps": { "type": "number" }
+        }
+      }
+    },
+    "target_platforms": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["youtube_shorts", "youtube_long", "instagram_reels", "facebook_reels", "facebook_watch"]
+      }
+    },
+    "active_blueprint_id": { "type": ["string", "null"] },
+    "created_at": { "type": "string", "format": "date-time" },
+    "updated_at": { "type": "string", "format": "date-time" }
+  }
+}

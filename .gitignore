@@ -1,0 +1,55 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Python / Backend
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.installed.cfg
+*.egg
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+/backend/data/
+
+# Node.js / Web (Next.js)
+node_modules/
+/web/.next/
+/web/out/
+*.tsbuildinfo
+/web/next-env.d.ts
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnp.*
+
+# React Native / Mobile build artifacts (complementing CutClipApp/.gitignore)
+/CutClipApp/ios/Pods/
+/CutClipApp/ios/build/
+/CutClipApp/android/build/
+/CutClipApp/android/app/build/
+/CutClipApp/android/.gradle/
+/CutClipApp/android/.kotlin/
+/CutClipApp/android/app/.cxx/
+/CutClipApp/android/local.properties
+/CutClipApp/vendor/bundle/

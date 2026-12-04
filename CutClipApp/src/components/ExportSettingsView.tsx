@@ -1,0 +1,489 @@
+import React, { useMemo } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  Share,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import {
+  ASPECT_OPTIONS,
+  BITRATE_OPTIONS,
+  CODEC_OPTIONS,
+  FPS_OPTIONS,
+  RESOLUTION_OPTIONS,
+  TARGET_PLATFORM_OPTIONS,
+} from '../data/presets';
+import { CARD_ELEVATION, RADII, SPACING, type ThemePalette } from '../theme/tokens';
+import type {
+  AspectRatioOption,
+  BitrateTier,
+  ExportFps,
+  RenderJob,
+  ResolutionTier,
+  TargetPlatform,
+  VideoCodec,
+} from '../types/cutclip';
+import { GradientButton } from './GradientButton';
+import { StudioIcon } from './StudioIcon';
+
+interface Props {
+  theme: ThemePalette;
+  apiBase: string;
+  hasProject: boolean;
+  resolution: ResolutionTier;
+  onChangeResolution: (r: ResolutionTier) => void;
+  fps: ExportFps;
+  onChangeFps: (f: ExportFps) => void;
+  aspectRatio: AspectRatioOption;
+  onChangeAspectRatio: (a: AspectRatioOption) => void;
+  codec: VideoCodec;
+  onChangeCodec: (c: VideoCodec) => void;
+  bitrateTier: BitrateTier;
+  onChangeBitrateTier: (b: BitrateTier) => void;
+  selectedPlatforms: TargetPlatform[];
+  onTogglePlatform: (p: TargetPlatform) => void;
+  autoSaveGallery: boolean;
+  onToggleAutoSaveGallery: () => void;
+  savingJobId: string | null;
+  savedPaths: Record<string, string>;
+  rendering: boolean;
+  jobs: RenderJob[];
+  onRender: () => void;
+  onRefreshJobs: () => void;
+  onSaveJobToGallery: (job: RenderJob) => void;
+}
+
+export function ExportSettingsView({
+  theme,
+  apiBase,
+  hasProject,
+  resolution,
+  onChangeResolution,
+  fps,
+  onChangeFps,
+  aspectRatio,
+  onChangeAspectRatio,
+  codec,
+  onChangeCodec,
+  bitrateTier,
+  onChangeBitrateTier,
+  selectedPlatforms,
+  onTogglePlatform,
+  autoSaveGallery,
+  onToggleAutoSaveGallery,
+  savingJobId,
+  savedPaths,
+  rendering,
+  jobs,
+  onRender,
+  onRefreshJobs,
+  onSaveJobToGallery,
+}: Props): React.JSX.Element {
+  const styles = useMemo(() => createStyles(theme), [theme]);
+
+  const estMbps =
+    (resolution === '4k' ? 42 : resolution === '2k' ? 24 : resolution === '1080p' ? 14 : 7) *
+    (fps === 60 ? 1.35 : fps === 24 ? 0.85 : 1.0) *
+    (bitrateTier === 'master' ? 1.25 : bitrateTier === 'standard' ? 0.7 : 1.0) *
+    (codec === 'h265' ? 0.72 : 1.0);
+  const estMbFor15s = Math.max(4, Math.round((estMbps * 15) / 8));
+
+  return (
+    <View style={styles.container}>
+      {/* Live Export Spec Summary Banner */}
+      <View style={styles.specSummaryBar}>
+        <View style={styles.specMetric}>
+          <Text style={styles.specMetricVal}>{resolution.toUpperCase()}</Text>
+          <Text style={styles.specMetricKey}>Resolution</Text>
+        </View>
+        <View style={styles.specDivider} />
+        <View style={styles.specMetric}>
+          <Text style={styles.specMetricVal}>{fps} FPS</Text>
+          <Text style={styles.specMetricKey}>{codec.toUpperCase()}</Text>
+        </View>
+        <View style={styles.specDivider} />
+        <View style={styles.specMetric}>
+          <Text style={styles.specMetricVal}>~{Math.round(estMbps)} Mbps</Text>
+          <Text style={styles.specMetricKey}>Est. ~{estMbFor15s} MB/15s</Text>
+        </View>
+      </View>
+
+      {/* Video Export Parameters */}
+      <View style={styles.card}>
+        <View style={styles.rowBetween}>
+          <Text style={styles.cardTitle}>Video Export Settings</Text>
+          <Text style={styles.estBadge}>{aspectRatio}</Text>
+        </View>
+
+        <Text style={styles.label}>Resolution</Text>
+        <View style={styles.optionRow}>
+          {RESOLUTION_OPTIONS.map(opt => {
+            const active = resolution === opt.id;
+            return (
+              <Pressable
+                key={opt.id}
+                testID={`export-res-${opt.id}`}
+                onPress={() => onChangeResolution(opt.id)}
+                style={[styles.optionCard, active && styles.optionCardActive]}
+              >
+                <Text style={[styles.optTitle, active && styles.optTitleActive]}>
+                  {opt.label}
+                </Text>
+                <Text style={styles.optSub}>{opt.sub}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <Text style={styles.label}>Frame Rate (FPS)</Text>
+        <View style={styles.optionRow}>
+          {FPS_OPTIONS.map(opt => {
+            const active = fps === opt.id;
+            return (
+              <Pressable
+                key={opt.id}
+                testID={`export-fps-${opt.id}`}
+                onPress={() => onChangeFps(opt.id)}
+                style={[styles.optionCard, active && styles.optionCardActive]}
+              >
+                <Text style={[styles.optTitle, active && styles.optTitleActive]}>
+                  {opt.label}
+                </Text>
+                <Text style={styles.optSub}>{opt.sub}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <Text style={styles.label}>Aspect Ratio</Text>
+        <View style={styles.optionRow}>
+          {ASPECT_OPTIONS.map(opt => {
+            const active = aspectRatio === opt.id;
+            return (
+              <Pressable
+                key={opt.id}
+                onPress={() => onChangeAspectRatio(opt.id)}
+                style={[styles.optionCard, active && styles.optionCardActive]}
+              >
+                <Text style={[styles.optTitle, active && styles.optTitleActive]}>
+                  {opt.label}
+                </Text>
+                <Text style={styles.optSub}>{opt.sub}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <Text style={styles.label}>Quality &amp; Bitrate</Text>
+        <View style={styles.optionRow}>
+          {BITRATE_OPTIONS.map(opt => {
+            const active = bitrateTier === opt.id;
+            return (
+              <Pressable
+                key={opt.id}
+                onPress={() => onChangeBitrateTier(opt.id)}
+                style={[styles.optionCard, active && styles.optionCardActive]}
+              >
+                <Text style={[styles.optTitle, active && styles.optTitleActive]}>
+                  {opt.label}
+                </Text>
+                <Text style={styles.optSub}>{opt.sub}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <Text style={styles.label}>Codec</Text>
+        <View style={styles.optionRow}>
+          {CODEC_OPTIONS.map(opt => {
+            const active = codec === opt.id;
+            return (
+              <Pressable
+                key={opt.id}
+                onPress={() => onChangeCodec(opt.id)}
+                style={[styles.optionCard, active && styles.optionCardActive]}
+              >
+                <Text style={[styles.optTitle, active && styles.optTitleActive]}>
+                  {opt.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+
+      {/* Platforms & Export CTA */}
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>Target Platforms</Text>
+        <View style={styles.chipWrap}>
+          {TARGET_PLATFORM_OPTIONS.map(opt => {
+            const selected = selectedPlatforms.includes(opt.id);
+            return (
+              <Pressable
+                key={opt.id}
+                onPress={() => onTogglePlatform(opt.id)}
+                style={[styles.platformChip, selected && styles.platformChipActive]}
+              >
+                <Text style={styles.platformEmoji}>{opt.emoji}</Text>
+                <Text
+                  style={[
+                    styles.platformLabel,
+                    selected && styles.platformLabelActive,
+                  ]}
+                >
+                  {opt.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <GradientButton
+          testID="render-exports-btn"
+          theme={theme}
+          variant="export"
+          disabled={!hasProject}
+          loading={rendering}
+          onPress={onRender}
+          label={
+            rendering
+              ? 'Rendering Master...'
+              : `Export ${resolution.toUpperCase()} · ${fps}fps`
+          }
+        />
+      </View>
+
+      {/* Export Queue & Saved Gallery Items */}
+      {jobs.length > 0 && (
+        <View style={styles.card}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.cardTitle}>Saved &amp; Active Exports</Text>
+            <Pressable
+              accessibilityLabel="Refresh jobs"
+              onPress={onRefreshJobs}
+              style={styles.iconActionBtn}
+            >
+              <StudioIcon name="refresh" size={14} color={theme.primary} />
+            </Pressable>
+          </View>
+          {jobs.map(job => {
+            const savedPath = savedPaths[job.job_id];
+            const isSaving = savingJobId === job.job_id;
+            return (
+              <View key={job.job_id} style={styles.jobItem}>
+                <View style={styles.jobInfo}>
+                  <Text style={styles.jobTitle}>
+                    {job.platform.replace('_', ' ').toUpperCase()}
+                  </Text>
+                  <Text style={styles.jobMeta}>
+                    {job.resolution} · {job.fps}fps · {job.codec.toUpperCase()} ·{' '}
+                    {job.file_size_bytes ? `${(job.file_size_bytes / (1024 * 1024)).toFixed(1)} MB · ` : ''}
+                    {job.status.toUpperCase()}
+                  </Text>
+                  {savedPath ? (
+                    <Text style={styles.savedPathText}>✓ Gallery: {savedPath}</Text>
+                  ) : null}
+                </View>
+
+                {job.status === 'completed' && job.download_url ? (
+                  <View style={styles.jobActions}>
+                    <Pressable
+                      testID={`save-gallery-${job.platform}`}
+                      accessibilityLabel={savedPath ? 'Saved to CutFit' : 'Save to CutFit'}
+                      disabled={isSaving}
+                      onPress={() => onSaveJobToGallery(job)}
+                      style={styles.saveBtn}
+                    >
+                      {isSaving ? (
+                        <ActivityIndicator size="small" color={theme.onPrimary} />
+                      ) : (
+                        <View style={styles.inlineIconRow}>
+                          <StudioIcon
+                            name={savedPath ? 'check' : 'save'}
+                            size={14}
+                            color={theme.onPrimary}
+                          />
+                          <Text style={styles.saveBtnText}>
+                            {savedPath ? 'Saved' : 'Save'}
+                          </Text>
+                        </View>
+                      )}
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityLabel="Share video"
+                      onPress={() =>
+                        Share.share({
+                          message: `${apiBase}${job.download_url}`,
+                        })
+                      }
+                      style={styles.shareLinkBtn}
+                    >
+                      <StudioIcon name="share" size={15} color={theme.textPrimary} />
+                    </Pressable>
+                  </View>
+                ) : (
+                  <Text style={styles.jobStatus}>{job.status.toUpperCase()}</Text>
+                )}
+              </View>
+            );
+          })}
+        </View>
+      )}
+    </View>
+  );
+}
+
+const createStyles = (t: ThemePalette) =>
+  StyleSheet.create({
+    container: { gap: SPACING.md },
+    specSummaryBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: t.surface,
+      borderRadius: RADII.lg,
+      paddingVertical: 12,
+      paddingHorizontal: SPACING.md,
+      borderWidth: 1,
+      borderColor: t.border,
+      ...CARD_ELEVATION,
+    },
+    specMetric: { flex: 1, alignItems: 'center', gap: 2 },
+    specMetricVal: { color: t.primary, fontSize: 13, fontWeight: '900' },
+    specMetricKey: { color: t.textMuted, fontSize: 10, fontWeight: '700' },
+    specDivider: { width: 1, height: 26, backgroundColor: t.border },
+    storageCard: {
+      backgroundColor: t.surface,
+      borderRadius: RADII.lg,
+      padding: SPACING.md,
+      borderWidth: 1,
+      borderColor: t.primary,
+      gap: 6,
+      ...CARD_ELEVATION,
+    },
+    storageInfo: { flex: 1, marginRight: 8 },
+    storageTitle: { color: t.textPrimary, fontSize: 14, fontWeight: '800' },
+    storagePath: { color: t.primary, fontSize: 12, fontWeight: '700', marginTop: 2 },
+    storageSub: { color: t.textMuted, fontSize: 11, lineHeight: 16 },
+    autoSavePill: {
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: t.border,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: RADII.pill,
+    },
+    autoSavePillOn: { backgroundColor: t.successBg, borderColor: t.successText },
+    autoSaveText: { color: t.successText, fontSize: 11, fontWeight: '800' },
+    card: {
+      backgroundColor: t.surface,
+      borderRadius: RADII.lg,
+      padding: SPACING.lg,
+      borderWidth: 1,
+      borderColor: t.border,
+      gap: SPACING.md,
+      ...CARD_ELEVATION,
+    },
+    rowBetween: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+    },
+    cardTitle: { color: t.textPrimary, fontSize: 16, fontWeight: '800' },
+    estBadge: {
+      color: t.primary,
+      backgroundColor: t.primarySoft,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: RADII.pill,
+      fontSize: 11,
+      fontWeight: '800',
+      overflow: 'hidden',
+    },
+    label: { color: t.textSecondary, fontSize: 12, fontWeight: '700' },
+    optionRow: { flexDirection: 'row', gap: 8 },
+    optionCard: {
+      flex: 1,
+      minHeight: 46,
+      backgroundColor: t.surfaceSubtle,
+      borderRadius: RADII.md,
+      paddingVertical: 8,
+      paddingHorizontal: 6,
+      borderWidth: 1.5,
+      borderColor: t.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    optionCardActive: {
+      backgroundColor: t.primarySoft,
+      borderColor: t.primary,
+    },
+    optTitle: { color: t.textPrimary, fontSize: 12, fontWeight: '800', textAlign: 'center' },
+    optTitleActive: { color: t.primary },
+    optSub: { color: t.textMuted, fontSize: 10, marginTop: 1 },
+    chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    platformChip: {
+      minHeight: 40,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 12,
+      borderRadius: RADII.md,
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: t.border,
+    },
+    platformChipActive: { backgroundColor: t.accentSoft, borderColor: t.accent },
+    platformEmoji: { fontSize: 14 },
+    platformLabel: { color: t.textSecondary, fontSize: 12, fontWeight: '700' },
+    platformLabelActive: { color: t.textPrimary },
+    inlineIconRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+    iconActionBtn: {
+      width: 30,
+      height: 30,
+      borderRadius: 15,
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: t.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    refreshText: { color: t.primary, fontSize: 12, fontWeight: '700' },
+    jobItem: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      backgroundColor: t.surfaceSubtle,
+      padding: SPACING.md,
+      borderRadius: RADII.md,
+      borderWidth: 1,
+      borderColor: t.border,
+      gap: 8,
+    },
+    jobInfo: { flex: 1 },
+    jobTitle: { color: t.textPrimary, fontSize: 13, fontWeight: '800' },
+    jobMeta: { color: t.textMuted, fontSize: 11, marginTop: 2 },
+    savedPathText: { color: t.successText, fontSize: 11, fontWeight: '700', marginTop: 3 },
+    jobActions: { flexDirection: 'row', gap: 6 },
+    saveBtn: {
+      backgroundColor: t.primary,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+      borderRadius: RADII.sm,
+      minWidth: 64,
+      alignItems: 'center',
+    },
+    saveBtnText: { color: t.onPrimary, fontSize: 11, fontWeight: '800' },
+    jobStatus: { color: t.successText, fontSize: 11, fontWeight: '900' },
+    shareLinkBtn: {
+      backgroundColor: t.surfaceElevated,
+      borderWidth: 1,
+      borderColor: t.border,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+      borderRadius: RADII.sm,
+    },
+    shareLinkText: { color: t.textPrimary, fontSize: 11, fontWeight: '700' },
+  });

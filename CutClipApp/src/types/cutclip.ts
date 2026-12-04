@@ -1,0 +1,275 @@
+export type ContentCategory =
+  | 'auto_detect'
+  | 'cooking_food'
+  | 'mini_vlog'
+  | 'daily_routine'
+  | 'grwm_gurwm'
+  | 'travel'
+  | 'fashion'
+  | 'dancing'
+  | 'corporate_explainer'
+  | 'long_form';
+
+export type QualityPreset =
+  | '720p_30fps'
+  | '1080p_30fps'
+  | '1080p_60fps'
+  | '2k_60fps'
+  | '4k_30fps'
+  | '4k_60fps';
+
+export type ResolutionTier = '720p' | '1080p' | '2k' | '4k';
+export type ExportFps = 24 | 30 | 60;
+export type VideoCodec = 'h264' | 'h265';
+export type BitrateTier = 'standard' | 'high' | 'master';
+export type AspectRatioOption = '9:16' | '16:9' | '4:5';
+export type AppMode = 'quick' | 'pro' | 'ai';
+export type AppThemeId =
+  | 'obsidian_cyan'
+  | 'royal_amethyst'
+  | 'crimson_studio'
+  | 'emerald_pro'
+  | 'gold_prestige'
+  | 'sapphire_glass'
+  | 'sunset_amber'
+  | 'cyber_magenta'
+  | 'arctic_slate'
+  | 'blush_pearl';
+
+export type TargetPlatform =
+  | 'youtube_shorts'
+  | 'youtube_long'
+  | 'instagram_reels'
+  | 'facebook_reels'
+  | 'facebook_watch';
+
+export type PlatformKey = 'youtube' | 'instagram' | 'facebook';
+
+export interface PickedClip {
+  id: string;
+  uri: string;
+  fileName: string;
+  type: string;
+  duration?: number;
+  width?: number;
+  height?: number;
+  fileSize?: number;
+}
+
+export interface CaptionWord {
+  word_id: string;
+  text: string;
+  start_sec: number;
+  end_sec: number;
+  emphasis: boolean;
+  color_hex: string;
+  deleted: boolean;
+}
+
+export interface ZoomKeyframe {
+  at_sec: number;
+  scale: number;
+  easing: string;
+}
+
+export interface TimelineSegment {
+  segment_id: string;
+  clip_id: string;
+  is_hook: boolean;
+  source_start_sec: number;
+  source_end_sec: number;
+  timeline_start_sec: number;
+  timeline_end_sec: number;
+  speed: number;
+  rotation_deg?: number;
+  flip_h?: boolean;
+  flip_v?: boolean;
+  crop_mode?: string;
+  animation_in?: string;
+  volume?: number;
+  clip_filter?: string | null;
+  crop_focal_point: { x: number; y: number };
+  zoom_keyframes: ZoomKeyframe[];
+  transition_in: string;
+  sfx_cue: string | null;
+  excluded_by_user: boolean;
+}
+
+export interface StickerOverlay {
+  sticker_id: string;
+  emoji: string;
+  label: string;
+  variant?: 'cta' | 'badge' | 'neon' | 'comic' | 'emoji' | 'gif';
+  bg_hex?: string;
+  accent_hex?: string;
+  start_sec: number;
+  end_sec: number;
+  x_pct: number;
+  y_pct: number;
+  scale: number;
+  animation: string;
+}
+
+export interface ProfileGradeExt {
+  filter_intensity?: number;
+}
+
+export interface TextOverlayItem {
+  overlay_id: string;
+  text: string;
+  style: string;
+  font_style?: string;
+  font_size?: number;
+  bg_style?: string;
+  color_hex: string;
+  start_sec: number;
+  end_sec: number;
+  x_pct: number;
+  y_pct: number;
+  scale: number;
+}
+
+export interface SfxEvent {
+  event_id: string;
+  sfx_id: string;
+  label: string;
+  at_sec: number;
+  volume: number;
+}
+
+export interface YouTubePackage {
+  title_variants: string[];
+  description: string;
+  tags: string[];
+  chapters?: Array<{ time: string; label: string }>;
+  recommended_post_time: string;
+}
+
+export interface InstagramPackage {
+  caption: string;
+  hashtags: string[];
+  cover_frame_sec?: number;
+  recommended_post_time: string;
+}
+
+export interface FacebookPackage {
+  caption: string;
+  silent_first_captions: boolean;
+  recommended_post_time: string;
+}
+
+export interface PlatformPackages {
+  youtube?: YouTubePackage;
+  instagram?: InstagramPackage;
+  facebook?: FacebookPackage;
+}
+
+export interface CompositionBlueprint {
+  blueprint_id: string;
+  project_id: string;
+  version: number;
+  analysis_metadata: {
+    source_file?: string;
+    source_duration_sec?: number;
+    edited_duration_sec?: number;
+    silences_removed_count?: number;
+    whisper_backend?: string;
+  };
+  profile: {
+    category: string;
+    pacing_style: string;
+    loop_enabled: boolean;
+    color_lut: string;
+    ai_sharpen: boolean;
+    brightness?: number;
+    contrast?: number;
+    saturation?: number;
+    warmth?: number;
+    vignette?: number;
+  };
+  canvas: {
+    aspect_ratio: string;
+    width: number;
+    height: number;
+    fps: number;
+    safe_zone: {
+      top_pct: number;
+      bottom_pct: number;
+      right_pct: number;
+    };
+  };
+  viral_hook?: {
+    enabled: boolean;
+    source_start_sec: number;
+    source_end_sec: number;
+    hook_text: string;
+    hook_type: string;
+  };
+  timeline_segments: TimelineSegment[];
+  captions: {
+    template_id: string;
+    font_family: string;
+    position_y_pct: number;
+    words: CaptionWord[];
+  };
+  audio_mix: {
+    vocal_chain: {
+      denoise_model: string;
+      eq_preset: string;
+      target_lufs: number;
+      volume?: number;
+      mute?: boolean;
+    };
+    bg_music: {
+      track_title?: string;
+      genre: string;
+      bpm?: number | null;
+      base_volume?: number;
+      fade_in?: boolean;
+      fade_out?: boolean;
+      start_sec?: number;
+      end_sec?: number;
+    };
+  };
+  stickers?: StickerOverlay[];
+  overlays?: TextOverlayItem[];
+  sfx_events?: SfxEvent[];
+  platform_packages: PlatformPackages;
+}
+
+export interface RawClipAsset {
+  clip_id: string;
+  filename: string;
+  duration_sec: number;
+  width: number;
+  height: number;
+  fps: number;
+}
+
+export interface CutClipProject {
+  project_id: string;
+  title: string;
+  category: ContentCategory;
+  detected_category?: string | null;
+  status: string;
+  quality_preset: QualityPreset;
+  target_platforms: TargetPlatform[];
+  raw_clips: RawClipAsset[];
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface RenderJob {
+  job_id: string;
+  platform: TargetPlatform;
+  aspect_ratio: string;
+  resolution: string;
+  fps: number;
+  codec: VideoCodec;
+  bitrate_tier: BitrateTier;
+  status: string;
+  progress_pct: number;
+  download_url?: string | null;
+  file_size_bytes?: number | null;
+  duration_sec?: number | null;
+}
