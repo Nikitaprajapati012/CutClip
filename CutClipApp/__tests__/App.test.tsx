@@ -238,13 +238,23 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   expect(tree.root.findByProps({ testID: 'music-resize-right' })).toBeTruthy();
   expect(tree.root.findAllByProps({ testID: 'toggle-tracks-btn' })).toHaveLength(0);
 
-  // Open Edit drawer while Parallel Video / Text / Music streams stay synced above
+  // Progress bar panel below video view removed; scrub via parallel time ruler & tap video for play/pause
+  expect(tree.root.findAllByProps({ testID: 'stage-scrubber-bar' })).toHaveLength(0);
+  expect(tree.root.findByProps({ testID: 'parallel-time-ruler' })).toBeTruthy();
+
+  // Open Edit drawer while Parallel Video / Text / Music streams stay synced above (icon-first Clip Edit, zero label clutter)
   const trimTab = tree.root.findByProps({ testID: 'editor-tool-trim' });
   await ReactTestRenderer.act(() => {
     trimTab.props.onPress();
   });
   expect(tree.root.findByProps({ testID: 'parallel-timeline-studio' })).toBeTruthy();
   expect(tree.root.findByProps({ testID: 'horizontal-video-stream' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'clip-edit-icon-bar' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'toggle-clip-mute-btn' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'toggle-clip-active-btn' })).toBeTruthy();
+  expect(tree.root.findAllByProps({ testID: 'clip-to-speed-btn' })).toHaveLength(0);
+  expect(tree.root.findAllByProps({ testID: 'clip-to-crop-btn' })).toHaveLength(0);
+  expect(JSON.stringify(tree.toJSON())).not.toContain('In -0.2s');
 
   const splitBtn = tree.root.findByProps({ testID: 'split-segment-btn' });
   await ReactTestRenderer.act(() => {
@@ -293,7 +303,7 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   });
   expect(latestBp.timeline_segments.some(s => s.animation_in === 'pendulum')).toBe(true);
 
-  // Text tool + Appear/Dismiss timing + Track 2 overlay bar in pro-timeline-studio
+  // Text tool + Parallel draggable/resizable bar + Clean delete (no Appear/Dismiss panel at end, no text examples)
   const textTab = tree.root.findByProps({ testID: 'editor-tool-text' });
   await ReactTestRenderer.act(() => {
     textTab.props.onPress();
@@ -309,22 +319,35 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   expect((latestBp.overlays ?? []).length).toBe(1);
   expect(latestBp.overlays?.[0].text).toBe('WATCH NOW');
   expect(tree.root.findByProps({ testID: 'overlay-timeline-track' })).toBeTruthy();
-  expect(tree.root.findByProps({ testID: 'overlay-timing-controls' })).toBeTruthy();
+  expect(tree.root.findAllByProps({ testID: 'overlay-timing-controls' })).toHaveLength(0);
 
-  // Verify DraggableTextOverlay on stage + Draggable & Resizable Text bar in parallel stream (no Tracks button)
+  // Verify DraggableTextOverlay on stage + Draggable & Resizable Text bar in parallel stream (no Tracks button & no text examples)
   expect(tree.root.findAllByProps({ testID: 'editor-tool-tracks' })).toHaveLength(0);
+  expect(JSON.stringify(tree.toJSON())).not.toContain('+ SAVE THIS 📌');
   const addedOvlId = latestBp.overlays?.[0].overlay_id;
   expect(tree.root.findByProps({ testID: `stage-ovl-${addedOvlId}` })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: `stage-delete-ovl-${addedOvlId}` })).toBeTruthy();
   expect(tree.root.findByProps({ testID: `timeline-ovl-${addedOvlId}` })).toBeTruthy();
   expect(tree.root.findByProps({ testID: `ovl-resize-left-${addedOvlId}` })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'remove-ovl-chip-' + addedOvlId })).toBeTruthy();
   expect(tree.root.findByProps({ testID: `ovl-resize-right-${addedOvlId}` })).toBeTruthy();
 
-  const dismissDec = tree.root.findByProps({ testID: 'ovl-dismiss-dec' });
-  const initialEnd = latestBp.overlays?.[0].end_sec ?? 4;
+  // Video stage itself handles Play/Pause on press; dedicated transport/scrubber panels removed
+  const videoStage = tree.root.findByProps({ testID: 'video-stage-pressable' });
+  expect(videoStage).toBeTruthy();
   await ReactTestRenderer.act(() => {
-    dismissDec.props.onPress();
+    videoStage.props.onPress();
   });
-  expect((latestBp.overlays?.[0].end_sec ?? 4)).toBeLessThan(initialEnd);
+  expect(
+    tree.root.findAll(n => n.props && (n.props.name === 'rewind' || n.props.name === 'forward' || n.props.name === 'prev' || n.props.name === 'next')),
+  ).toHaveLength(0);
+
+  // Deleting text overlay removes it cleanly
+  const deleteChipBtn = tree.root.findByProps({ testID: `remove-ovl-chip-${addedOvlId}` });
+  await ReactTestRenderer.act(() => {
+    deleteChipBtn.props.onPress();
+  });
+  expect((latestBp.overlays ?? []).length).toBe(0);
 
   const styleSubTab = tree.root.findByProps({ testID: 'text-subtab-style' });
   await ReactTestRenderer.act(() => {
@@ -332,12 +355,33 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   });
   expect(JSON.stringify(tree.toJSON())).toContain('Font Family Preview');
 
-  // Specific clip visual Crop frame + Rotate transform
+  // Interactive visual Crop frame in video view + Zoom progress bar slider (no label clutter)
   const transformTab = tree.root.findByProps({ testID: 'editor-tool-transform' });
   await ReactTestRenderer.act(() => {
     transformTab.props.onPress();
   });
   expect(tree.root.findByProps({ testID: 'crop-reticle-overlay' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'crop-corner-handle' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'crop-zoom-slider' })).toBeTruthy();
+  const cropJson = JSON.stringify(tree.toJSON());
+  expect(cropJson).not.toContain('Crop Frame Anchor');
+  expect(cropJson).not.toContain('Crop Frame Zoom Scale');
+  const cropZoomInc = tree.root.findByProps({ testID: 'crop-zoom-inc' });
+  const prevZoomScale = latestBp.timeline_segments[0]?.zoom_keyframes?.[0]?.scale ?? 1;
+  await ReactTestRenderer.act(() => {
+    cropZoomInc.props.onPress();
+  });
+  expect(latestBp.timeline_segments.some(s => (s.zoom_keyframes?.[0]?.scale ?? 1) > prevZoomScale)).toBe(true);
+  const cropMinBtn = tree.root.findByProps({ testID: 'crop-minimize-btn' });
+  const cropMaxBtn = tree.root.findByProps({ testID: 'crop-maximize-btn' });
+  await ReactTestRenderer.act(() => {
+    cropMinBtn.props.onPress();
+  });
+  expect(latestBp.timeline_segments.some(s => (s.zoom_keyframes?.[0]?.scale ?? 1) > 1.3)).toBe(true);
+  await ReactTestRenderer.act(() => {
+    cropMaxBtn.props.onPress();
+  });
+  expect(latestBp.timeline_segments.some(s => (s.zoom_keyframes?.[0]?.scale ?? 1) === 1.0)).toBe(true);
   const cropModeBtn = tree.root.findByProps({ testID: 'crop-mode-1:1' });
   await ReactTestRenderer.act(() => {
     cropModeBtn.props.onPress();
@@ -435,7 +479,7 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
     compareBtn.props.onPress();
   });
   expect(JSON.stringify(tree.toJSON())).toContain('RAW');
-  expect(tree.root.findByProps({ testID: 'stage-scrubber-bar' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'parallel-time-ruler' })).toBeTruthy();
 });
 
 test('ExportSettingsView displays live spec summary banner and saveVideoToCutFitGallery saves to CutFit album', async () => {
