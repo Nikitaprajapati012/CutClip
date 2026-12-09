@@ -54,7 +54,11 @@ export type StudioIconName =
   | 'flipH'
   | 'flipV'
   | 'minimize'
-  | 'maximize';
+  | 'maximize'
+  | 'canvas'
+  | 'freeze'
+  | 'duplicate'
+  | 'reverse';
 
 interface Props {
   name: StudioIconName;
@@ -377,6 +381,32 @@ export function StudioIcon({ name, size = 18, color = '#f8fafc' }: Props): React
           <Polyline points="9 21 3 21 3 15" {...strokeProps} />
           <Line x1="21" y1="3" x2="14" y2="10" {...strokeProps} />
           <Line x1="3" y1="21" x2="10" y2="14" {...strokeProps} />
+        </>
+      )}
+      {name === 'canvas' && (
+        <>
+          <Rect x="3" y="3" width="18" height="18" rx="2" {...strokeProps} />
+          <Rect x="7" y="6" width="10" height="12" rx="1" {...strokeProps} />
+        </>
+      )}
+      {name === 'freeze' && (
+        <>
+          <Line x1="12" y1="2" x2="12" y2="22" {...strokeProps} />
+          <Line x1="2" y1="12" x2="22" y2="12" {...strokeProps} />
+          <Line x1="5" y1="5" x2="19" y2="19" {...strokeProps} />
+          <Line x1="19" y1="5" x2="5" y2="19" {...strokeProps} />
+        </>
+      )}
+      {name === 'duplicate' && (
+        <>
+          <Rect x="9" y="9" width="12" height="12" rx="2" {...strokeProps} />
+          <Path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" {...strokeProps} />
+        </>
+      )}
+      {name === 'reverse' && (
+        <>
+          <Polyline points="1 4 1 10 7 10" {...strokeProps} />
+          <Path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" {...strokeProps} />
         </>
       )}
     </Svg>

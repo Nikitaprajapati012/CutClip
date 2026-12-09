@@ -205,3 +205,88 @@ def test_multiclip_upload_stitching(tmp_path: Path) -> None:
     clip_ids = {s["clip_id"] for s in body["blueprint"]["timeline_segments"]}
     assert "clip_001" in clip_ids
     assert "clip_002" in clip_ids
+
+
+def test_canvas_dimensions_and_fx_options() -> None:
+    from app.director import canvas_dimensions
+
+    assert canvas_dimensions(QualityPreset.UHD_60, "1:1")[:2] == (2160, 2160)
+    assert canvas_dimensions(QualityPreset.FHD_30, "4:3")[:2] == (1440, 1080)
+    assert canvas_dimensions(QualityPreset.HD_30, "2.35:1")[:2] == (1280, 544)
+
+
+def test_voice_fx_fade_matte_and_opacity_render(tmp_path: Path) -> None:
+    from app.media_pipeline import generate_demo_video, resolve_ffmpeg_binaries
+
+    ffmpeg_bin, _ = resolve_ffmpeg_binaries()
+    sample_mp4 = tmp_path / "fx_sample.mp4"
+    generate_demo_video(sample_mp4, ffmpeg_bin)
+
+    app = create_app(data_dir=tmp_path / "store")
+    client = TestClient(app)
+
+    with open(sample_mp4, "rb") as fh:
+        res = client.post(
+            "/api/projects",
+            files=[("files", ("fx_sample.mp4", fh, "video/mp4"))],
+            data={
+                "title": "FX Voice Render Test",
+                "category": "mini_vlog",
+                "quality_preset": "1080p_30fps",
+                "target_platforms": "youtube_shorts",
+            },
+        )
+    assert res.status_code == 200
+    body = res.json()
+    project_id = body["project"]["project_id"]
+    bp = body["blueprint"]
+    bp["profile"]["fade_matte"] = 0.25
+    bp["profile"]["highlights"] = 0.12
+    bp["profile"]["video_fx"] = "cinema_bars"
+    bp["canvas"]["frame_style"] = "polaroid"
+    bp["canvas"]["background_padding"] = 12
+    bp["audio_mix"]["vocal_chain"]["voice_fx"] = "echo"
+    bp["timeline_segments"][0]["opacity"] = 0.85
+    bp["timeline_segments"][0]["fade_in_sec"] = 0.5
+    bp["timeline_segments"][0]["fade_out_sec"] = 0.5
+    bp["timeline_segments"][0]["mask_shape"] = "diamond"
+    bp["timeline_segments"][0]["mask_scale"] = 0.8
+    bp["timeline_segments"][0]["mask_invert"] = True
+    bp["timeline_segments"][0]["mask_feather"] = 4.0
+    bp["timeline_segments"][0]["fine_rotate_deg"] = 4.5
+    bp["timeline_segments"][0]["clip_filter"] = "leica_mono.cube"
+    bp["timeline_segments"][0]["clip_video_fx"] = "glitch"
+    bp["pip_overlays"] = [
+        {
+            "pip_id": "pip_01",
+            "label": "PIP 1",
+            "shape": "heart",
+            "x_pct": 74.0,
+            "y_pct": 22.0,
+            "scale": 1.1,
+            "opacity": 0.9,
+            "border_color": "#22d3ee",
+            "border_width": 3.0,
+            "rotation_deg": 15.0,
+            "flip_h": True,
+            "start_sec": 0.0,
+            "end_sec": 3.0,
+        }
+    ]
+
+    put_res = client.put(f"/api/projects/{project_id}/blueprint", json=bp)
+    assert put_res.status_code == 200
+
+    render_res = client.post(
+        f"/api/projects/{project_id}/render?sync=true",
+        json={
+            "platforms": ["youtube_shorts"],
+            "resolution_tier": "720p",
+            "fps": 30,
+            "codec": "h264",
+            "bitrate_tier": "standard",
+            "aspect_ratio": "9:16",
+        },
+    )
+    assert render_res.status_code == 200
+    assert render_res.json()["jobs"][0]["status"] == "completed"

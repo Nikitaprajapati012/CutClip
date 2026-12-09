@@ -45,6 +45,8 @@ export async function uploadRawClipsProject(
     category: ContentCategory;
     quality_preset: QualityPreset;
     target_platforms: TargetPlatform[];
+    auto_hook?: boolean;
+    auto_captions?: boolean;
   },
 ): Promise<{ project: CutClipProject; blueprint: CompositionBlueprint }> {
   const form = new FormData();
@@ -59,6 +61,12 @@ export async function uploadRawClipsProject(
   form.append('category', params.category);
   form.append('quality_preset', params.quality_preset);
   form.append('target_platforms', params.target_platforms.join(','));
+  if (typeof params.auto_hook === 'boolean') {
+    form.append('auto_hook', String(params.auto_hook));
+  }
+  if (typeof params.auto_captions === 'boolean') {
+    form.append('auto_captions', String(params.auto_captions));
+  }
 
   const res = await fetch(`${apiBase}/api/projects`, {
     method: 'POST',
@@ -80,6 +88,8 @@ export async function createPromptProject(
     aspect_ratio: AspectRatioOption;
     quality_preset: QualityPreset;
     target_platforms: TargetPlatform[];
+    auto_hook?: boolean;
+    auto_captions?: boolean;
   },
 ): Promise<{ project: CutClipProject; blueprint: CompositionBlueprint }> {
   const res = await fetch(`${apiBase}/api/projects/prompt`, {
@@ -100,6 +110,8 @@ export async function createDemoProject(
     category: ContentCategory;
     quality_preset: QualityPreset;
     target_platforms: TargetPlatform[];
+    auto_hook?: boolean;
+    auto_captions?: boolean;
   },
 ): Promise<{ project: CutClipProject; blueprint: CompositionBlueprint }> {
   const res = await fetch(`${apiBase}/api/projects/demo`, {

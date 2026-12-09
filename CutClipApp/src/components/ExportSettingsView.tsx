@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import {
   ActivityIndicator,
   Pressable,
+  ScrollView,
   Share,
   StyleSheet,
   Text,
@@ -109,6 +110,41 @@ export function ExportSettingsView({
           <Text style={styles.specMetricKey}>Est. ~{estMbFor15s} MB/15s</Text>
         </View>
       </View>
+
+      {/* 1-Tap Quick Platform Export Presets */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickPresetsRow}>
+        {(
+          [
+            { id: 'reels', label: 'IG Reels 1080p60', res: '1080p', fps: 60, ratio: '9:16', codec: 'h264', tier: 'high' },
+            { id: 'shorts4k', label: 'YT Shorts 4K60', res: '4k', fps: 60, ratio: '9:16', codec: 'h265', tier: 'master' },
+            { id: 'ytlong', label: 'YouTube 16:9 4K', res: '4k', fps: 30, ratio: '16:9', codec: 'h264', tier: 'high' },
+            { id: 'fbfeed', label: 'FB Feed 4:5 HD', res: '1080p', fps: 30, ratio: '4:5', codec: 'h264', tier: 'standard' },
+          ] as Array<{
+            id: string;
+            label: string;
+            res: ResolutionTier;
+            fps: ExportFps;
+            ratio: AspectRatioOption;
+            codec: VideoCodec;
+            tier: BitrateTier;
+          }>
+        ).map(preset => (
+          <Pressable
+            key={preset.id}
+            testID={`export-preset-${preset.id}`}
+            onPress={() => {
+              onChangeResolution(preset.res);
+              onChangeFps(preset.fps);
+              onChangeAspectRatio(preset.ratio);
+              onChangeCodec(preset.codec);
+              onChangeBitrateTier(preset.tier);
+            }}
+            style={styles.quickPresetChip}
+          >
+            <Text style={styles.quickPresetText}>{preset.label}</Text>
+          </Pressable>
+        ))}
+      </ScrollView>
 
       {/* Video Export Parameters */}
       <View style={styles.card}>
@@ -240,6 +276,22 @@ export function ExportSettingsView({
           })}
         </View>
 
+        <Pressable
+          testID="export-autosave-toggle"
+          onPress={onToggleAutoSaveGallery}
+          style={styles.rowBetween}
+        >
+          <View style={styles.storageInfo}>
+            <Text style={styles.storageTitle}>Auto-Save to CutFit Gallery</Text>
+            <Text style={styles.storageSub}>Save finished renders straight to your device album</Text>
+          </View>
+          <View style={[styles.autoSavePill, autoSaveGallery && styles.autoSavePillOn]}>
+            <Text style={[styles.autoSaveText, !autoSaveGallery && styles.autoSaveTextOff]}>
+              {autoSaveGallery ? 'ON' : 'OFF'}
+            </Text>
+          </View>
+        </Pressable>
+
         <GradientButton
           testID="render-exports-btn"
           theme={theme}
@@ -282,6 +334,16 @@ export function ExportSettingsView({
                     {job.file_size_bytes ? `${(job.file_size_bytes / (1024 * 1024)).toFixed(1)} MB · ` : ''}
                     {job.status.toUpperCase()}
                   </Text>
+                  {(job.status === 'queued' || job.status === 'rendering') && (
+                    <View style={styles.jobProgressTrack}>
+                      <View
+                        style={[
+                          styles.jobProgressFill,
+                          { width: `${Math.max(8, Math.min(100, job.progress_pct || 10))}%` },
+                        ]}
+                      />
+                    </View>
+                  )}
                   {savedPath ? (
                     <Text style={styles.savedPathText}>✓ Gallery: {savedPath}</Text>
                   ) : null}
@@ -377,6 +439,29 @@ const createStyles = (t: ThemePalette) =>
     },
     autoSavePillOn: { backgroundColor: t.successBg, borderColor: t.successText },
     autoSaveText: { color: t.successText, fontSize: 11, fontWeight: '800' },
+    autoSaveTextOff: { color: t.textMuted },
+    quickPresetsRow: { gap: 8 },
+    quickPresetChip: {
+      backgroundColor: t.surface,
+      borderWidth: 1,
+      borderColor: t.border,
+      paddingHorizontal: 11,
+      paddingVertical: 7,
+      borderRadius: RADII.pill,
+    },
+    quickPresetText: { color: t.primary, fontSize: 11, fontWeight: '800' },
+    jobProgressTrack: {
+      marginTop: 5,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: t.surface,
+      overflow: 'hidden',
+    },
+    jobProgressFill: {
+      height: '100%',
+      backgroundColor: t.primary,
+      borderRadius: 2,
+    },
     card: {
       backgroundColor: t.surface,
       borderRadius: RADII.lg,

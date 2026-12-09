@@ -1,4 +1,5 @@
 /* eslint-env jest */
+/* global globalThis */
 jest.mock('react-native-image-picker', () => ({
   launchImageLibrary: jest.fn(async () => ({ didCancel: true })),
   launchCamera: jest.fn(async () => ({ didCancel: true })),

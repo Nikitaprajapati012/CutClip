@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { launchImageLibrary } from 'react-native-image-picker';
 import {
+  AI_CHARACTER_TEMPLATES,
   ASPECT_OPTIONS,
   NICHE_CARDS,
   PROMPT_STARTERS,
@@ -87,6 +88,7 @@ export function CreateHubView({
   const styles = useMemo(() => createStyles(theme), [theme]);
   const [showAiPromptDrawer, setShowAiPromptDrawer] = useState(appMode === 'ai');
   const [projectSearch, setProjectSearch] = useState('');
+  const [projectFilterCat, setProjectFilterCat] = useState<'all' | ContentCategory>('all');
 
   useEffect(() => {
     if (appMode === 'ai') {
@@ -96,13 +98,15 @@ export function CreateHubView({
 
   const filteredProjects = useMemo(() => {
     const q = projectSearch.trim().toLowerCase();
-    if (!q) return recentProjects;
-    return recentProjects.filter(
-      p =>
+    return recentProjects.filter(p => {
+      if (projectFilterCat !== 'all' && p.category !== projectFilterCat) return false;
+      if (!q) return true;
+      return (
         p.title.toLowerCase().includes(q) ||
-        p.category.replace('_', ' ').toLowerCase().includes(q),
-    );
-  }, [recentProjects, projectSearch]);
+        p.category.replace('_', ' ').toLowerCase().includes(q)
+      );
+    });
+  }, [recentProjects, projectSearch, projectFilterCat]);
 
   const selectedNiche =
     NICHE_CARDS.find(n => n.id === category) ?? NICHE_CARDS[0];
@@ -141,6 +145,16 @@ export function CreateHubView({
     }
   }
 
+  function appendPromptBlock(addition: string) {
+    const base = promptText.trim();
+    if (!base) {
+      onChangePrompt(addition);
+      return;
+    }
+    const sep = /[.!?]$/.test(base) ? ' ' : '. ';
+    onChangePrompt(`${base}${sep}${addition}`);
+  }
+
   return (
     <View style={styles.container}>
       {/* PRIMARY NEW PROJECT LAUNCHER (Opens Device File Explorer Directly) */}
@@ -150,7 +164,9 @@ export function CreateHubView({
           accessibilityRole="button"
           accessibilityLabel="New Project - open file explorer"
           disabled={busy}
-          onPress={() => void handleDirectFileExplorer()}
+          onPress={() => {
+            handleDirectFileExplorer();
+          }}
           style={({ pressed }) => [
             styles.newProjectHeroBtn,
             pressed && styles.pressed,
@@ -179,21 +195,21 @@ export function CreateHubView({
           </View>
         </Pressable>
 
-        {/* Compact 2-Tile Quick Tools (AI Video + Try Sample) */}
+        {/* Compact 2-Tile Quick Tools (AI Character + Try Sample) */}
         <View style={styles.quickActionRow}>
           {(
             [
               {
                 testID: 'create-mode-prompt',
                 icon: 'sparkles',
-                label: 'AI Character Video',
+                label: 'AI Character',
                 onPress: () => setShowAiPromptDrawer(v => !v),
                 active: showAiPromptDrawer,
               },
               {
                 testID: 'try-sample-btn',
                 icon: 'play',
-                label: 'Sample Clip',
+                label: 'Sample',
                 onPress: onRunSampleDemo,
                 active: false,
               },
@@ -235,38 +251,15 @@ export function CreateHubView({
               <Text style={[styles.quickTileLabel, btn.active && styles.quickTileLabelActive]}>
                 {btn.label}
               </Text>
+              {btn.testID === 'create-mode-prompt' && (
+                <Text style={styles.quickTileSub}>Templates + 3D</Text>
+              )}
             </Pressable>
           ))}
         </View>
       </View>
 
-      {/* STUDIO PRO TEMPLATES STRIP */}
-      <View style={styles.templatesBlock}>
-        <Text style={styles.sectionMiniHeader}>Trending Pro Studio Templates</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.templateRow}>
-          {STUDIO_TEMPLATES.map(tpl => (
-            <Pressable
-              key={tpl.id}
-              testID={`studio-tpl-${tpl.id}`}
-              onPress={() => {
-                onChangeTitle(tpl.title);
-                onChangeCategory(tpl.category);
-                onChangePrompt(tpl.prompt);
-                onChangePromptDuration(tpl.duration);
-                onChangePromptAspect(tpl.aspect);
-                setShowAiPromptDrawer(true);
-              }}
-              style={styles.tplCard}
-            >
-              <View style={[styles.tplDot, { backgroundColor: theme.primary }]} />
-              <Text numberOfLines={1} style={styles.tplTitle}>{tpl.title}</Text>
-              <Text numberOfLines={1} style={styles.tplSub}>{tpl.subtitle}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-      </View>
-
-      {/* AI CHARACTER VIDEO GENERATOR DRAWER (Collapsible on demand) */}
+      {/* AI CHARACTER VIDEO GENERATOR DRAWER (Shown with Templates on click) */}
       {showAiPromptDrawer && (
         <View style={styles.card}>
           <View style={styles.rowBetween}>
@@ -274,15 +267,78 @@ export function CreateHubView({
               <StudioIcon name="sparkles" size={16} color={theme.accent} />
               <Text style={styles.cardTitle}>AI Character Video (3D)</Text>
             </View>
-            <Pressable
-              testID="collapse-ai-prompt-btn"
-              accessibilityLabel="Collapse AI character generator"
-              onPress={() => setShowAiPromptDrawer(false)}
-              style={styles.iconCircleBtn}
-            >
-              <StudioIcon name="chevronUp" size={15} color={theme.primary} />
-            </Pressable>
+            <View style={styles.inlineIconMeta}>
+              <View testID="free-ai-engine-badge" style={styles.freeBadgePill}>
+                <Text style={styles.freeBadgeText}>100% Free Open-Source</Text>
+              </View>
+              <Pressable
+                testID="collapse-ai-prompt-btn"
+                accessibilityLabel="Collapse AI character generator"
+                onPress={() => setShowAiPromptDrawer(false)}
+                style={styles.iconCircleBtn}
+              >
+                <StudioIcon name="chevronUp" size={15} color={theme.primary} />
+              </Pressable>
+            </View>
           </View>
+
+          <Text style={styles.sectionMiniHeader}>Studio Pro &amp; Character Templates (Tap to Fill)</Text>
+          <ScrollView
+            testID="ai-character-templates-strip"
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.templateRow}
+          >
+            {AI_CHARACTER_TEMPLATES.map(tpl => {
+              const selected = title === tpl.title && promptText === tpl.prompt;
+              return (
+                <Pressable
+                  key={tpl.id}
+                  testID={`ai-char-tpl-${tpl.id}`}
+                  onPress={() => {
+                    onChangeTitle(tpl.title);
+                    onChangeCategory(tpl.category);
+                    onChangePrompt(tpl.prompt);
+                    onChangePromptDuration(tpl.duration);
+                    onChangePromptAspect(tpl.aspect);
+                  }}
+                  style={[
+                    styles.charTplCard,
+                    selected && { borderColor: tpl.accent, backgroundColor: theme.primarySoft },
+                  ]}
+                >
+                  <View style={styles.charTplTop}>
+                    <Text style={styles.charTplAvatar}>{tpl.avatar}</Text>
+                    <View style={[styles.charRoleBadge, { borderColor: tpl.accent }]}>
+                      <Text numberOfLines={1} style={[styles.charRoleText, { color: tpl.accent }]}>
+                        {tpl.role}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text numberOfLines={1} style={styles.tplTitle}>{tpl.title}</Text>
+                  <Text numberOfLines={1} style={styles.tplSub}>{tpl.subtitle}</Text>
+                </Pressable>
+              );
+            })}
+            {STUDIO_TEMPLATES.map(tpl => (
+              <Pressable
+                key={tpl.id}
+                testID={`studio-tpl-${tpl.id}`}
+                onPress={() => {
+                  onChangeTitle(tpl.title);
+                  onChangeCategory(tpl.category);
+                  onChangePrompt(tpl.prompt);
+                  onChangePromptDuration(tpl.duration);
+                  onChangePromptAspect(tpl.aspect);
+                }}
+                style={styles.tplCard}
+              >
+                <View style={[styles.tplDot, { backgroundColor: tpl.accent }]} />
+                <Text numberOfLines={1} style={styles.tplTitle}>{tpl.title}</Text>
+                <Text numberOfLines={1} style={styles.tplSub}>{tpl.subtitle}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
 
           <TextInput
             accessibilityLabel="Project title"
@@ -309,6 +365,20 @@ export function CreateHubView({
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.starterRow}
           >
+            {[
+              { label: '+ Viral Hook', text: 'Stop scrolling! Here is what nobody tells you' },
+              { label: '+ 3 Steps', text: 'Follow these 3 quick steps for instant results' },
+              { label: '+ Save CTA', text: 'Save this video and follow for part two' },
+            ].map(enh => (
+              <Pressable
+                key={enh.label}
+                testID={`prompt-enhance-${enh.label.replace(/[^a-zA-Z]/g, '').toLowerCase()}`}
+                onPress={() => appendPromptBlock(enh.text)}
+                style={styles.enhanceChip}
+              >
+                <Text style={styles.enhanceText}>{enh.label}</Text>
+              </Pressable>
+            ))}
             {PROMPT_STARTERS.map(s => (
               <Pressable
                 key={s.label}
@@ -435,22 +505,49 @@ export function CreateHubView({
         </View>
 
         {recentProjects.length > 0 && (
-          <View style={styles.searchWrap}>
-            <TextInput
-              testID="project-search-input"
-              accessibilityLabel="Search saved projects"
-              value={projectSearch}
-              onChangeText={setProjectSearch}
-              placeholder="Search projects by title or niche..."
-              placeholderTextColor={theme.textMuted}
-              style={styles.searchInput}
-            />
-            {projectSearch.length > 0 && (
-              <Pressable onPress={() => setProjectSearch('')} style={styles.clearSearchBtn}>
-                <StudioIcon name="close" size={12} color={theme.textMuted} />
-              </Pressable>
-            )}
-          </View>
+          <>
+            <View style={styles.searchWrap}>
+              <TextInput
+                testID="project-search-input"
+                accessibilityLabel="Search saved projects"
+                value={projectSearch}
+                onChangeText={setProjectSearch}
+                placeholder="Search projects by title or niche..."
+                placeholderTextColor={theme.textMuted}
+                style={styles.searchInput}
+              />
+              {projectSearch.length > 0 && (
+                <Pressable onPress={() => setProjectSearch('')} style={styles.clearSearchBtn}>
+                  <StudioIcon name="close" size={12} color={theme.textMuted} />
+                </Pressable>
+              )}
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.starterRow}>
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'cooking_food', label: 'Cooking' },
+                  { id: 'mini_vlog', label: 'Vlog' },
+                  { id: 'travel', label: 'Travel' },
+                  { id: 'grwm_gurwm', label: 'GRWM' },
+                  { id: 'corporate_explainer', label: 'Corporate' },
+                ] as Array<{ id: 'all' | ContentCategory; label: string }>
+              ).map(f => {
+                const active = projectFilterCat === f.id;
+                return (
+                  <Pressable
+                    key={f.id}
+                    onPress={() => setProjectFilterCat(f.id)}
+                    style={[styles.miniPill, active && styles.miniPillActive]}
+                  >
+                    <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
+                      {f.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </>
         )}
 
         {filteredProjects.length === 0 ? (
@@ -489,7 +586,7 @@ export function CreateHubView({
                     ) : (
                       <StudioIcon name="film" size={24} color={theme.textMuted} />
                     )}
-                    <View style={styles.projCatBadgeOverlay}>
+                    <View style={[styles.projCatBadgeOverlay, { borderColor: niche.color }]}>
                       <Text style={styles.projCatText}>{niche.label}</Text>
                     </View>
                     <View style={styles.projDurBadgeOverlay}>
@@ -599,7 +696,7 @@ const createStyles = (t: ThemePalette) =>
     },
     quickTileLabel: { color: t.textSecondary, fontSize: 10, fontWeight: '800' },
     quickTileLabelActive: { color: t.primary },
-    templatesBlock: { gap: 6 },
+    quickTileSub: { color: t.textMuted, fontSize: 8.5, fontWeight: '700' },
     sectionMiniHeader: { color: t.textSecondary, fontSize: 12, fontWeight: '800', paddingHorizontal: 2 },
     templateRow: { gap: 9 },
     tplCard: {
@@ -684,9 +781,9 @@ const createStyles = (t: ThemePalette) =>
       gap: 8,
     },
     emptyProjectsText: { color: t.textMuted, fontSize: 12, textAlign: 'center', lineHeight: 17 },
-    projectsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+    projectsGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10 },
     projGridCard: {
-      width: '48.3%',
+      width: '48.2%',
       backgroundColor: t.surfaceElevated,
       borderRadius: RADII.md,
       borderWidth: 1,
@@ -727,7 +824,7 @@ const createStyles = (t: ThemePalette) =>
     projDurOverlayText: { color: '#f8fafc', fontSize: 9, fontWeight: '800' },
     projBody: { padding: 10, gap: 7 },
     projCatText: { color: '#f8fafc', fontSize: 9, fontWeight: '800' },
-    projTitle: { color: t.textPrimary, fontSize: 13, fontWeight: '800', minHeight: 34 },
+    projTitle: { color: t.textPrimary, fontSize: 13, fontWeight: '800', minHeight: 34, lineHeight: 17 },
     projCardFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     projMeta: { color: t.textMuted, fontSize: 9.5, fontWeight: '700' },
     projActionIcons: { flexDirection: 'row', alignItems: 'center', gap: 6 },
@@ -761,6 +858,24 @@ const createStyles = (t: ThemePalette) =>
       textAlignVertical: 'top',
     },
     starterRow: { gap: 8 },
+    freeBadgePill: {
+      backgroundColor: t.successBg,
+      borderWidth: 1,
+      borderColor: t.successText,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: RADII.pill,
+    },
+    freeBadgeText: { color: t.successText, fontSize: 9.5, fontWeight: '900' },
+    enhanceChip: {
+      backgroundColor: t.primarySoft,
+      borderWidth: 1,
+      borderColor: t.primary,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+      borderRadius: RADII.pill,
+    },
+    enhanceText: { color: t.primary, fontSize: 11, fontWeight: '800' },
     starterChip: {
       backgroundColor: t.surfaceElevated,
       borderWidth: 1,
@@ -815,6 +930,30 @@ const createStyles = (t: ThemePalette) =>
     nicheEmoji: { fontSize: 18 },
     nicheLabel: { color: t.textPrimary, fontSize: 11, fontWeight: '800' },
     nicheHint: { color: t.primary, fontSize: 11, fontWeight: '600' },
+    charTplCard: {
+      width: 158,
+      padding: 10,
+      borderRadius: RADII.md,
+      borderWidth: 1.2,
+      borderColor: t.border,
+      backgroundColor: t.surfaceSubtle,
+      gap: 4,
+    },
+    charTplTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 6,
+    },
+    charTplAvatar: { fontSize: 20 },
+    charRoleBadge: {
+      borderWidth: 1,
+      borderRadius: RADII.pill,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      maxWidth: 106,
+    },
+    charRoleText: { fontSize: 9, fontWeight: '800' },
     disabled: { opacity: 0.48 },
     pressed: { opacity: 0.78 },
   });

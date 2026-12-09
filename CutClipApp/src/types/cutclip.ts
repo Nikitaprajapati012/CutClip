@@ -82,12 +82,24 @@ export interface TimelineSegment {
   timeline_end_sec: number;
   speed: number;
   rotation_deg?: number;
+  fine_rotate_deg?: number;
   flip_h?: boolean;
   flip_v?: boolean;
+  reversed?: boolean;
   crop_mode?: string;
   animation_in?: string;
   volume?: number;
   clip_filter?: string | null;
+  clip_video_fx?: string | null;
+  mask_shape?: string;
+  mask_scale?: number;
+  mask_invert?: boolean;
+  mask_feather?: number;
+  mask_x_pct?: number;
+  mask_y_pct?: number;
+  opacity?: number;
+  fade_in_sec?: number;
+  fade_out_sec?: number;
   crop_focal_point: { x: number; y: number };
   zoom_keyframes: ZoomKeyframe[];
   transition_in: string;
@@ -108,6 +120,26 @@ export interface StickerOverlay {
   y_pct: number;
   scale: number;
   animation: string;
+}
+
+export interface PipOverlayItem {
+  pip_id: string;
+  label: string;
+  shape: 'rect' | 'circle' | 'rounded' | 'pill' | 'diamond' | 'heart';
+  source_clip_id?: string;
+  x_pct: number;
+  y_pct: number;
+  scale: number;
+  opacity?: number;
+  border_color?: string;
+  border_width?: number;
+  rotation_deg?: number;
+  flip_h?: boolean;
+  flip_v?: boolean;
+  muted?: boolean;
+  shadow?: boolean;
+  start_sec: number;
+  end_sec: number;
 }
 
 export interface ProfileGradeExt {
@@ -186,12 +218,24 @@ export interface CompositionBlueprint {
     saturation?: number;
     warmth?: number;
     vignette?: number;
+    filter_intensity?: number;
+    video_fx?: string;
+    visualizer_style?: string;
+    fade_matte?: number;
+    highlights?: number;
   };
   canvas: {
     aspect_ratio: string;
     width: number;
     height: number;
     fps: number;
+    background_hex?: string;
+    background_blur?: boolean;
+    background_blur_amount?: number;
+    background_padding?: number;
+    background_pattern?: string;
+    background_gradient?: [string, string] | null;
+    frame_style?: string;
     safe_zone: {
       top_pct: number;
       bottom_pct: number;
@@ -207,6 +251,7 @@ export interface CompositionBlueprint {
   };
   timeline_segments: TimelineSegment[];
   captions: {
+    enabled?: boolean;
     template_id: string;
     font_family: string;
     position_y_pct: number;
@@ -216,6 +261,7 @@ export interface CompositionBlueprint {
     vocal_chain: {
       denoise_model: string;
       eq_preset: string;
+      voice_fx?: string;
       target_lufs: number;
       volume?: number;
       mute?: boolean;
@@ -233,6 +279,7 @@ export interface CompositionBlueprint {
   };
   stickers?: StickerOverlay[];
   overlays?: TextOverlayItem[];
+  pip_overlays?: PipOverlayItem[];
   sfx_events?: SfxEvent[];
   platform_packages: PlatformPackages;
 }

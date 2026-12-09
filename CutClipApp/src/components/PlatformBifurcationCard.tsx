@@ -185,7 +185,10 @@ export function PlatformBifurcationCard({
             );
           })}
 
-          <Text style={styles.label}>Description &amp; Chapters</Text>
+          <View style={styles.fieldHeaderRow}>
+            <Text style={styles.label}>Description &amp; Chapters</Text>
+            <Text style={styles.charCount}>{(yt?.description ?? '').length} chars</Text>
+          </View>
           <TextInput
             multiline
             accessibilityLabel="YouTube description and chapters"
@@ -210,7 +213,23 @@ export function PlatformBifurcationCard({
             <Text style={styles.igBadgeText}>✓ 9:16 Safe-Zone Protected</Text>
           </View>
 
-          <Text style={styles.label}>Hook Caption + Save CTA</Text>
+          <View style={styles.fieldHeaderRow}>
+            <Text style={styles.label}>Hook Caption + Save CTA</Text>
+            <View style={styles.inlineRowSmall}>
+              <Text style={styles.charCount}>{(ig?.caption ?? '').length}/2200</Text>
+              <Pressable
+                testID="ig-append-cta-btn"
+                onPress={() =>
+                  updateInstagramCaption(
+                    `${(ig?.caption ?? '').trim()}\n\nSave this post for later & send to a friend!`.trim(),
+                  )
+                }
+                style={styles.miniCtaBtn}
+              >
+                <Text style={styles.miniCtaText}>+ Save CTA</Text>
+              </Pressable>
+            </View>
+          </View>
           <TextInput
             multiline
             accessibilityLabel="Instagram Reels caption"
@@ -237,7 +256,10 @@ export function PlatformBifurcationCard({
             </Text>
           </View>
 
-          <Text style={styles.label}>Storytelling Caption</Text>
+          <View style={styles.fieldHeaderRow}>
+            <Text style={styles.label}>Storytelling Caption</Text>
+            <Text style={styles.charCount}>{(fb?.caption ?? '').length} chars</Text>
+          </View>
           <TextInput
             multiline
             accessibilityLabel="Facebook storytelling caption"
@@ -333,6 +355,18 @@ const createStyles = (t: ThemePalette) =>
     shareBtnText: { color: t.onPrimary, fontSize: 12, fontWeight: '800' },
     section: { gap: SPACING.md },
     label: { color: t.textSecondary, fontSize: 12, fontWeight: '700' },
+    fieldHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    charCount: { color: t.textMuted, fontSize: 11, fontWeight: '700' },
+    inlineRowSmall: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    miniCtaBtn: {
+      backgroundColor: t.primarySoft,
+      borderWidth: 1,
+      borderColor: t.primary,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: RADII.pill,
+    },
+    miniCtaText: { color: t.primary, fontSize: 10.5, fontWeight: '800' },
     titlePill: {
       minHeight: 44,
       flexDirection: 'row',

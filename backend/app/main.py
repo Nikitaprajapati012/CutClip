@@ -96,6 +96,8 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
         is_demo: bool = False,
         preset_words: Optional[List[CaptionWord]] = None,
         aspect_override: Optional[str] = None,
+        auto_hook: bool = True,
+        auto_captions: bool = True,
     ) -> CompositionBlueprint:
         if not project.raw_clips:
             raise HTTPException(status_code=400, detail="Project has no raw clips to analyze.")
@@ -156,6 +158,8 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
             quality_preset=project.quality_preset,
             aspect_ratio=aspect,
             version=next_ver,
+            auto_hook=auto_hook,
+            auto_captions=auto_captions,
         )
 
         # Append additional uploaded raw clips sequentially
@@ -294,7 +298,12 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
             raw_clips=[clip],
         )
         store.save_project(project)
-        blueprint = _run_analysis(project, is_demo=True)
+        blueprint = _run_analysis(
+            project,
+            is_demo=True,
+            auto_hook=payload.auto_hook,
+            auto_captions=payload.auto_captions,
+        )
         return {
             "project": store.get_project(project_id).model_dump(),  # type: ignore[union-attr]
             "blueprint": blueprint.model_dump(),
@@ -342,6 +351,8 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
             is_demo=False,
             preset_words=words,
             aspect_override=payload.aspect_ratio,
+            auto_hook=payload.auto_hook,
+            auto_captions=payload.auto_captions,
         )
         return {
             "project": store.get_project(project_id).model_dump(),  # type: ignore[union-attr]
@@ -356,6 +367,8 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
         category: ContentCategory = Form(ContentCategory.AUTO_DETECT),
         quality_preset: QualityPreset = Form(QualityPreset.FHD_60),
         target_platforms: str = Form("youtube_shorts,instagram_reels,facebook_reels"),
+        auto_hook: bool = Form(True),
+        auto_captions: bool = Form(True),
     ) -> Dict[str, Any]:
         uploaded_files: List[UploadFile] = []
         if files:
@@ -403,7 +416,12 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
             raw_clips=raw_clips,
         )
         store.save_project(project)
-        blueprint = _run_analysis(project, is_demo=False)
+        blueprint = _run_analysis(
+            project,
+            is_demo=False,
+            auto_hook=auto_hook,
+            auto_captions=auto_captions,
+        )
         return {
             "project": store.get_project(project_id).model_dump(),  # type: ignore[union-attr]
             "blueprint": blueprint.model_dump(),

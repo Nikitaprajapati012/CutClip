@@ -164,6 +164,10 @@ export function ProjectStudioScreen({
       const data = await getProject(apiBase, projectId);
       setProject(data.project);
       setBlueprint(data.blueprint);
+      const bpAspect = data.blueprint?.canvas?.aspect_ratio;
+      if (bpAspect === '9:16' || bpAspect === '16:9' || bpAspect === '4:5') {
+        setAspectRatio(bpAspect);
+      }
       setJobs(data.jobs || []);
       setStatusMsg(`Resumed "${data.project.title}" — ready to edit.`);
       goToTab('editor');
@@ -240,6 +244,8 @@ export function ProjectStudioScreen({
         category,
         quality_preset: deriveQualityPreset(),
         target_platforms: selectedPlatforms,
+        auto_hook: autoHookPref,
+        auto_captions: autoCaptionsPref,
       });
       setProject(data.project);
       setBlueprint(data.blueprint);
@@ -274,6 +280,8 @@ export function ProjectStudioScreen({
         aspect_ratio: promptAspect,
         quality_preset: deriveQualityPreset(),
         target_platforms: selectedPlatforms,
+        auto_hook: autoHookPref,
+        auto_captions: autoCaptionsPref,
       });
       setProject(data.project);
       setBlueprint(data.blueprint);
@@ -303,6 +311,8 @@ export function ProjectStudioScreen({
         category,
         quality_preset: deriveQualityPreset(),
         target_platforms: selectedPlatforms,
+        auto_hook: autoHookPref,
+        auto_captions: autoCaptionsPref,
       });
       setProject(data.project);
       setBlueprint(data.blueprint);
@@ -319,6 +329,10 @@ export function ProjectStudioScreen({
 
   async function handleBlueprintChange(updated: CompositionBlueprint) {
     setBlueprint(updated);
+    const bpAspect = updated.canvas?.aspect_ratio;
+    if (bpAspect === '9:16' || bpAspect === '16:9' || bpAspect === '4:5') {
+      setAspectRatio(bpAspect);
+    }
     if (!project) return;
     try {
       const res = await updateBlueprint(apiBase, project.project_id, updated);
@@ -479,11 +493,11 @@ export function ProjectStudioScreen({
               accessibilityLabel="CutFit logo"
             />
           )}
-          <View>
-            <Text accessibilityRole="header" style={styles.brand}>
+          <View style={styles.brandTextWrap}>
+            <Text numberOfLines={1} accessibilityRole="header" style={styles.brand}>
               {effectiveTab === 'export' ? 'EXPORT STUDIO' : 'CUTFIT'}
             </Text>
-            <Text style={styles.brandSub}>
+            <Text numberOfLines={1} style={styles.brandSub}>
               {effectiveTab === 'editor'
                 ? project?.title || 'Project Editor'
                 : effectiveTab === 'export'
@@ -571,6 +585,7 @@ export function ProjectStudioScreen({
               firstClipId={project?.raw_clips?.[0]?.clip_id ?? blueprint.timeline_segments[0]?.clip_id ?? ''}
               blueprint={blueprint}
               proxyVideoUrl={proxyUrl}
+              initialShowSafeZone={defaultSafeGuides}
               onUpdateBlueprint={handleBlueprintChange}
               onNextSocial={() => {
                 setPublishSubTab('render');
@@ -751,7 +766,8 @@ const createStyles = (t: ThemePalette) =>
       borderBottomColor: t.border,
       backgroundColor: t.surface,
     },
-    brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 0, marginRight: 8 },
+    brandTextWrap: { flex: 1, minWidth: 0 },
     topBackBtn: {
       width: 34,
       height: 34,

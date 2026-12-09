@@ -249,15 +249,27 @@ def canvas_dimensions(
         (ResolutionTier.HD_720P, "9:16"): (720, 1280),
         (ResolutionTier.HD_720P, "16:9"): (1280, 720),
         (ResolutionTier.HD_720P, "4:5"): (720, 900),
+        (ResolutionTier.HD_720P, "1:1"): (720, 720),
+        (ResolutionTier.HD_720P, "4:3"): (960, 720),
+        (ResolutionTier.HD_720P, "2.35:1"): (1280, 544),
         (ResolutionTier.FHD_1080P, "9:16"): (1080, 1920),
         (ResolutionTier.FHD_1080P, "16:9"): (1920, 1080),
         (ResolutionTier.FHD_1080P, "4:5"): (1080, 1350),
+        (ResolutionTier.FHD_1080P, "1:1"): (1080, 1080),
+        (ResolutionTier.FHD_1080P, "4:3"): (1440, 1080),
+        (ResolutionTier.FHD_1080P, "2.35:1"): (1920, 816),
         (ResolutionTier.QHD_2K, "9:16"): (1440, 2560),
         (ResolutionTier.QHD_2K, "16:9"): (2560, 1440),
         (ResolutionTier.QHD_2K, "4:5"): (1440, 1800),
+        (ResolutionTier.QHD_2K, "1:1"): (1440, 1440),
+        (ResolutionTier.QHD_2K, "4:3"): (1920, 1440),
+        (ResolutionTier.QHD_2K, "2.35:1"): (2560, 1090),
         (ResolutionTier.UHD_4K, "9:16"): (2160, 3840),
         (ResolutionTier.UHD_4K, "16:9"): (3840, 2160),
         (ResolutionTier.UHD_4K, "4:5"): (1728, 2160),
+        (ResolutionTier.UHD_4K, "1:1"): (2160, 2160),
+        (ResolutionTier.UHD_4K, "4:3"): (2880, 2160),
+        (ResolutionTier.UHD_4K, "2.35:1"): (3840, 1634),
     }
     width, height = dim_table.get((resolution_tier, aspect_ratio), (1080, 1920))
     return width, height, fps
@@ -355,6 +367,8 @@ def build_blueprint(
     quality_preset: QualityPreset,
     aspect_ratio: str = "9:16",
     version: int = 1,
+    auto_hook: bool = True,
+    auto_captions: bool = True,
 ) -> CompositionBlueprint:
     """Build a schema-compliant CompositionBlueprint using niche-aware AI directing rules."""
     detected_cat = classify_niche(requested_category, words, clip.duration_sec)
@@ -395,7 +409,7 @@ def build_blueprint(
     segments: List[TimelineSegment] = []
     timeline_cursor = 0.0
 
-    if clip.duration_sec > 6.0 and (hook_end - hook_start) >= 1.0:
+    if auto_hook and clip.duration_sec > 6.0 and (hook_end - hook_start) >= 1.0:
         hook_dur = round(hook_end - hook_start, 3)
         segments.append(
             TimelineSegment(
@@ -481,7 +495,7 @@ def build_blueprint(
             safe_zone=SafeZone(top_pct=14.0, bottom_pct=22.0, right_pct=18.0),
         ),
         viral_hook=ViralHook(
-            enabled=clip.duration_sec > 6.0,
+            enabled=auto_hook and clip.duration_sec > 6.0,
             source_clip_id=clip.clip_id,
             source_start_sec=hook_start,
             source_end_sec=hook_end,
@@ -490,6 +504,7 @@ def build_blueprint(
         ),
         timeline_segments=segments,
         captions=CaptionsConfig(
+            enabled=auto_captions,
             template_id=niche.caption_template,
             font_family="Montserrat-ExtraBold",
             position_y_pct=68.0,

@@ -127,6 +127,13 @@ class CanvasConfig(BaseModel):
     width: int = 2160
     height: int = 3840
     fps: int = 60
+    background_hex: str = "#07090D"
+    background_blur: bool = False
+    background_blur_amount: int = 20
+    background_padding: int = 0
+    background_pattern: str = "none"
+    background_gradient: Optional[List[str]] = None
+    frame_style: str = "none"
     safe_zone: SafeZone = Field(default_factory=SafeZone)
 
 
@@ -141,6 +148,10 @@ class BlueprintProfile(BaseModel):
     saturation: float = 1.0
     warmth: float = 0.0
     vignette: float = 0.0
+    video_fx: str = "none"
+    visualizer_style: str = "none"
+    fade_matte: float = 0.0
+    highlights: float = 0.0
 
 
 class ViralHook(BaseModel):
@@ -179,18 +190,50 @@ class TimelineSegment(BaseModel):
     timeline_end_sec: float = Field(ge=0.0)
     speed: float = 1.0
     rotation_deg: int = 0
+    fine_rotate_deg: float = 0.0
     flip_h: bool = False
     flip_v: bool = False
+    reversed: bool = False
     crop_mode: str = "fill"
     animation_in: str = "none"
     volume: float = 1.0
     clip_filter: Optional[str] = None
+    clip_video_fx: Optional[str] = None
+    mask_shape: str = "none"
+    mask_scale: float = 1.0
+    mask_invert: bool = False
+    mask_feather: float = 0.0
+    mask_x_pct: float = 50.0
+    mask_y_pct: float = 50.0
+    opacity: float = 1.0
+    fade_in_sec: float = 0.0
+    fade_out_sec: float = 0.0
     crop_focal_point: FocalPoint = Field(default_factory=FocalPoint)
     zoom_keyframes: List[ZoomKeyframe] = Field(default_factory=list)
     transition_in: str = "hard_cut"
     sfx_cue: Optional[str] = None
     b_roll_overlay: Optional[BRollOverlay] = None
     excluded_by_user: bool = False
+
+
+class PipOverlayItem(BaseModel):
+    pip_id: str
+    label: str = "PIP Cam"
+    shape: str = "rounded"
+    source_clip_id: Optional[str] = None
+    x_pct: float = 72.0
+    y_pct: float = 24.0
+    scale: float = 1.0
+    opacity: float = 1.0
+    border_color: str = "#ffffff"
+    border_width: float = 2.0
+    rotation_deg: float = 0.0
+    flip_h: bool = False
+    flip_v: bool = False
+    muted: bool = True
+    shadow: bool = True
+    start_sec: float = 0.0
+    end_sec: float = 5.0
 
 
 class StickerOverlay(BaseModel):
@@ -240,6 +283,7 @@ class CaptionWord(BaseModel):
 
 
 class CaptionsConfig(BaseModel):
+    enabled: bool = True
     template_id: str = "hormozi_punch"
     font_family: str = "Montserrat-ExtraBold"
     position_y_pct: float = 68.0
@@ -249,6 +293,7 @@ class CaptionsConfig(BaseModel):
 class VocalChain(BaseModel):
     denoise_model: str = "deepfilternet3"
     eq_preset: str = "studio_warmth_presence"
+    voice_fx: str = "original"
     target_lufs: float = -14.0
     true_peak_db: float = -1.0
     gain_db: float = 0.0
@@ -290,6 +335,7 @@ class CompositionBlueprint(BaseModel):
     audio_mix: AudioMix
     stickers: List[StickerOverlay] = Field(default_factory=list)
     overlays: List[TextOverlayItem] = Field(default_factory=list)
+    pip_overlays: List[PipOverlayItem] = Field(default_factory=list)
     sfx_events: List[SfxEvent] = Field(default_factory=list)
     platform_packages: Dict[str, Any] = Field(default_factory=dict)
 
@@ -319,6 +365,8 @@ class CreateDemoProjectRequest(BaseModel):
     title: str = "CutClip Demo Vlog"
     category: ContentCategory = ContentCategory.MINI_VLOG
     quality_preset: QualityPreset = QualityPreset.FHD_30
+    auto_hook: bool = True
+    auto_captions: bool = True
     target_platforms: List[TargetPlatform] = Field(
         default_factory=lambda: [
             TargetPlatform.YOUTUBE_SHORTS,
@@ -335,6 +383,8 @@ class PromptVideoRequest(BaseModel):
     duration_sec: float = Field(default=12.0, ge=6.0, le=60.0)
     aspect_ratio: str = "9:16"
     quality_preset: QualityPreset = QualityPreset.FHD_60
+    auto_hook: bool = True
+    auto_captions: bool = True
     target_platforms: List[TargetPlatform] = Field(
         default_factory=lambda: [
             TargetPlatform.YOUTUBE_SHORTS,
