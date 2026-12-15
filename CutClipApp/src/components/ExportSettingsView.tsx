@@ -65,7 +65,7 @@ interface Props {
   onSaveJobToGallery: (job: RenderJob) => void;
 }
 
-export function ExportSettingsView({
+export const ExportSettingsView = React.memo(function ExportSettingsView({
   theme,
   apiBase,
   hasProject,
@@ -474,7 +474,7 @@ export function ExportSettingsView({
       )}
     </View>
   );
-}
+});
 
 const createStyles = (t: ThemePalette) =>
   StyleSheet.create({

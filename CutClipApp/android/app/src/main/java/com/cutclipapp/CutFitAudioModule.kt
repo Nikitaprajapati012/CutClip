@@ -10,6 +10,7 @@ import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.core.content.ContextCompat
 import com.facebook.react.bridge.ActivityEventListener
@@ -22,12 +23,16 @@ import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.Executors
 
 class CutFitAudioModule(private val reactCtx: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactCtx) {
 
   private val pickAudioRequestCode = 9412
+  private val pickVideosRequestCode = 9413
   private var pickPromise: Promise? = null
+  private var pickVideosPromise: Promise? = null
+  private val pickerExecutor = Executors.newSingleThreadExecutor()
 
   private var recorder: MediaRecorder? = null
   private var recordingFile: File? = null
@@ -44,6 +49,65 @@ class CutFitAudioModule(private val reactCtx: ReactApplicationContext) :
         resultCode: Int,
         data: Intent?,
     ) {
+      if (requestCode == pickVideosRequestCode) {
+        val promise = pickVideosPromise
+        pickVideosPromise = null
+        if (promise == null) return
+
+        if (resultCode != Activity.RESULT_OK || data == null) {
+          promise.reject("PICK_CANCELLED", "Video selection cancelled")
+          return
+        }
+
+        val uris = ArrayList<Uri>()
+        val clipData = data.clipData
+        if (clipData != null && clipData.itemCount > 0) {
+          for (i in 0 until clipData.itemCount) {
+            clipData.getItemAt(i)?.uri?.let { uris.add(it) }
+          }
+        } else {
+          data.data?.let { uris.add(it) }
+        }
+
+        if (uris.isEmpty()) {
+          promise.reject("PICK_CANCELLED", "No video selected")
+          return
+        }
+
+        pickerExecutor.submit {
+          try {
+            val outArray = Arguments.createArray()
+            uris.forEachIndexed { index, uri ->
+              try {
+                reactCtx.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+              } catch (_: Exception) {
+              }
+              val displayName = resolveDisplayName(uri, "clip_${index + 1}.mp4")
+              val mime = reactCtx.contentResolver.getType(uri)?.takeIf { it.startsWith("video/") }
+                  ?: "video/mp4"
+              val meta = probeVideoMetadata(uri)
+              val item = Arguments.createMap().apply {
+                putString("uri", uri.toString())
+                putString("fileName", displayName)
+                putString("type", mime)
+                putDouble("duration", meta.first)
+                putInt("width", meta.second)
+                putInt("height", meta.third)
+                putInt("selectionOrder", index)
+              }
+              outArray.pushMap(item)
+            }
+            promise.resolve(outArray)
+          } catch (e: Exception) {
+            promise.reject("PICK_VIDEOS_ERROR", e.message ?: "Failed to read selected videos", e)
+          }
+        }
+        return
+      }
+
       if (requestCode != pickAudioRequestCode) return
       val promise = pickPromise
       pickPromise = null
@@ -87,8 +151,8 @@ class CutFitAudioModule(private val reactCtx: ReactApplicationContext) :
 
   override fun getName(): String = "CutFitAudio"
 
-  private fun resolveDisplayName(uri: Uri): String {
-    var name = "local_audio.m4a"
+  private fun resolveDisplayName(uri: Uri, fallback: String = "local_audio.m4a"): String {
+    var name = fallback
     reactCtx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
       if (c.moveToFirst()) {
         val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
@@ -99,6 +163,24 @@ class CutFitAudioModule(private val reactCtx: ReactApplicationContext) :
       }
     }
     return name
+  }
+
+  private fun probeVideoMetadata(uri: Uri): Triple<Double, Int, Int> {
+    val retriever = MediaMetadataRetriever()
+    return try {
+      retriever.setDataSource(reactCtx, uri)
+      val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+      val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+      val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+      Triple(durMs / 1000.0, w, h)
+    } catch (_: Exception) {
+      Triple(0.0, 0, 0)
+    } finally {
+      try {
+        retriever.release()
+      } catch (_: Exception) {
+      }
+    }
   }
 
   private fun probeAudioDurationSec(file: File): Double {
@@ -115,6 +197,52 @@ class CutFitAudioModule(private val reactCtx: ReactApplicationContext) :
         retriever.release()
       } catch (_: Exception) {
       }
+    }
+  }
+
+  @ReactMethod
+  fun pickOrderedVideos(source: String, promise: Promise) {
+    val activity = reactCtx.currentActivity
+    if (activity == null) {
+      promise.reject("NO_ACTIVITY", "No active Android activity")
+      return
+    }
+    if (pickVideosPromise != null) {
+      pickVideosPromise?.reject("PICK_SUPERSEDED", "Replaced by new video picker")
+      pickVideosPromise = null
+    }
+    pickVideosPromise = promise
+    try {
+      val useOrderedLibrary = source != "folder" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+      if (useOrderedLibrary) {
+        val pickIntent = Intent("android.provider.action.PICK_IMAGES").apply {
+          type = "video/*"
+          putExtra("android.provider.extra.PICK_IMAGES_IN_ORDER", true)
+          try {
+            putExtra("android.provider.extra.PICK_IMAGES_MAX", MediaStore.getPickImagesMaxLimit())
+          } catch (_: Exception) {
+            putExtra("android.provider.extra.PICK_IMAGES_MAX", 100)
+          }
+        }
+        if (pickIntent.resolveActivity(activity.packageManager) != null) {
+          activity.startActivityForResult(pickIntent, pickVideosRequestCode)
+          return
+        }
+      }
+
+      val docIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        type = "video/*"
+        addCategory(Intent.CATEGORY_OPENABLE)
+        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      activity.startActivityForResult(
+          Intent.createChooser(docIntent, "Select Video Clips in Order"),
+          pickVideosRequestCode,
+      )
+    } catch (e: Exception) {
+      pickVideosPromise = null
+      promise.reject("PICK_LAUNCH_FAILED", e.message ?: "Cannot open video picker", e)
     }
   }
 

@@ -27,6 +27,8 @@ import {
   getDefaultApiBase,
   getProject,
   getProxyVideoUrl,
+  invalidateApiBaseCache,
+  isApiBaseRecentlyVerified,
   listJobs,
   listProjects,
   normalizePickedClipForUpload,
@@ -146,10 +148,16 @@ export function ProjectStudioScreen({
   const [savedPaths, setSavedPaths] = useState<Record<string, string>>({});
   const savedJobIdsRef = useRef<Set<string>>(new Set());
   const isMountedRef = useRef(true);
+  const blueprintSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const blueprintSaveSeqRef = useRef(0);
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      if (blueprintSaveTimerRef.current) {
+        clearTimeout(blueprintSaveTimerRef.current);
+        blueprintSaveTimerRef.current = null;
+      }
     };
   }, []);
   const [busy, setBusy] = useState(false);
@@ -165,8 +173,7 @@ export function ProjectStudioScreen({
     try {
       const res = await listProjects(apiBase);
       if (!isMountedRef.current) return;
-      const sorted = [...(res.projects || [])].reverse();
-      setRecentProjects(sorted);
+      setRecentProjects(res.projects || []);
     } catch {
       // Server may be offline during unit tests or cold boot
     } finally {
@@ -261,7 +268,7 @@ export function ProjectStudioScreen({
   ): Promise<T> {
     let candidates = getCandidateApiBases(apiBase);
     const gProcess = (globalThis as { process?: { env?: Record<string, string> } }).process;
-    if (options?.preflightProbe && !gProcess?.env?.JEST_WORKER_ID) {
+    if (options?.preflightProbe && !gProcess?.env?.JEST_WORKER_ID && !isApiBaseRecentlyVerified(apiBase)) {
       const reachable = await probeReachableApiBase(apiBase);
       if (reachable) {
         if (reachable !== apiBase && isMountedRef.current) {
@@ -284,6 +291,7 @@ export function ProjectStudioScreen({
         if (/^API (4|5)\d\d:/i.test(msg)) {
           throw err;
         }
+        invalidateApiBaseCache();
       }
     }
     throw lastErr instanceof Error ? lastErr : new Error('Network request failed');
@@ -612,12 +620,45 @@ export function ProjectStudioScreen({
       setAspectRatio(bpAspect);
     }
     if (!project) return;
-    try {
-      const res = await updateBlueprint(apiBase, project.project_id, updated);
-      setBlueprint(res.blueprint);
-    } catch {
-      // Keep responsive local state
+    const seq = ++blueprintSaveSeqRef.current;
+    const gProcess = (globalThis as { process?: { env?: Record<string, string> } }).process;
+    if (gProcess?.env?.JEST_WORKER_ID) {
+      try {
+        const res = await updateBlueprint(apiBase, project.project_id, updated);
+        if (blueprintSaveSeqRef.current === seq && isMountedRef.current) {
+          setBlueprint(res.blueprint);
+        }
+      } catch {
+        // Keep responsive local state
+      }
+      return;
     }
+
+    if (blueprintSaveTimerRef.current) {
+      clearTimeout(blueprintSaveTimerRef.current);
+    }
+    const targetProjectId = project.project_id;
+    const targetApiBase = apiBase;
+    blueprintSaveTimerRef.current = setTimeout(() => {
+      blueprintSaveTimerRef.current = null;
+      void updateBlueprint(targetApiBase, targetProjectId, updated)
+        .then(res => {
+          if (blueprintSaveSeqRef.current === seq && isMountedRef.current) {
+            setBlueprint(prev =>
+              prev && prev.blueprint_id === res.blueprint.blueprint_id
+                ? {
+                    ...prev,
+                    version: res.blueprint.version,
+                    analysis_metadata: res.blueprint.analysis_metadata,
+                  }
+                : res.blueprint,
+            );
+          }
+        })
+        .catch(() => {
+          // Keep responsive local state
+        });
+    }, 280);
   }
 
   async function handleSaveJobToGallery(job: RenderJob) {

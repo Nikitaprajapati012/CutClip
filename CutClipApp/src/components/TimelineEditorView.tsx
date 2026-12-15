@@ -1883,7 +1883,7 @@ const DraggableResizableVideoClip = React.memo(function DraggableResizableVideoC
   prev.theme === next.theme,
 );
 
-export function TimelineEditorView({
+export const TimelineEditorView = React.memo(function TimelineEditorView({
   theme,
   appMode = 'pro',
   planId = 'pro_studio',
@@ -3607,9 +3607,11 @@ export function TimelineEditorView({
   const isAiPromptProject = blueprint.analysis_metadata.whisper_backend === 'ai-prompt-storyboard';
   const segmentThumbMap = useMemo(() => {
     const map: Record<string, string[]> = {};
+    const totalSegs = blueprint.timeline_segments.length;
+    const maxPerSeg = totalSegs > 8 ? 2 : 4;
     blueprint.timeline_segments.forEach(seg => {
       const srcDur = Math.max(0.5, seg.source_end_sec - seg.source_start_sec);
-      const count = Math.min(5, Math.max(2, Math.ceil(srcDur / 2.6)));
+      const count = totalSegs > 8 ? 2 : Math.min(maxPerSeg, Math.max(2, Math.ceil(srcDur / 3.0)));
       const uris: string[] = [];
       const cid = seg.clip_id || firstClipId;
       for (let i = 0; i < count; i++) {
@@ -4033,7 +4035,7 @@ export function TimelineEditorView({
                       return;
                     }
                     const nextTimeline = sourceTimeToTimelineTime(rawSrc, curSeg);
-                    if (Math.abs(nextTimeline - currentTimeRef.current) >= 0.04) {
+                    if (Math.abs(nextTimeline - currentTimeRef.current) >= 0.08) {
                       currentTimeRef.current = nextTimeline;
                       setCurrentTime(nextTimeline);
                     }
@@ -8534,7 +8536,7 @@ export function TimelineEditorView({
       )}
     </View>
   );
-}
+});
 
 const createStyles = (t: ThemePalette) =>
   StyleSheet.create({

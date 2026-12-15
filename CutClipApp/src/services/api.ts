@@ -203,14 +203,38 @@ async function probeFirstOk(bases: string[], timeoutMs: number): Promise<string 
   }
 }
 
+let lastVerifiedBase: string | null = null;
+let lastVerifiedAtMs = 0;
+const API_BASE_CACHE_TTL_MS = 30000;
+
+export function isApiBaseRecentlyVerified(base?: string): boolean {
+  if (!base || isJestEnv()) return false;
+  return (
+    lastVerifiedBase === base.replace(/\/+$/, '') &&
+    Date.now() - lastVerifiedAtMs < API_BASE_CACHE_TTL_MS
+  );
+}
+
+export function invalidateApiBaseCache(): void {
+  lastVerifiedBase = null;
+  lastVerifiedAtMs = 0;
+}
+
 export async function probeReachableApiBase(preferred?: string): Promise<string | null> {
   if (typeof fetch !== 'function') return null;
+  if (preferred && isApiBaseRecentlyVerified(preferred)) {
+    return preferred.replace(/\/+$/, '');
+  }
   const allCandidates = getCandidateApiBases(preferred);
   const directCandidates = allCandidates.filter(c => !c.endsWith('/__cutfit_api'));
   const proxyCandidates = allCandidates.filter(c => c.endsWith('/__cutfit_api'));
 
   const directHit = await probeFirstOk(directCandidates, 1000);
   if (directHit) {
+    if (!isJestEnv()) {
+      lastVerifiedBase = directHit;
+      lastVerifiedAtMs = Date.now();
+    }
     return directHit;
   }
 
@@ -232,7 +256,12 @@ export async function probeReachableApiBase(preferred?: string): Promise<string 
     }
   }
 
-  return probeFirstOk(Array.from(stage2Candidates), 1500);
+  const stage2Hit = await probeFirstOk(Array.from(stage2Candidates), 1500);
+  if (stage2Hit && !isJestEnv()) {
+    lastVerifiedBase = stage2Hit;
+    lastVerifiedAtMs = Date.now();
+  }
+  return stage2Hit;
 }
 
 export function getProxyVideoUrl(
@@ -390,8 +419,8 @@ async function postFormDataWithProgress<T>(
       xhr.upload.onprogress = evt => {
         if (!evt.lengthComputable || evt.total <= 0) return;
         const ratio = Math.max(0, Math.min(1, evt.loaded / evt.total));
-        // Map real byte upload to 4%..60% so 60%..100% reflects server FFmpeg + AI analysis
-        const pct = Math.max(4, Math.min(60, Math.round(4 + ratio * 56)));
+        // Map real byte upload to 4%..78% so 82%..100% reflects fast server probe + timeline creation
+        const pct = Math.max(4, Math.min(78, Math.round(4 + ratio * 74)));
         onProgress?.({
           percent: pct,
           stage: `Uploading ${clipCount} clip${clipCount > 1 ? 's' : ''}...`,
@@ -404,12 +433,11 @@ async function postFormDataWithProgress<T>(
         stopProcessingTimer = startPhasedProgressDriver(
           onProgress,
           [
-            { percent: 64, stage: 'Extracting audio & proxy...', detail: 'Normalizing video stream' },
-            { percent: 76, stage: 'Transcribing speech & pauses...', detail: 'Word timestamps & hooks' },
-            { percent: 88, stage: 'Building smart timeline...', detail: 'Framing & caption sync' },
-            { percent: 95, stage: 'Finalizing studio project...', detail: 'Almost ready' },
+            { percent: 82, stage: 'Analyzing audio & metadata...', detail: 'Preparing clip streams' },
+            { percent: 90, stage: 'Building smart timeline...', detail: 'Framing & caption sync' },
+            { percent: 96, stage: 'Opening Studio Editor...', detail: 'Almost ready' },
           ],
-          1100,
+          450,
         );
       };
     }
@@ -460,8 +488,13 @@ export async function uploadRawClipsProject(
     onProgress?: (progress: ProjectCreationProgress) => void;
   },
 ): Promise<{ project: CutClipProject; blueprint: CompositionBlueprint }> {
+  const orderedClips = params.clips
+    .map((clip, idx) => ({ clip, idx }))
+    .sort((a, b) => (a.clip.selectionOrder ?? a.idx) - (b.clip.selectionOrder ?? b.idx))
+    .map(item => item.clip);
+
   const form = new FormData();
-  params.clips.forEach((clip, idx) => {
+  orderedClips.forEach((clip, idx) => {
     const norm = normalizePickedClipForUpload(clip, idx);
     form.append('files', {
       uri: norm.uri,
@@ -469,6 +502,10 @@ export async function uploadRawClipsProject(
       type: norm.type,
     } as unknown as Blob);
   });
+  form.append(
+    'clip_order',
+    JSON.stringify(orderedClips.map((c, idx) => c.selectionOrder ?? idx)),
+  );
   form.append('title', params.title);
   form.append('category', params.category);
   form.append('quality_preset', params.quality_preset);

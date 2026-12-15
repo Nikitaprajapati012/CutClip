@@ -24,6 +24,8 @@ import {
   getLibraryAudioUrl,
 } from '../services/api';
 import {
+  hasNativeOrderedVideoPicker,
+  pickOrderedVideos,
   playAuditionSound,
   stopAuditionSound,
   subscribeAuditionEnded,
@@ -332,18 +334,43 @@ export function ReadyTemplatesModal({
   async function handlePickClipsForTemplate(tpl: ReadyVideoTemplate) {
     const resolved = resolveEffectiveTemplate(tpl);
     try {
-      const res = await launchImageLibrary({
-        mediaType: 'video',
-        selectionLimit: Math.max(1, Math.min(6, resolved.clipCount)),
-        includeExtra: true,
-      });
-      if (res.didCancel) return;
-      const assets = (res.assets ?? []).filter(a => Boolean(a.uri));
-      if (assets.length === 0) {
+      let assets: Array<{
+        uri?: string;
+        fileName?: string;
+        type?: string;
+        duration?: number;
+        width?: number;
+        height?: number;
+        fileSize?: number;
+        selectionOrder?: number;
+      }> = [];
+
+      if (hasNativeOrderedVideoPicker()) {
+        try {
+          assets = await pickOrderedVideos('library');
+        } catch (nativeErr) {
+          const msg = nativeErr instanceof Error ? nativeErr.message : String(nativeErr);
+          if (msg.toLowerCase().includes('cancel')) return;
+          throw nativeErr;
+        }
+      } else {
+        const res = await launchImageLibrary({
+          mediaType: 'video',
+          selectionLimit: 0,
+          includeExtra: true,
+        });
+        if (res.didCancel) return;
+        assets = res.assets ?? [];
+      }
+
+      const filtered = assets
+        .filter(a => Boolean(a.uri))
+        .sort((a, b) => (a.selectionOrder ?? 0) - (b.selectionOrder ?? 0));
+      if (filtered.length === 0) {
         onError('No videos selected for template.');
         return;
       }
-      const mapped: PickedClip[] = assets.map((a, idx) => ({
+      const mapped: PickedClip[] = filtered.map((a, idx) => ({
         id: `${Date.now()}_${idx}`,
         uri: a.uri!,
         fileName: a.fileName || `tpl_clip_${idx + 1}.mp4`,
@@ -352,6 +379,7 @@ export function ReadyTemplatesModal({
         width: a.width,
         height: a.height,
         fileSize: a.fileSize,
+        selectionOrder: a.selectionOrder ?? idx,
       }));
       onUseWithClips(resolved, mapped);
     } catch (err) {

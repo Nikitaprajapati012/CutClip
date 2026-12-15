@@ -1,0 +1,179 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  CompositionBlueprint,
+  CompositionBlueprintSchema,
+  CutClipProject,
+  CutClipProjectSchema,
+  PlanTierId,
+  RenderJob,
+  RenderJobSchema,
+} from './models.js';
+
+export class ProjectStore {
+  readonly baseDir: string;
+  readonly projectsDir: string;
+
+  constructor(baseDir: string) {
+    this.baseDir = path.resolve(baseDir);
+    this.projectsDir = path.join(this.baseDir, 'projects');
+    fs.mkdirSync(this.projectsDir, { recursive: true });
+  }
+
+  private assertSafeId(id: string): string {
+    const clean = path.basename(id);
+    if (!clean || clean !== id || clean === '.' || clean === '..') {
+      throw new Error(`Invalid identifier: ${id}`);
+    }
+    return clean;
+  }
+
+  projectDir(projectId: string): string {
+    const dir = path.join(this.projectsDir, this.assertSafeId(projectId));
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+
+  rawDir(projectId: string): string {
+    const dir = path.join(this.projectDir(projectId), 'raw');
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+
+  rendersDir(projectId: string): string {
+    const dir = path.join(this.projectDir(projectId), 'renders');
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+
+  audioDir(projectId: string): string {
+    const dir = path.join(this.projectDir(projectId), 'audio');
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+
+  thumbsDir(projectId: string): string {
+    const dir = path.join(this.projectDir(projectId), 'thumbs');
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+
+  audioCacheDir(): string {
+    const dir = path.join(this.baseDir, 'audio_cache');
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+
+  saveProject(project: CutClipProject): CutClipProject {
+    const validated = CutClipProjectSchema.parse(project);
+    const p = path.join(this.projectDir(validated.project_id), 'project.json');
+    fs.writeFileSync(p, JSON.stringify(validated, null, 2), 'utf-8');
+    return validated;
+  }
+
+  getProject(projectId: string): CutClipProject | null {
+    const safeId = path.basename(projectId);
+    if (!safeId || safeId !== projectId) return null;
+    const p = path.join(this.projectsDir, safeId, 'project.json');
+    if (!fs.existsSync(p)) return null;
+    const raw = JSON.parse(fs.readFileSync(p, 'utf-8')) as unknown;
+    return CutClipProjectSchema.parse(raw);
+  }
+
+  listProjects(): CutClipProject[] {
+    if (!fs.existsSync(this.projectsDir)) return [];
+    const entries = fs.readdirSync(this.projectsDir, { withFileTypes: true });
+    const items: CutClipProject[] = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const pj = path.join(this.projectsDir, entry.name, 'project.json');
+      if (!fs.existsSync(pj)) continue;
+      try {
+        const raw = JSON.parse(fs.readFileSync(pj, 'utf-8')) as unknown;
+        items.push(CutClipProjectSchema.parse(raw));
+      } catch {
+        // Skip malformed project entry
+      }
+    }
+    return items.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }
+
+  deleteProject(projectId: string): boolean {
+    const safeId = path.basename(projectId);
+    if (!safeId || safeId !== projectId) return false;
+    const target = path.join(this.projectsDir, safeId);
+    if (!fs.existsSync(target)) return false;
+    fs.rmSync(target, { recursive: true, force: true });
+    return true;
+  }
+
+  saveBlueprint(blueprint: CompositionBlueprint): CompositionBlueprint {
+    const validated = CompositionBlueprintSchema.parse(blueprint);
+    const pdir = this.projectDir(validated.project_id);
+    const bdir = path.join(pdir, 'blueprints');
+    fs.mkdirSync(bdir, { recursive: true });
+    const serialized = JSON.stringify(validated, null, 2);
+    fs.writeFileSync(path.join(bdir, `v${validated.version}.json`), serialized, 'utf-8');
+    fs.writeFileSync(path.join(pdir, 'active_blueprint.json'), serialized, 'utf-8');
+    return validated;
+  }
+
+  getActiveBlueprint(projectId: string): CompositionBlueprint | null {
+    const safeId = path.basename(projectId);
+    if (!safeId || safeId !== projectId) return null;
+    const p = path.join(this.projectsDir, safeId, 'active_blueprint.json');
+    if (!fs.existsSync(p)) return null;
+    const raw = JSON.parse(fs.readFileSync(p, 'utf-8')) as unknown;
+    return CompositionBlueprintSchema.parse(raw);
+  }
+
+  saveJob(job: RenderJob): RenderJob {
+    const validated = RenderJobSchema.parse(job);
+    const jpath = path.join(this.projectDir(validated.project_id), 'jobs.json');
+    let jobs: Record<string, RenderJob> = {};
+    if (fs.existsSync(jpath)) {
+      try {
+        jobs = JSON.parse(fs.readFileSync(jpath, 'utf-8')) as Record<string, RenderJob>;
+      } catch {
+        jobs = {};
+      }
+    }
+    jobs[validated.job_id] = validated;
+    fs.writeFileSync(jpath, JSON.stringify(jobs, null, 2), 'utf-8');
+    return validated;
+  }
+
+  listJobs(projectId: string): RenderJob[] {
+    const safeId = path.basename(projectId);
+    if (!safeId || safeId !== projectId) return [];
+    const jpath = path.join(this.projectsDir, safeId, 'jobs.json');
+    if (!fs.existsSync(jpath)) return [];
+    const raw = JSON.parse(fs.readFileSync(jpath, 'utf-8')) as Record<string, unknown>;
+    return Object.values(raw)
+      .map(v => RenderJobSchema.parse(v))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }
+
+  getActivePlan(): PlanTierId {
+    const ppath = path.join(this.baseDir, 'active_plan.json');
+    if (!fs.existsSync(ppath)) return 'free';
+    try {
+      const data = JSON.parse(fs.readFileSync(ppath, 'utf-8')) as { plan_id?: string };
+      const pid = data?.plan_id ?? 'free';
+      if (pid === 'free' || pid === 'creator' || pid === 'pro_studio') {
+        return pid;
+      }
+      return 'free';
+    } catch {
+      return 'free';
+    }
+  }
+
+  setActivePlan(planId: string): PlanTierId {
+    const clean: PlanTierId =
+      planId === 'creator' || planId === 'pro_studio' ? planId : 'free';
+    const ppath = path.join(this.baseDir, 'active_plan.json');
+    fs.writeFileSync(ppath, JSON.stringify({ plan_id: clean }, null, 2), 'utf-8');
+    return clean;
+  }
+}

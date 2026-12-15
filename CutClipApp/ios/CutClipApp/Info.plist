@@ -43,7 +43,9 @@
 	<key>NSCameraUsageDescription</key>
 	<string>CutClip needs camera access so you can record raw video clips directly into your project.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>CutClip needs microphone access when recording video clips with your original voice.</string>
+	<string>CutFit needs microphone access when recording video clips or live voiceovers with your original voice.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>CutFit connects to your local development or studio media server over the local network.</string>
 	<key>RCTNewArchEnabled</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

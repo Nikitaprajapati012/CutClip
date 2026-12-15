@@ -55,6 +55,7 @@ export interface PickedClip {
   width?: number;
   height?: number;
   fileSize?: number;
+  selectionOrder?: number;
 }
 
 export interface CaptionWord {

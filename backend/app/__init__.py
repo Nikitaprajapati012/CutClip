@@ -1,1 +1,0 @@
-"""CutClip backend application package."""

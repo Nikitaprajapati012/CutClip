@@ -12,27 +12,10 @@ Thumbs.db
 .env.*
 !.env.example
 
-# Python / Backend
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-*.egg-info/
-.installed.cfg
-*.egg
-.venv/
-venv/
-env/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.coverage
-htmlcov/
-/backend/data/
-
-# Node.js / Web (Next.js)
+# Server / Node.js / Web
 node_modules/
+/server/dist/
+/server/data/
 /web/.next/
 /web/out/
 *.tsbuildinfo

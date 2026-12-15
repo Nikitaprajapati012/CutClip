@@ -11,6 +11,10 @@ import {
   View,
 } from 'react-native';
 import { launchImageLibrary } from 'react-native-image-picker';
+import {
+  hasNativeOrderedVideoPicker,
+  pickOrderedVideos,
+} from '../services/audioBridge';
 import { getPlanDefinition, hasPlanAccess } from '../data/plans';
 import {
   AI_CHARACTER_TEMPLATES,
@@ -79,7 +83,7 @@ interface Props {
   onError: (msg: string) => void;
 }
 
-export function CreateHubView({
+export const CreateHubView = React.memo(function CreateHubView({
   theme,
   appMode = 'pro',
   planId = 'pro_studio',
@@ -144,23 +148,47 @@ export function CreateHubView({
   const selectedNiche =
     NICHE_CARDS.find(n => n.id === category) ?? NICHE_CARDS[0];
 
-  async function handleDirectFileExplorer() {
+  async function handleDirectFileExplorer(source: 'library' | 'folder' = 'library') {
     onError('');
     try {
-      const res = await launchImageLibrary({
-        mediaType: 'video',
-        selectionLimit: 5,
-        videoQuality: 'high',
-      });
-      if (res.didCancel) return;
-      if (res.errorCode || res.errorMessage) {
-        onError(
-          res.errorMessage || `Could not open video library (${res.errorCode}).`,
-        );
-        return;
+      let rawAssets: Array<{
+        uri?: string;
+        fileName?: string;
+        type?: string;
+        duration?: number;
+        width?: number;
+        height?: number;
+        fileSize?: number;
+        selectionOrder?: number;
+      }> = [];
+
+      if (hasNativeOrderedVideoPicker()) {
+        try {
+          rawAssets = await pickOrderedVideos(source);
+        } catch (nativeErr) {
+          const msg = nativeErr instanceof Error ? nativeErr.message : String(nativeErr);
+          if (msg.toLowerCase().includes('cancel')) return;
+          throw nativeErr;
+        }
+      } else {
+        const res = await launchImageLibrary({
+          mediaType: 'video',
+          selectionLimit: 0,
+          videoQuality: 'high',
+        });
+        if (res.didCancel) return;
+        if (res.errorCode || res.errorMessage) {
+          onError(
+            res.errorMessage || `Could not open video library (${res.errorCode}).`,
+          );
+          return;
+        }
+        rawAssets = res.assets || [];
       }
-      const next: PickedClip[] = (res.assets || [])
+
+      const next: PickedClip[] = rawAssets
         .filter(a => Boolean(a.uri))
+        .sort((a, b) => (a.selectionOrder ?? 0) - (b.selectionOrder ?? 0))
         .map((a, i) => {
           const baseClip: PickedClip = {
             id: `${Date.now()}_${i}`,
@@ -171,6 +199,7 @@ export function CreateHubView({
             width: a.width,
             height: a.height,
             fileSize: a.fileSize,
+            selectionOrder: a.selectionOrder ?? i,
           };
           const norm = normalizePickedClipForUpload(baseClip, i);
           return {
@@ -243,9 +272,18 @@ export function CreateHubView({
                     : 'Pro Mode · Multi-track timeline & grading'}
             </Text>
           </View>
-          <View style={styles.heroFolderPill}>
+          <Pressable
+            testID="new-project-folder-btn"
+            accessibilityRole="button"
+            accessibilityLabel="Select unlimited clips in order from source folder"
+            disabled={busy}
+            onPress={() => {
+              void handleDirectFileExplorer('folder');
+            }}
+            style={styles.heroFolderPill}
+          >
             <StudioIcon name="folder" size={18} color={theme.primary} />
-          </View>
+          </Pressable>
         </Pressable>
 
         {busy ? (
@@ -852,7 +890,7 @@ export function CreateHubView({
       </View>
     </View>
   );
-}
+});
 
 const createStyles = (t: ThemePalette) =>
   StyleSheet.create({
