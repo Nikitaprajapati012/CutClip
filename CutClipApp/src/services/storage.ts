@@ -13,14 +13,9 @@ export function getGalleryFolderLabel(): string {
 async function ensureAndroidGalleryPermission(): Promise<void> {
   if (Platform.OS !== 'android') return;
 
+  // Android 10+ (API 29+) saves exported MP4s to DCIM/CutFit via scoped MediaStore without broad gallery read permissions.
   const apiLevel = Number(Platform.Version);
-  if (apiLevel >= 33) {
-    const granted = await PermissionsAndroid.request(
-      PermissionsAndroid.PERMISSIONS.READ_MEDIA_VIDEO,
-    );
-    if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
-      throw new Error('Video media permission is required to save to CutFit Gallery.');
-    }
+  if (apiLevel >= 29) {
     return;
   }
 

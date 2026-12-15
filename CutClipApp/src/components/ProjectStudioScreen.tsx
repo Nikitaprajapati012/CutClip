@@ -13,15 +13,26 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import cutfitLogo from '../assets/cutfit_logo.png';
 import {
+  clampExportSettingsForPlan,
+  getPlanDefinition,
+  hasPlanAccess,
+} from '../data/plans';
+import type { ReadyVideoTemplate } from '../data/presets';
+import {
   createDemoProject,
   createPromptProject,
   deleteProject,
+  fetchActivePlan,
+  getCandidateApiBases,
   getDefaultApiBase,
   getProject,
   getProxyVideoUrl,
   listJobs,
   listProjects,
+  normalizePickedClipForUpload,
+  probeReachableApiBase,
   triggerRender,
+  updateActivePlan,
   updateBlueprint,
   uploadRawClipsProject,
 } from '../services/api';
@@ -37,6 +48,9 @@ import type {
   CutClipProject,
   ExportFps,
   PickedClip,
+  PlanFeatureKey,
+  PlanTierId,
+  ProjectCreationProgress,
   QualityPreset,
   RenderJob,
   ResolutionTier,
@@ -46,7 +60,9 @@ import type {
 import { CreateHubView } from './CreateHubView';
 import { ExportSettingsView } from './ExportSettingsView';
 import { GradientCanvas } from './GradientCanvas';
+import { PlanUpgradeModal } from './PlanUpgradeModal';
 import { PlatformBifurcationCard } from './PlatformBifurcationCard';
+import { applyReadyTemplateToBlueprint } from './ReadyTemplatesView';
 import { SettingsScreen } from './SettingsScreen';
 import { StudioIcon } from './StudioIcon';
 import { TimelineEditorView } from './TimelineEditorView';
@@ -63,7 +79,7 @@ interface Props {
 const APP_MODES: Array<{ id: AppMode; label: string; desc: string }> = [
   { id: 'quick', label: 'Quick', desc: 'Fast 1-tap edits & export' },
   { id: 'pro', label: 'Pro', desc: 'Full multi-track & color grade' },
-  { id: 'ai', label: 'AI', desc: '3D characters & viral scripts' },
+  { id: 'ai', label: 'AI', desc: 'AI story reels & viral scripts' },
 ];
 
 export function ProjectStudioScreen({
@@ -87,7 +103,13 @@ export function ProjectStudioScreen({
   const [screenTab, setScreenTab] = useState<ScreenTab>('create');
   const [publishSubTab, setPublishSubTab] = useState<'render' | 'social'>('render');
   const [showSettings, setShowSettings] = useState(false);
-  const [apiBase] = useState(getDefaultApiBase());
+  const [planId, setPlanId] = useState<PlanTierId>('free');
+  const [upgradeModal, setUpgradeModal] = useState<{
+    visible: boolean;
+    featureKey?: PlanFeatureKey | null;
+    label?: string;
+  }>({ visible: false });
+  const [apiBase, setApiBase] = useState(getDefaultApiBase());
   const [autoHookPref, setAutoHookPref] = useState(true);
   const [autoCaptionsPref, setAutoCaptionsPref] = useState(true);
   const [defaultSafeGuides, setDefaultSafeGuides] = useState(false);
@@ -99,10 +121,11 @@ export function ProjectStudioScreen({
   const [promptText, setPromptText] = useState('');
   const [promptDuration, setPromptDuration] = useState(12);
   const [promptAspect, setPromptAspect] = useState<AspectRatioOption>('9:16');
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
 
-  // Export state
-  const [resolution, setResolution] = useState<ResolutionTier>('4k');
-  const [fps, setFps] = useState<ExportFps>(60);
+  // Export state (initially matched to active plan ceiling; auto-upgrades on plan unlock)
+  const [resolution, setResolution] = useState<ResolutionTier>('1080p');
+  const [fps, setFps] = useState<ExportFps>(30);
   const [aspectRatio, setAspectRatio] = useState<AspectRatioOption>('9:16');
   const [codec, setCodec] = useState<VideoCodec>('h264');
   const [bitrateTier, setBitrateTier] = useState<BitrateTier>('high');
@@ -130,6 +153,7 @@ export function ProjectStudioScreen({
     };
   }, []);
   const [busy, setBusy] = useState(false);
+  const [creationProgress, setCreationProgress] = useState<ProjectCreationProgress | null>(null);
   const [rendering, setRendering] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
@@ -155,6 +179,115 @@ export function ProjectStudioScreen({
   useEffect(() => {
     void refreshRecentProjects();
   }, [refreshRecentProjects]);
+
+  useEffect(() => {
+    const gProcess = (globalThis as { process?: { env?: Record<string, string> } }).process;
+    if (gProcess?.env?.JEST_WORKER_ID || typeof fetch !== 'function') return;
+    let active = true;
+    void (async () => {
+      try {
+        const res = await fetchActivePlan(apiBase);
+        if (active && res?.active_plan && isMountedRef.current) {
+          handleSelectPlan(res.active_plan, { skipRemoteSync: true });
+        }
+      } catch {
+        // Offline / local fallback keeps active plan
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [apiBase]);
+
+  function openUpgradeFor(featureKey?: PlanFeatureKey, label?: string) {
+    setUpgradeModal({ visible: true, featureKey: featureKey ?? null, label });
+  }
+
+  function handleSelectPlan(
+    nextPlanId: PlanTierId,
+    options?: { skipRemoteSync?: boolean },
+  ) {
+    setPlanId(nextPlanId);
+    const planDef = getPlanDefinition(nextPlanId);
+    const clamped = clampExportSettingsForPlan(nextPlanId, {
+      resolution,
+      fps,
+      codec,
+      bitrateTier,
+      aspectRatio,
+    });
+    if (nextPlanId === 'creator' && resolution === '1080p' && fps === 30) {
+      setResolution('2k');
+      setFps(60);
+    } else if (nextPlanId === 'pro_studio') {
+      setResolution('4k');
+      setFps(60);
+    } else {
+      setResolution(clamped.resolution);
+      setFps(clamped.fps);
+      setCodec(clamped.codec);
+      setBitrateTier(clamped.bitrateTier);
+    }
+    if (appMode === 'ai' && !hasPlanAccess(nextPlanId, 'ai_story_video')) {
+      setAppMode('pro');
+    }
+    if (!options?.skipRemoteSync) {
+      setStatusMsg(`${planDef.name} plan activated — ${planDef.tagline}`);
+    }
+    const gProcess = (globalThis as { process?: { env?: Record<string, string> } }).process;
+    if (!options?.skipRemoteSync && !gProcess?.env?.JEST_WORKER_ID && typeof fetch === 'function') {
+      void updateActivePlan(apiBase, nextPlanId).catch(() => {});
+    }
+  }
+
+  useEffect(() => {
+    const gProcess = (globalThis as { process?: { env?: Record<string, string> } }).process;
+    if (gProcess?.env?.JEST_WORKER_ID) return;
+    let active = true;
+    void (async () => {
+      const reachable = await probeReachableApiBase(apiBase);
+      if (active && reachable && reachable !== apiBase && isMountedRef.current) {
+        setApiBase(reachable);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [apiBase]);
+
+  async function runWithApiFallback<T>(
+    fn: (base: string) => Promise<T>,
+    options?: { preflightProbe?: boolean },
+  ): Promise<T> {
+    let candidates = getCandidateApiBases(apiBase);
+    const gProcess = (globalThis as { process?: { env?: Record<string, string> } }).process;
+    if (options?.preflightProbe && !gProcess?.env?.JEST_WORKER_ID) {
+      const reachable = await probeReachableApiBase(apiBase);
+      if (reachable) {
+        if (reachable !== apiBase && isMountedRef.current) {
+          setApiBase(reachable);
+        }
+        candidates = [reachable, ...candidates.filter(c => c !== reachable)];
+      }
+    }
+    let lastErr: unknown = null;
+    for (const candidate of candidates) {
+      try {
+        const res = await fn(candidate);
+        if (candidate !== apiBase && isMountedRef.current) {
+          setApiBase(candidate);
+        }
+        return res;
+      } catch (err) {
+        lastErr = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/^API (4|5)\d\d:/i.test(msg)) {
+          throw err;
+        }
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error('Network request failed');
+  }
 
   async function handleOpenProject(projectId: string) {
     setBusy(true);
@@ -184,6 +317,7 @@ export function ProjectStudioScreen({
     setPickedClips([]);
     setPromptText('');
     setTitle('My New CutFit Reel');
+    setErrorMsg('');
     setStatusMsg('Ready to create a new project — pick a video file.');
   }
 
@@ -231,22 +365,34 @@ export function ProjectStudioScreen({
     const targetClips = clipsOverride ?? pickedClips;
     if (targetClips.length === 0) return;
     setPickedClips(targetClips);
-    const autoTitle =
-      targetClips[0]?.fileName?.replace(/\.[^.]+$/, '') || title || 'New CutFit Edit';
+    const firstNorm = normalizePickedClipForUpload(targetClips[0], 0);
+    const autoTitle = firstNorm.cleanTitle || title || 'New CutFit Edit';
     setTitle(autoTitle);
     setBusy(true);
+    setCreationProgress({
+      percent: 2,
+      stage: `Uploading ${targetClips.length} clip${targetClips.length > 1 ? 's' : ''}...`,
+      detail: 'Preparing media files',
+    });
     setErrorMsg('');
     setStatusMsg('');
     try {
-      const data = await uploadRawClipsProject(apiBase, {
-        clips: targetClips,
-        title: autoTitle,
-        category,
-        quality_preset: deriveQualityPreset(),
-        target_platforms: selectedPlatforms,
-        auto_hook: autoHookPref,
-        auto_captions: autoCaptionsPref,
-      });
+      const data = await runWithApiFallback(
+        base =>
+          uploadRawClipsProject(base, {
+            clips: targetClips,
+            title: autoTitle,
+            category,
+            quality_preset: deriveQualityPreset(),
+            target_platforms: selectedPlatforms,
+            auto_hook: autoHookPref,
+            auto_captions: autoCaptionsPref,
+            onProgress: p => {
+              if (isMountedRef.current) setCreationProgress(p);
+            },
+          }),
+        { preflightProbe: true },
+      );
       setProject(data.project);
       setBlueprint(data.blueprint);
       setJobs([]);
@@ -256,39 +402,78 @@ export function ProjectStudioScreen({
       );
       goToTab('editor');
     } catch (err) {
+      const tried = getCandidateApiBases(apiBase).slice(0, 2).join(', ');
+      const detail = err instanceof Error ? err.message : 'network error';
       setErrorMsg(
-        `Upload failed (${apiBase}). Check server (${
-          err instanceof Error ? err.message : 'network error'
-        }).`,
+        `Upload failed (${tried}). Check backend on port 8000 / adb reverse or Settings URL (${detail}).`,
       );
     } finally {
       setBusy(false);
+      setCreationProgress(null);
     }
   }
 
-  async function handleGenerateFromPrompt() {
-    if (promptText.trim().length < 3) return;
+  async function handleGenerateFromPrompt(templateOverride?: {
+    template_id?: string;
+    prompt: string;
+    title: string;
+    category: ContentCategory;
+    duration_sec: number;
+    aspect_ratio: AspectRatioOption;
+  }) {
+    const effPrompt = (templateOverride?.prompt ?? promptText).trim();
+    if (effPrompt.length < 3) return;
+    const effTitle = templateOverride?.title ?? title;
+    const effCat = templateOverride?.category ?? category;
+    const effDur = templateOverride?.duration_sec ?? promptDuration;
+    const effAspect = templateOverride?.aspect_ratio ?? promptAspect;
+    const effTplId = templateOverride?.template_id ?? selectedTemplateId ?? undefined;
+
+    if (templateOverride) {
+      setTitle(effTitle);
+      setCategory(effCat);
+      setPromptText(effPrompt);
+      setPromptDuration(effDur);
+      setPromptAspect(effAspect);
+      if (effTplId) setSelectedTemplateId(effTplId);
+    }
+
     setBusy(true);
+    setCreationProgress({
+      percent: 10,
+      stage: 'Scripting AI story...',
+      detail: 'Connecting to AI Director',
+    });
     setErrorMsg('');
     setStatusMsg('');
     try {
-      const data = await createPromptProject(apiBase, {
-        prompt: promptText.trim(),
-        title: title || undefined,
-        category,
-        duration_sec: promptDuration,
-        aspect_ratio: promptAspect,
-        quality_preset: deriveQualityPreset(),
-        target_platforms: selectedPlatforms,
-        auto_hook: autoHookPref,
-        auto_captions: autoCaptionsPref,
-      });
+      const data = await runWithApiFallback(base =>
+        createPromptProject(base, {
+          prompt: effPrompt,
+          title: effTitle || undefined,
+          template_id: effTplId,
+          category: effCat,
+          duration_sec: effDur,
+          aspect_ratio: effAspect,
+          quality_preset: deriveQualityPreset(),
+          target_platforms: selectedPlatforms,
+          auto_hook: autoHookPref,
+          auto_captions: autoCaptionsPref,
+          onProgress: p => {
+            if (isMountedRef.current) setCreationProgress(p);
+          },
+        }),
+      );
       setProject(data.project);
       setBlueprint(data.blueprint);
-      setAspectRatio(promptAspect);
+      setAspectRatio(effAspect);
       setJobs([]);
       void refreshRecentProjects();
-      setStatusMsg('AI Prompt Video generated — preview & refine in Editor.');
+      setStatusMsg(
+        effTplId
+          ? `Generated AI Video from "${effTitle}" template — ready to edit.`
+          : 'AI Prompt Video generated — preview & refine in Editor.',
+      );
       goToTab('editor');
     } catch (err) {
       setErrorMsg(
@@ -298,22 +483,33 @@ export function ProjectStudioScreen({
       );
     } finally {
       setBusy(false);
+      setCreationProgress(null);
     }
   }
 
   async function handleRunSampleDemo() {
     setBusy(true);
+    setCreationProgress({
+      percent: 12,
+      stage: 'Preparing sample clip...',
+      detail: 'Connecting to studio backend',
+    });
     setErrorMsg('');
     setStatusMsg('');
     try {
-      const data = await createDemoProject(apiBase, {
-        title: title || 'CutClip Sample Edit',
-        category,
-        quality_preset: deriveQualityPreset(),
-        target_platforms: selectedPlatforms,
-        auto_hook: autoHookPref,
-        auto_captions: autoCaptionsPref,
-      });
+      const data = await runWithApiFallback(base =>
+        createDemoProject(base, {
+          title: title || 'CutClip Sample Edit',
+          category,
+          quality_preset: deriveQualityPreset(),
+          target_platforms: selectedPlatforms,
+          auto_hook: autoHookPref,
+          auto_captions: autoCaptionsPref,
+          onProgress: p => {
+            if (isMountedRef.current) setCreationProgress(p);
+          },
+        }),
+      );
       setProject(data.project);
       setBlueprint(data.blueprint);
       setJobs([]);
@@ -324,6 +520,88 @@ export function ProjectStudioScreen({
       setErrorMsg(`Cannot reach server (${apiBase}). Tap ⚙️ to check URL.`);
     } finally {
       setBusy(false);
+      setCreationProgress(null);
+    }
+  }
+
+  async function handleCreateFromReadyTemplate(
+    tpl: ReadyVideoTemplate,
+    clips?: PickedClip[],
+  ) {
+    setBusy(true);
+    setCreationProgress({
+      percent: 5,
+      stage: clips && clips.length > 0 ? 'Uploading template clips...' : 'Building template story...',
+      detail: tpl.title,
+    });
+    setErrorMsg('');
+    setStatusMsg('');
+    setTitle(tpl.title);
+    setCategory(tpl.contentCategory);
+    setAspectRatio(tpl.aspect);
+    setSelectedTemplateId(tpl.id);
+    try {
+      const data =
+        clips && clips.length > 0
+          ? await runWithApiFallback(
+              base =>
+                uploadRawClipsProject(base, {
+                  clips,
+                  title: tpl.title,
+                  category: tpl.contentCategory,
+                  quality_preset: deriveQualityPreset(),
+                  target_platforms: selectedPlatforms,
+                  auto_hook: autoHookPref,
+                  auto_captions: autoCaptionsPref,
+                  onProgress: p => {
+                    if (isMountedRef.current) setCreationProgress(p);
+                  },
+                }),
+              { preflightProbe: true },
+            )
+          : await runWithApiFallback(base =>
+              createPromptProject(base, {
+                prompt: tpl.prompt,
+                title: tpl.title,
+                category: tpl.contentCategory,
+                duration_sec: tpl.durationSec,
+                aspect_ratio: tpl.aspect,
+                quality_preset: deriveQualityPreset(),
+                target_platforms: selectedPlatforms,
+                auto_hook: autoHookPref,
+                auto_captions: autoCaptionsPref,
+                onProgress: p => {
+                  if (isMountedRef.current) setCreationProgress(p);
+                },
+              }),
+            );
+
+      const styledBp = applyReadyTemplateToBlueprint(data.blueprint, tpl);
+      let finalBp = styledBp;
+      try {
+        const saved = await runWithApiFallback(base =>
+          updateBlueprint(base, data.project.project_id, styledBp),
+        );
+        if (saved?.blueprint) finalBp = saved.blueprint;
+      } catch {
+        // Retain styledBp in-memory if persistence call fails
+      }
+
+      setProject(data.project);
+      setBlueprint(finalBp);
+      setJobs([]);
+      void refreshRecentProjects();
+      setStatusMsg(`Created "${tpl.title}" video from template — ready to edit!`);
+      goToTab('editor');
+    } catch (err) {
+      setErrorMsg(
+        `Ready template failed (${apiBase}): ${
+          err instanceof Error ? err.message : 'network error'
+        }`,
+      );
+    } finally {
+      setBusy(false);
+      setCreationProgress(null);
     }
   }
 
@@ -398,18 +676,27 @@ export function ProjectStudioScreen({
     setRendering(true);
     setErrorMsg('');
     try {
+      const safeExport = clampExportSettingsForPlan(planId, {
+        resolution,
+        fps,
+        codec,
+        bitrateTier,
+        aspectRatio,
+      });
       const res = await triggerRender(apiBase, project.project_id, {
         platforms: selectedPlatforms,
         quality_preset: deriveQualityPreset(),
-        resolution_tier: resolution,
-        fps,
-        codec,
-        bitrate_tier: bitrateTier,
-        aspect_ratio: aspectRatio,
+        resolution_tier: safeExport.resolution,
+        fps: safeExport.fps,
+        codec: safeExport.codec,
+        bitrate_tier: safeExport.bitrateTier,
+        aspect_ratio: safeExport.aspectRatio,
+        plan_id: planId,
+        enforce_plan: true,
       });
       setJobs(res.jobs);
       setStatusMsg(
-        `Rendering ${resolution.toUpperCase()} @ ${fps}fps (${codec.toUpperCase()})...`,
+        `Rendering ${safeExport.resolution.toUpperCase()} @ ${safeExport.fps}fps (${safeExport.codec.toUpperCase()})...`,
       );
       setTimeout(() => void pollRenderJobs(project.project_id), 1500);
     } catch (err) {
@@ -431,6 +718,7 @@ export function ProjectStudioScreen({
     }
   }
 
+  const activePlan = getPlanDefinition(planId);
   const proxyUrl =
     project && project.raw_clips?.[0]?.clip_id
       ? getProxyVideoUrl(apiBase, project.project_id, project.raw_clips[0].clip_id)
@@ -446,6 +734,9 @@ export function ProjectStudioScreen({
           theme={theme}
           themeId={themeId}
           onChangeThemeId={setThemeId}
+          planId={planId}
+          onChangePlanId={handleSelectPlan}
+          onRequestUpgrade={openUpgradeFor}
           appMode={appMode}
           onChangeAppMode={setAppMode}
           resolution={resolution}
@@ -464,6 +755,15 @@ export function ProjectStudioScreen({
           onToggleSafeGuides={() => setDefaultSafeGuides(v => !v)}
           galleryFolderLabel={getGalleryFolderLabel()}
           onBack={() => setShowSettings(false)}
+        />
+        <PlanUpgradeModal
+          visible={upgradeModal.visible}
+          theme={theme}
+          currentPlan={planId}
+          lockedFeatureKey={upgradeModal.featureKey}
+          lockedFeatureLabel={upgradeModal.label}
+          onSelectPlan={handleSelectPlan}
+          onClose={() => setUpgradeModal({ visible: false })}
         />
       </SafeAreaView>
     );
@@ -494,9 +794,22 @@ export function ProjectStudioScreen({
             />
           )}
           <View style={styles.brandTextWrap}>
-            <Text numberOfLines={1} accessibilityRole="header" style={styles.brand}>
-              {effectiveTab === 'export' ? 'EXPORT STUDIO' : 'CUTFIT'}
-            </Text>
+            <View style={styles.brandTitleLine}>
+              <Text numberOfLines={1} accessibilityRole="header" style={styles.brand}>
+                {effectiveTab === 'export' ? 'EXPORT STUDIO' : 'CUTFIT'}
+              </Text>
+              <Pressable
+                testID="plan-header-pill"
+                accessibilityRole="button"
+                accessibilityLabel={`Current plan ${activePlan.name}. Tap to switch plans`}
+                onPress={() => openUpgradeFor(undefined)}
+                style={[styles.planHeaderPill, { borderColor: activePlan.accentHex, backgroundColor: `${activePlan.accentHex}20` }]}
+              >
+                <Text numberOfLines={1} style={[styles.planHeaderPillText, { color: activePlan.accentHex }]}>
+                  {activePlan.id === 'pro_studio' ? 'PRO' : activePlan.shortBadge}
+                </Text>
+              </Pressable>
+            </View>
             <Text numberOfLines={1} style={styles.brandSub}>
               {effectiveTab === 'editor'
                 ? project?.title || 'Project Editor'
@@ -528,6 +841,7 @@ export function ProjectStudioScreen({
             >
               {APP_MODES.map(m => {
                 const active = appMode === m.id;
+                const locked = m.id === 'ai' && !hasPlanAccess(planId, 'ai_story_video');
                 return (
                   <Pressable
                     key={m.id}
@@ -535,11 +849,17 @@ export function ProjectStudioScreen({
                     accessibilityRole="tab"
                     accessibilityState={{ selected: active }}
                     accessibilityLabel={`${m.label} mode`}
-                    onPress={() => setAppMode(m.id)}
+                    onPress={() => {
+                      if (locked) {
+                        openUpgradeFor('ai_story_video', 'AI Storyteller Mode');
+                        return;
+                      }
+                      setAppMode(m.id);
+                    }}
                     style={[styles.modePill, active && styles.modePillActive]}
                   >
                     <Text style={[styles.modePillText, active && styles.modePillTextActive]}>
-                      {m.label}
+                      {m.label}{locked ? '🔒' : ''}
                     </Text>
                   </Pressable>
                 );
@@ -580,6 +900,8 @@ export function ProjectStudioScreen({
             <TimelineEditorView
               theme={theme}
               appMode={appMode}
+              planId={planId}
+              onRequestUpgrade={openUpgradeFor}
               apiBase={apiBase}
               projectId={project?.project_id ?? blueprint.project_id}
               firstClipId={project?.raw_clips?.[0]?.clip_id ?? blueprint.timeline_segments[0]?.clip_id ?? ''}
@@ -623,6 +945,8 @@ export function ProjectStudioScreen({
               <CreateHubView
                 theme={theme}
                 appMode={appMode}
+                planId={planId}
+                onRequestUpgrade={openUpgradeFor}
                 apiBase={apiBase}
                 title={title}
                 onChangeTitle={setTitle}
@@ -636,6 +960,8 @@ export function ProjectStudioScreen({
                 onChangePromptDuration={setPromptDuration}
                 promptAspect={promptAspect}
                 onChangePromptAspect={setPromptAspect}
+                selectedTemplateId={selectedTemplateId}
+                onChangeSelectedTemplateId={setSelectedTemplateId}
                 recentProjects={recentProjects}
                 loadingProjects={loadingProjects}
                 onOpenProject={handleOpenProject}
@@ -643,9 +969,12 @@ export function ProjectStudioScreen({
                 onRefreshProjects={() => void refreshRecentProjects()}
                 onStartNewProject={handleStartNewProject}
                 busy={busy}
+                creationProgress={creationProgress}
+                inlineError={errorMsg}
                 onUploadAndEdit={handleUploadRawClips}
                 onGenerateFromPrompt={handleGenerateFromPrompt}
                 onRunSampleDemo={handleRunSampleDemo}
+                onCreateFromReadyTemplate={handleCreateFromReadyTemplate}
                 onError={setErrorMsg}
               />
             )}
@@ -720,6 +1049,8 @@ export function ProjectStudioScreen({
                     theme={theme}
                     apiBase={apiBase}
                     hasProject={Boolean(project)}
+                    planId={planId}
+                    onRequestUpgrade={openUpgradeFor}
                     resolution={resolution}
                     onChangeResolution={setResolution}
                     fps={fps}
@@ -748,6 +1079,15 @@ export function ProjectStudioScreen({
           </ScrollView>
         )}
       </KeyboardAvoidingView>
+      <PlanUpgradeModal
+        visible={upgradeModal.visible}
+        theme={theme}
+        currentPlan={planId}
+        lockedFeatureKey={upgradeModal.featureKey}
+        lockedFeatureLabel={upgradeModal.label}
+        onSelectPlan={handleSelectPlan}
+        onClose={() => setUpgradeModal({ visible: false })}
+      />
     </SafeAreaView>
   );
 }
@@ -790,6 +1130,14 @@ const createStyles = (t: ThemePalette) =>
     },
     homeChipText: { color: t.textPrimary, fontSize: 11, fontWeight: '800' },
     headerLogo: { width: 34, height: 34, borderRadius: 10 },
+    brandTitleLine: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+    planHeaderPill: {
+      paddingHorizontal: 6,
+      paddingVertical: 1.5,
+      borderRadius: RADII.pill,
+      borderWidth: 1,
+    },
+    planHeaderPillText: { fontSize: 8.5, fontWeight: '900', letterSpacing: 0.5 },
     brand: { color: t.textPrimary, fontSize: 17, fontWeight: '900', letterSpacing: 1.2 },
     brandSub: { color: t.textMuted, fontSize: 10, fontWeight: '700', letterSpacing: 0.2 },
     topRight: { flexDirection: 'row', alignItems: 'center', gap: 7 },

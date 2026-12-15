@@ -74,13 +74,24 @@ def probe_video(video_path: Path, ffmpeg_bin: str, ffprobe_bin: Optional[str]) -
         streams = data.get("streams", [])
         v_stream = next((s for s in streams if s.get("codec_type") == "video"), {})
         has_audio = any(s.get("codec_type") == "audio" for s in streams)
-        fps_raw = v_stream.get("r_frame_rate", "30/1")
-        num, den = (int(x) for x in fps_raw.split("/")) if "/" in fps_raw else (30, 1)
+        fps_raw = v_stream.get("avg_frame_rate") or v_stream.get("r_frame_rate") or "30/1"
+        try:
+            num, den = (int(x) for x in fps_raw.split("/")) if "/" in fps_raw else (int(float(fps_raw)), 1)
+            fps = round(num / max(den, 1), 2) if num > 0 else 30.0
+        except (ValueError, ZeroDivisionError):
+            fps = 30.0
+        if fps <= 0.0 or fps > 240.0:
+            fps = 30.0
+        dur_val = data.get("format", {}).get("duration") or v_stream.get("duration") or 0.0
+        try:
+            duration_sec = round(float(dur_val), 3)
+        except (TypeError, ValueError):
+            duration_sec = 0.0
         return {
-            "duration_sec": round(float(data.get("format", {}).get("duration", 0.0)), 3),
+            "duration_sec": duration_sec,
             "width": int(v_stream.get("width", 1080)),
             "height": int(v_stream.get("height", 1920)),
-            "fps": round(num / max(den, 1), 2),
+            "fps": fps,
             "has_audio": has_audio,
         }
 
@@ -134,7 +145,7 @@ def extract_audio_wav(video_path: Path, wav_path: Path, ffmpeg_bin: str) -> None
 
 
 def generate_proxy_video(video_path: Path, proxy_path: Path, ffmpeg_bin: str) -> None:
-    """Create a fast-scrubbing 1080p max-dimension H.264 proxy with 0.5s keyframes."""
+    """Create a fast-scrubbing 720p max-dimension H.264 proxy for smooth mobile editing."""
     run_cmd(
         [
             ffmpeg_bin,
@@ -142,15 +153,17 @@ def generate_proxy_video(video_path: Path, proxy_path: Path, ffmpeg_bin: str) ->
             "-i",
             str(video_path),
             "-vf",
-            "scale='min(1080,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+            "scale='min(720,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
             "-c:v",
             "libx264",
             "-preset",
-            "veryfast",
+            "ultrafast",
             "-crf",
-            "24",
+            "25",
             "-g",
-            "15",
+            "30",
+            "-threads",
+            "0",
             "-pix_fmt",
             "yuv420p",
             "-c:a",
@@ -204,10 +217,12 @@ def analyze_face_focal_points(
     video_path: Path,
     sample_interval_sec: float = 0.5,
     ema_alpha: float = 0.25,
+    max_samples: int = 40,
 ) -> List[Dict[str, float]]:
     """
     Sample frames via OpenCV and compute EMA-smoothed normalized (x, y) face focal points
-    for stable 9:16 vertical auto-reframing.
+    for stable 9:16 vertical auto-reframing. Caps total sampled frames and downscales
+    large video frames so 4K/long camera videos analyze in ~1s without stalling uploads.
     """
     cascade_path = Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"
     if not cascade_path.exists():
@@ -219,22 +234,34 @@ def analyze_face_focal_points(
         return [{"t": 0.0, "x": 0.5, "y": 0.35}]
 
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    if fps <= 0.0 or fps > 240.0:
+        fps = 30.0
     frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
     step = max(1, int(round(fps * sample_interval_sec)))
+    if frame_count > 0 and max_samples > 0:
+        step = max(step, frame_count // max_samples)
 
     tracks: List[Dict[str, float]] = []
     ema_x, ema_y = 0.5, 0.35
     idx = 0
 
     try:
-        while idx < frame_count:
+        while idx < frame_count and len(tracks) < max_samples:
             cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
             ok, frame = cap.read()
             if not ok or frame is None:
                 break
+            fh_orig, fw_orig = frame.shape[:2]
+            if max(fh_orig, fw_orig) > 480:
+                scale = 480.0 / float(max(fh_orig, fw_orig))
+                frame = cv2.resize(
+                    frame,
+                    (max(2, int(round(fw_orig * scale))), max(2, int(round(fh_orig * scale)))),
+                    interpolation=cv2.INTER_AREA,
+                )
             h, w = frame.shape[:2]
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            faces = face_cascade.detectMultiScale(gray, scaleFactor=1.15, minNeighbors=5, minSize=(40, 40))
+            faces = face_cascade.detectMultiScale(gray, scaleFactor=1.15, minNeighbors=5, minSize=(28, 28))
             if len(faces) > 0:
                 # Choose largest detected face as primary speaker/subject
                 fx, fy, fw, fh = max(faces, key=lambda b: b[2] * b[3])

@@ -24,6 +24,7 @@ export type VideoCodec = 'h264' | 'h265';
 export type BitrateTier = 'standard' | 'high' | 'master';
 export type AspectRatioOption = '9:16' | '16:9' | '4:5';
 export type AppMode = 'quick' | 'pro' | 'ai';
+export type { PlanFeatureKey, PlanTierId } from '../data/plans';
 export type AppThemeId =
   | 'obsidian_cyan'
   | 'royal_amethyst'
@@ -97,6 +98,7 @@ export interface TimelineSegment {
   mask_feather?: number;
   mask_x_pct?: number;
   mask_y_pct?: number;
+  mask_rotation_deg?: number;
   opacity?: number;
   fade_in_sec?: number;
   fade_out_sec?: number;
@@ -112,8 +114,11 @@ export interface StickerOverlay {
   emoji: string;
   label: string;
   variant?: 'cta' | 'badge' | 'neon' | 'comic' | 'emoji' | 'gif';
+  sub_variant?: string;
   bg_hex?: string;
   accent_hex?: string;
+  opacity?: number;
+  flip_h?: boolean;
   start_sec: number;
   end_sec: number;
   x_pct: number;
@@ -127,6 +132,8 @@ export interface PipOverlayItem {
   label: string;
   shape: 'rect' | 'circle' | 'rounded' | 'pill' | 'diamond' | 'heart';
   source_clip_id?: string;
+  local_uri?: string;
+  animation?: string;
   x_pct: number;
   y_pct: number;
   scale: number;
@@ -154,6 +161,15 @@ export interface TextOverlayItem {
   font_size?: number;
   bg_style?: string;
   color_hex: string;
+  opacity?: number;
+  letter_spacing?: number;
+  word_spacing?: number;
+  rotation_deg?: number;
+  shadow?: boolean;
+  stroke_color?: string;
+  pill_radius?: number;
+  align?: 'left' | 'center' | 'right';
+  animation?: string;
   start_sec: number;
   end_sec: number;
   x_pct: number;
@@ -167,6 +183,17 @@ export interface SfxEvent {
   label: string;
   at_sec: number;
   volume: number;
+  audio_url?: string;
+  local_uri?: string;
+  duration_sec?: number;
+}
+
+export interface LocalAudioTrack {
+  id: string;
+  title: string;
+  local_uri: string;
+  audio_url?: string;
+  duration_sec: number;
 }
 
 export interface YouTubePackage {
@@ -219,6 +246,7 @@ export interface CompositionBlueprint {
     warmth?: number;
     vignette?: number;
     filter_intensity?: number;
+    fx_intensity?: number;
     video_fx?: string;
     visualizer_style?: string;
     fade_matte?: number;
@@ -262,20 +290,39 @@ export interface CompositionBlueprint {
       denoise_model: string;
       eq_preset: string;
       voice_fx?: string;
+      pitch_semitones?: number;
       target_lufs: number;
       volume?: number;
       mute?: boolean;
+      solo?: boolean;
+      noise_reduction_strength?: number;
+      de_reverb?: boolean;
     };
     bg_music: {
+      track_id?: string;
       track_title?: string;
       genre: string;
       bpm?: number | null;
       base_volume?: number;
+      ducked_volume?: number;
+      duck_enabled?: boolean;
       fade_in?: boolean;
       fade_out?: boolean;
+      fade_duration_sec?: number;
+      fade_curve?: 'smooth' | 'linear' | 'punch';
+      beat_snap?: boolean;
+      mute?: boolean;
+      solo?: boolean;
       start_sec?: number;
       end_sec?: number;
+      track_offset_sec?: number;
+      loop_song?: boolean;
+      audio_url?: string;
+      local_uri?: string;
+      is_local?: boolean;
     };
+    extracted_audio?: boolean;
+    live_monitor?: boolean;
   };
   stickers?: StickerOverlay[];
   overlays?: TextOverlayItem[];
@@ -304,6 +351,12 @@ export interface CutClipProject {
   raw_clips: RawClipAsset[];
   created_at?: string;
   updated_at?: string;
+}
+
+export interface ProjectCreationProgress {
+  percent: number;
+  stage: string;
+  detail?: string;
 }
 
 export interface RenderJob {

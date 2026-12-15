@@ -33,6 +33,16 @@ class ProjectStore:
         p.mkdir(parents=True, exist_ok=True)
         return p
 
+    def audio_dir(self, project_id: str) -> Path:
+        p = self.project_dir(project_id) / "audio"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    def audio_cache_dir(self) -> Path:
+        p = self.base_dir / "audio_cache"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
     def save_project(self, project: CutClipProject) -> CutClipProject:
         with self._lock:
             path = self.project_dir(project.project_id) / "project.json"
@@ -103,3 +113,22 @@ class ProjectStore:
             raw = json.loads(jpath.read_text(encoding="utf-8"))
             jobs = [RenderJob.model_validate(v) for v in raw.values()]
             return sorted(jobs, key=lambda j: j.created_at, reverse=True)
+
+    def get_active_plan(self) -> str:
+        with self._lock:
+            ppath = self.base_dir / "active_plan.json"
+            if not ppath.exists():
+                return "free"
+            try:
+                data = json.loads(ppath.read_text(encoding="utf-8"))
+                pid = str(data.get("plan_id") or "free")
+                return pid if pid in ("free", "creator", "pro_studio") else "free"
+            except Exception:
+                return "free"
+
+    def set_active_plan(self, plan_id: str) -> str:
+        clean = plan_id if plan_id in ("free", "creator", "pro_studio") else "free"
+        with self._lock:
+            ppath = self.base_dir / "active_plan.json"
+            ppath.write_text(json.dumps({"plan_id": clean}, indent=2), encoding="utf-8")
+            return clean

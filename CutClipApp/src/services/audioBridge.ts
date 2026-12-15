@@ -1,0 +1,119 @@
+import { DeviceEventEmitter, NativeModules, PermissionsAndroid, Platform } from 'react-native';
+
+export interface PickedAudioResult {
+  uri: string;
+  name: string;
+  durationSec: number;
+}
+
+interface CutFitAudioNativeInterface {
+  pickLocalAudio(): Promise<PickedAudioResult>;
+  startLiveRecording(): Promise<{ uri: string; name: string }>;
+  stopLiveRecording(): Promise<PickedAudioResult>;
+  getRecordingAmplitude(): Promise<number>;
+  playSoundUri(uri: string, volume: number): Promise<boolean>;
+  setPreviewVolume?(volume: number): Promise<boolean>;
+  stopPreviewSound(): Promise<boolean>;
+  addListener?(eventName: string): void;
+  removeListeners?(count: number): void;
+}
+
+function getNativeAudio(): CutFitAudioNativeInterface | undefined {
+  return NativeModules.CutFitAudio as CutFitAudioNativeInterface | undefined;
+}
+
+export function hasNativeAudioModule(): boolean {
+  const mod = getNativeAudio();
+  return Boolean(mod && typeof mod.pickLocalAudio === 'function');
+}
+
+export async function ensureMicPermission(): Promise<boolean> {
+  if (Platform.OS !== 'android') return true;
+  try {
+    const granted = await PermissionsAndroid.request(
+      PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+      {
+        title: 'CutFit Microphone Access',
+        message: 'Allow microphone access to record live voiceover commentary onto your video.',
+        buttonPositive: 'Allow',
+        buttonNegative: 'Cancel',
+      },
+    );
+    return granted === PermissionsAndroid.RESULTS.GRANTED;
+  } catch {
+    return false;
+  }
+}
+
+export async function pickLocalAudioFile(): Promise<PickedAudioResult> {
+  const mod = getNativeAudio();
+  if (!mod?.pickLocalAudio) {
+    throw new Error('Local audio picker requires an updated Android native build.');
+  }
+  return mod.pickLocalAudio();
+}
+
+export async function startMicRecording(): Promise<{ uri: string; name: string } | null> {
+  const mod = getNativeAudio();
+  if (!mod?.startLiveRecording) {
+    return null;
+  }
+  const allowed = await ensureMicPermission();
+  if (!allowed) {
+    throw new Error('Microphone permission denied.');
+  }
+  return mod.startLiveRecording();
+}
+
+export async function readMicAmplitude(): Promise<number> {
+  const mod = getNativeAudio();
+  if (!mod?.getRecordingAmplitude) return 0;
+  try {
+    return await mod.getRecordingAmplitude();
+  } catch {
+    return 0;
+  }
+}
+
+export async function stopMicRecording(): Promise<PickedAudioResult | null> {
+  const mod = getNativeAudio();
+  if (!mod?.stopLiveRecording) {
+    return null;
+  }
+  return mod.stopLiveRecording();
+}
+
+export async function playAuditionSound(uri: string, volume = 0.9): Promise<boolean> {
+  const mod = getNativeAudio();
+  if (!uri || !mod?.playSoundUri) return false;
+  try {
+    return await mod.playSoundUri(uri, Math.max(0, Math.min(1, volume)));
+  } catch {
+    return false;
+  }
+}
+
+export async function setAuditionVolume(volume: number): Promise<void> {
+  const mod = getNativeAudio();
+  if (!mod?.setPreviewVolume) return;
+  try {
+    await mod.setPreviewVolume(Math.max(0, Math.min(1, volume)));
+  } catch {
+    // No-op
+  }
+}
+
+export function subscribeAuditionEnded(cb: (payload: { uri?: string; error?: boolean }) => void): () => void {
+  const sub = DeviceEventEmitter.addListener('CutFitAudioPreviewEnded', cb);
+  return () => sub.remove();
+}
+
+export async function stopAuditionSound(): Promise<void> {
+  const mod = getNativeAudio();
+  if (!mod?.stopPreviewSound) return;
+  try {
+    await mod.stopPreviewSound();
+  } catch {
+    // No-op
+  }
+}

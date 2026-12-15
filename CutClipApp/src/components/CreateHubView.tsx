@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,14 +11,16 @@ import {
   View,
 } from 'react-native';
 import { launchImageLibrary } from 'react-native-image-picker';
+import { getPlanDefinition, hasPlanAccess } from '../data/plans';
 import {
   AI_CHARACTER_TEMPLATES,
   ASPECT_OPTIONS,
   NICHE_CARDS,
   PROMPT_STARTERS,
   STUDIO_TEMPLATES,
+  type ReadyVideoTemplate,
 } from '../data/presets';
-import { getClipFrameUrl } from '../services/api';
+import { getClipFrameUrl, normalizePickedClipForUpload } from '../services/api';
 import { CARD_ELEVATION, RADII, SPACING, type ThemePalette } from '../theme/tokens';
 import type {
   AppMode,
@@ -25,13 +28,19 @@ import type {
   ContentCategory,
   CutClipProject,
   PickedClip,
+  PlanFeatureKey,
+  PlanTierId,
+  ProjectCreationProgress,
 } from '../types/cutclip';
 import { GradientButton } from './GradientButton';
+import { ReadyTemplatesModal } from './ReadyTemplatesView';
 import { StudioIcon, type StudioIconName } from './StudioIcon';
 
 interface Props {
   theme: ThemePalette;
   appMode?: AppMode;
+  planId?: PlanTierId;
+  onRequestUpgrade?: (featureKey?: PlanFeatureKey, label?: string) => void;
   apiBase?: string;
   title: string;
   onChangeTitle: (v: string) => void;
@@ -45,6 +54,8 @@ interface Props {
   onChangePromptDuration: (d: number) => void;
   promptAspect: AspectRatioOption;
   onChangePromptAspect: (a: AspectRatioOption) => void;
+  selectedTemplateId?: string | null;
+  onChangeSelectedTemplateId?: (id: string | null) => void;
   recentProjects: CutClipProject[];
   loadingProjects: boolean;
   onOpenProject: (projectId: string) => void;
@@ -52,15 +63,27 @@ interface Props {
   onRefreshProjects: () => void;
   onStartNewProject: () => void;
   busy: boolean;
+  creationProgress?: ProjectCreationProgress | null;
+  inlineError?: string;
   onUploadAndEdit: (clips?: PickedClip[]) => void;
-  onGenerateFromPrompt: () => void;
+  onGenerateFromPrompt: (templateOverride?: {
+    template_id?: string;
+    prompt: string;
+    title: string;
+    category: ContentCategory;
+    duration_sec: number;
+    aspect_ratio: AspectRatioOption;
+  }) => void;
   onRunSampleDemo: () => void;
+  onCreateFromReadyTemplate?: (tpl: ReadyVideoTemplate, clips?: PickedClip[]) => void;
   onError: (msg: string) => void;
 }
 
 export function CreateHubView({
   theme,
   appMode = 'pro',
+  planId = 'pro_studio',
+  onRequestUpgrade,
   apiBase = '',
   title,
   onChangeTitle,
@@ -73,6 +96,8 @@ export function CreateHubView({
   onChangePromptDuration,
   promptAspect,
   onChangePromptAspect,
+  selectedTemplateId = null,
+  onChangeSelectedTemplateId,
   recentProjects,
   loadingProjects,
   onOpenProject,
@@ -80,21 +105,29 @@ export function CreateHubView({
   onRefreshProjects,
   onStartNewProject,
   busy,
+  creationProgress = null,
+  inlineError = '',
   onUploadAndEdit,
   onGenerateFromPrompt,
   onRunSampleDemo,
+  onCreateFromReadyTemplate,
   onError,
 }: Props): React.JSX.Element {
   const styles = useMemo(() => createStyles(theme), [theme]);
   const [showAiPromptDrawer, setShowAiPromptDrawer] = useState(appMode === 'ai');
+  const [showReadyTemplatesModal, setShowReadyTemplatesModal] = useState(false);
   const [projectSearch, setProjectSearch] = useState('');
   const [projectFilterCat, setProjectFilterCat] = useState<'all' | ContentCategory>('all');
 
+  const progressPct = Math.max(0, Math.min(100, Math.round(creationProgress?.percent ?? 0)));
+  const progressStage = creationProgress?.stage || 'Loading project...';
+  const progressDetail = creationProgress?.detail;
+
   useEffect(() => {
-    if (appMode === 'ai') {
+    if (appMode === 'ai' && hasPlanAccess(planId, 'ai_story_video')) {
       setShowAiPromptDrawer(true);
     }
-  }, [appMode]);
+  }, [appMode, planId]);
 
   const filteredProjects = useMemo(() => {
     const q = projectSearch.trim().toLowerCase();
@@ -112,7 +145,7 @@ export function CreateHubView({
     NICHE_CARDS.find(n => n.id === category) ?? NICHE_CARDS[0];
 
   async function handleDirectFileExplorer() {
-    onStartNewProject();
+    onError('');
     try {
       const res = await launchImageLibrary({
         mediaType: 'video',
@@ -120,26 +153,40 @@ export function CreateHubView({
         videoQuality: 'high',
       });
       if (res.didCancel) return;
-      if (res.errorMessage) {
-        onError(res.errorMessage);
+      if (res.errorCode || res.errorMessage) {
+        onError(
+          res.errorMessage || `Could not open video library (${res.errorCode}).`,
+        );
         return;
       }
       const next: PickedClip[] = (res.assets || [])
         .filter(a => Boolean(a.uri))
-        .map((a, i) => ({
-          id: `${Date.now()}_${i}`,
-          uri: a.uri!,
-          fileName: a.fileName || `clip_${i + 1}.mp4`,
-          type: a.type || 'video/mp4',
-          duration: a.duration,
-          width: a.width,
-          height: a.height,
-          fileSize: a.fileSize,
-        }));
-      if (next.length > 0) {
-        onChangeClips(next);
-        onUploadAndEdit(next);
+        .map((a, i) => {
+          const baseClip: PickedClip = {
+            id: `${Date.now()}_${i}`,
+            uri: a.uri!,
+            fileName: a.fileName || `clip_${i + 1}.mp4`,
+            type: a.type || 'video/mp4',
+            duration: a.duration,
+            width: a.width,
+            height: a.height,
+            fileSize: a.fileSize,
+          };
+          const norm = normalizePickedClipForUpload(baseClip, i);
+          return {
+            ...baseClip,
+            uri: norm.uri,
+            fileName: norm.name,
+            type: norm.type,
+          };
+        });
+      if (next.length === 0) {
+        onError('No readable video file was selected.');
+        return;
       }
+      onStartNewProject();
+      onChangeClips(next);
+      onUploadAndEdit(next);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Could not open file explorer');
     }
@@ -175,19 +222,25 @@ export function CreateHubView({
         >
           <View style={styles.heroPlusCircle}>
             {busy ? (
-              <ActivityIndicator size="small" color={theme.onPrimary} />
+              <Text testID="new-project-circle-pct" style={styles.heroProgressPct}>
+                {progressPct}%
+              </Text>
             ) : (
               <StudioIcon name="plus" size={24} color={theme.onPrimary} />
             )}
           </View>
           <View style={styles.flexOne}>
-            <Text style={styles.heroBtnTitle}>New Project</Text>
+            <Text style={styles.heroBtnTitle}>
+              {busy ? 'Creating Project...' : 'New Project'}
+            </Text>
             <Text style={styles.heroBtnSub}>
-              {appMode === 'quick'
-                ? 'Quick Mode · Auto-cut & fast export'
-                : appMode === 'ai'
-                  ? 'AI Director · Auto hook, script & captions'
-                  : 'Pro Mode · Multi-track timeline & grading'}
+              {busy
+                ? `${progressStage} (${progressPct}%)`
+                : appMode === 'quick'
+                  ? 'Quick Mode · Auto-cut & fast export'
+                  : appMode === 'ai'
+                    ? 'AI Director · Auto hook, script & captions'
+                    : 'Pro Mode · Multi-track timeline & grading'}
             </Text>
           </View>
           <View style={styles.heroFolderPill}>
@@ -195,15 +248,66 @@ export function CreateHubView({
           </View>
         </Pressable>
 
-        {/* Compact 2-Tile Quick Tools (AI Character + Try Sample) */}
+        {busy ? (
+          <View
+            testID="new-project-progress-card"
+            accessibilityRole="progressbar"
+            accessibilityLabel={progressStage}
+            accessibilityValue={{ min: 0, max: 100, now: progressPct }}
+            style={styles.progressPanel}
+          >
+            <View style={styles.progressHeaderRow}>
+              <Text numberOfLines={1} style={styles.progressStageText}>
+                {progressStage}
+              </Text>
+              <Text testID="new-project-progress-pct" style={styles.progressPctBadge}>
+                {progressPct}%
+              </Text>
+            </View>
+            <View style={styles.progressTrack}>
+              <View
+                style={[
+                  styles.progressFill,
+                  { width: `${Math.max(4, progressPct)}%` },
+                ]}
+              />
+            </View>
+            {progressDetail ? (
+              <Text numberOfLines={1} style={styles.progressDetailText}>
+                {progressDetail}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+
+        {!showAiPromptDrawer && inlineError ? (
+          <View testID="new-project-inline-error" style={styles.inlineErrBox}>
+            <Text style={styles.inlineErrText}>{inlineError}</Text>
+          </View>
+        ) : null}
+
+        {/* Compact 3-Tile Quick Tools (Templates + AI Character + Try Sample) */}
         <View style={styles.quickActionRow}>
           {(
             [
               {
+                testID: 'open-ready-templates-btn',
+                icon: 'film',
+                label: 'Templates',
+                onPress: () => setShowReadyTemplatesModal(true),
+                active: showReadyTemplatesModal,
+              },
+              {
                 testID: 'create-mode-prompt',
                 icon: 'sparkles',
                 label: 'AI Character',
-                onPress: () => setShowAiPromptDrawer(v => !v),
+                onPress: () => {
+                  if (!hasPlanAccess(planId, 'ai_story_video')) {
+                    onRequestUpgrade?.('ai_story_video', 'AI Storyteller Video');
+                    return;
+                  }
+                  setShowAiPromptDrawer(v => !v);
+                },
                 active: showAiPromptDrawer,
               },
               {
@@ -252,12 +356,52 @@ export function CreateHubView({
                 {btn.label}
               </Text>
               {btn.testID === 'create-mode-prompt' && (
-                <Text style={styles.quickTileSub}>Templates + 3D</Text>
+                <Text style={styles.quickTileSub}>
+                  {hasPlanAccess(planId, 'ai_story_video') ? 'Story Animation' : 'Studio Pro 🔒'}
+                </Text>
+              )}
+              {btn.testID === 'open-ready-templates-btn' && (
+                <Text style={styles.quickTileSub}>
+                  {hasPlanAccess(planId, 'pro_templates') ? 'Pro Reels' : `${getPlanDefinition(planId).shortBadge} Tier`}
+                </Text>
               )}
             </Pressable>
           ))}
         </View>
       </View>
+
+      <ReadyTemplatesModal
+        visible={showReadyTemplatesModal}
+        theme={theme}
+        apiBase={apiBase}
+        busy={busy}
+        creationProgress={creationProgress}
+        onClose={() => setShowReadyTemplatesModal(false)}
+        onUseWithClips={(tpl, clips) => {
+          setShowReadyTemplatesModal(false);
+          if (onCreateFromReadyTemplate) {
+            onCreateFromReadyTemplate(tpl, clips);
+          } else {
+            onUploadAndEdit(clips);
+          }
+        }}
+        onInstantCreate={tpl => {
+          setShowReadyTemplatesModal(false);
+          if (onCreateFromReadyTemplate) {
+            onCreateFromReadyTemplate(tpl);
+          } else {
+            onGenerateFromPrompt({
+              template_id: tpl.id,
+              prompt: tpl.prompt,
+              title: tpl.title,
+              category: tpl.contentCategory,
+              duration_sec: tpl.durationSec,
+              aspect_ratio: tpl.aspect,
+            });
+          }
+        }}
+        onError={onError}
+      />
 
       {/* AI CHARACTER VIDEO GENERATOR DRAWER (Shown with Templates on click) */}
       {showAiPromptDrawer && (
@@ -265,11 +409,11 @@ export function CreateHubView({
           <View style={styles.rowBetween}>
             <View style={styles.inlineIconText}>
               <StudioIcon name="sparkles" size={16} color={theme.accent} />
-              <Text style={styles.cardTitle}>AI Character Video (3D)</Text>
+              <Text style={styles.cardTitle}>AI Storyteller Video (Motion Graphics)</Text>
             </View>
             <View style={styles.inlineIconMeta}>
               <View testID="free-ai-engine-badge" style={styles.freeBadgePill}>
-                <Text style={styles.freeBadgeText}>100% Free Open-Source</Text>
+                <Text style={styles.freeBadgeText}>Crystal-Clear Story Engine</Text>
               </View>
               <Pressable
                 testID="collapse-ai-prompt-btn"
@@ -282,7 +426,7 @@ export function CreateHubView({
             </View>
           </View>
 
-          <Text style={styles.sectionMiniHeader}>Studio Pro &amp; Character Templates (Tap to Fill)</Text>
+          <Text style={styles.sectionMiniHeader}>Studio Pro &amp; Character Templates (Tap to Select or Generate)</Text>
           <ScrollView
             testID="ai-character-templates-strip"
             horizontal
@@ -290,12 +434,15 @@ export function CreateHubView({
             contentContainerStyle={styles.templateRow}
           >
             {AI_CHARACTER_TEMPLATES.map(tpl => {
-              const selected = title === tpl.title && promptText === tpl.prompt;
+              const selected =
+                selectedTemplateId === tpl.id ||
+                (title === tpl.title && promptText === tpl.prompt);
               return (
                 <Pressable
                   key={tpl.id}
                   testID={`ai-char-tpl-${tpl.id}`}
                   onPress={() => {
+                    onChangeSelectedTemplateId?.(tpl.id);
                     onChangeTitle(tpl.title);
                     onChangeCategory(tpl.category);
                     onChangePrompt(tpl.prompt);
@@ -304,7 +451,7 @@ export function CreateHubView({
                   }}
                   style={[
                     styles.charTplCard,
-                    selected && { borderColor: tpl.accent, backgroundColor: theme.primarySoft },
+                    selected && { borderColor: tpl.accent, backgroundColor: theme.primarySoft, borderWidth: 1.8 },
                   ]}
                 >
                   <View style={styles.charTplTop}>
@@ -320,25 +467,86 @@ export function CreateHubView({
                 </Pressable>
               );
             })}
-            {STUDIO_TEMPLATES.map(tpl => (
-              <Pressable
-                key={tpl.id}
-                testID={`studio-tpl-${tpl.id}`}
-                onPress={() => {
-                  onChangeTitle(tpl.title);
-                  onChangeCategory(tpl.category);
-                  onChangePrompt(tpl.prompt);
-                  onChangePromptDuration(tpl.duration);
-                  onChangePromptAspect(tpl.aspect);
-                }}
-                style={styles.tplCard}
-              >
-                <View style={[styles.tplDot, { backgroundColor: tpl.accent }]} />
-                <Text numberOfLines={1} style={styles.tplTitle}>{tpl.title}</Text>
-                <Text numberOfLines={1} style={styles.tplSub}>{tpl.subtitle}</Text>
-              </Pressable>
-            ))}
+            {STUDIO_TEMPLATES.map(tpl => {
+              const selected =
+                selectedTemplateId === tpl.id ||
+                (title === tpl.title && promptText === tpl.prompt);
+              return (
+                <Pressable
+                  key={tpl.id}
+                  testID={`studio-tpl-${tpl.id}`}
+                  onPress={() => {
+                    onChangeSelectedTemplateId?.(tpl.id);
+                    onChangeTitle(tpl.title);
+                    onChangeCategory(tpl.category);
+                    onChangePrompt(tpl.prompt);
+                    onChangePromptDuration(tpl.duration);
+                    onChangePromptAspect(tpl.aspect);
+                  }}
+                  style={[
+                    styles.tplCard,
+                    selected && { borderColor: tpl.accent, backgroundColor: theme.primarySoft, borderWidth: 1.8 },
+                  ]}
+                >
+                  <View style={styles.charTplTop}>
+                    <View style={[styles.tplDot, { backgroundColor: tpl.accent }]} />
+                    <View style={[styles.charRoleBadge, { borderColor: tpl.accent }]}>
+                      <Text numberOfLines={1} style={[styles.charRoleText, { color: tpl.accent }]}>
+                        Pro Template
+                      </Text>
+                    </View>
+                  </View>
+                  <Text numberOfLines={1} style={styles.tplTitle}>{tpl.title}</Text>
+                  <Text numberOfLines={1} style={styles.tplSub}>{tpl.subtitle}</Text>
+                </Pressable>
+              );
+            })}
           </ScrollView>
+
+          {(() => {
+            const activeTpl =
+              AI_CHARACTER_TEMPLATES.find(
+                t => t.id === selectedTemplateId || (title === t.title && promptText === t.prompt),
+              ) ??
+              STUDIO_TEMPLATES.find(
+                t => t.id === selectedTemplateId || (title === t.title && promptText === t.prompt),
+              );
+            if (!activeTpl) return null;
+            return (
+              <View testID="active-template-bar" style={[styles.activeTemplateBar, { borderColor: activeTpl.accent }]}>
+                <View style={styles.flexOne}>
+                  <Text numberOfLines={1} style={styles.activeTemplateTitle}>
+                    Template: {activeTpl.title}
+                  </Text>
+                  <Text numberOfLines={1} style={styles.activeTemplateSub}>
+                    {activeTpl.subtitle} · 3D + Captions + LUT
+                  </Text>
+                </View>
+                <Pressable
+                  testID="generate-template-video-btn"
+                  disabled={busy}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    onGenerateFromPrompt({
+                      template_id: activeTpl.id,
+                      prompt: activeTpl.prompt,
+                      title: activeTpl.title,
+                      category: activeTpl.category,
+                      duration_sec: activeTpl.duration,
+                      aspect_ratio: activeTpl.aspect,
+                    });
+                  }}
+                  style={[styles.tplGoBtn, { backgroundColor: activeTpl.accent }, busy && styles.disabled]}
+                >
+                  {busy ? (
+                    <Text style={styles.tplGoBtnText}>{progressPct}%</Text>
+                  ) : (
+                    <Text style={styles.tplGoBtnText}>Generate →</Text>
+                  )}
+                </Pressable>
+              </View>
+            );
+          })()}
 
           <TextInput
             accessibilityLabel="Project title"
@@ -468,14 +676,24 @@ export function CreateHubView({
             {selectedNiche.emoji} {selectedNiche.editHighlight}
           </Text>
 
+          {inlineError ? (
+            <View style={styles.inlineErrBox}>
+              <Text style={styles.inlineErrText}>{inlineError}</Text>
+            </View>
+          ) : null}
+
           <GradientButton
             testID="generate-prompt-video-btn"
             theme={theme}
             variant="export"
             disabled={promptText.trim().length < 3}
             loading={busy}
-            onPress={onGenerateFromPrompt}
-            label="Generate AI Character Video"
+            loadingLabel={`${progressStage} (${progressPct}%)`}
+            onPress={() => {
+              Keyboard.dismiss();
+              onGenerateFromPrompt();
+            }}
+            label="Generate AI Story Video"
           />
         </View>
       )}
@@ -666,6 +884,55 @@ const createStyles = (t: ThemePalette) =>
       backgroundColor: t.primary,
       alignItems: 'center',
       justifyContent: 'center',
+    },
+    heroProgressPct: {
+      color: t.onPrimary,
+      fontSize: 12,
+      fontWeight: '900',
+      fontVariant: ['tabular-nums'],
+    },
+    progressPanel: {
+      backgroundColor: t.surfaceSubtle,
+      borderRadius: RADII.md,
+      borderWidth: 1,
+      borderColor: t.border,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      gap: 6,
+    },
+    progressHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    progressStageText: {
+      flex: 1,
+      color: t.textPrimary,
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    progressPctBadge: {
+      color: t.primary,
+      fontSize: 12,
+      fontWeight: '900',
+      fontVariant: ['tabular-nums'],
+    },
+    progressTrack: {
+      height: 6,
+      borderRadius: 999,
+      backgroundColor: t.surfaceElevated,
+      overflow: 'hidden',
+    },
+    progressFill: {
+      height: '100%',
+      borderRadius: 999,
+      backgroundColor: t.primary,
+    },
+    progressDetailText: {
+      color: t.textMuted,
+      fontSize: 11,
+      fontWeight: '600',
     },
     heroBtnTitle: { color: t.textPrimary, fontSize: 16, fontWeight: '900' },
     heroBtnSub: { color: t.textSecondary, fontSize: 12, fontWeight: '600', marginTop: 1 },
@@ -954,6 +1221,37 @@ const createStyles = (t: ThemePalette) =>
       maxWidth: 106,
     },
     charRoleText: { fontSize: 9, fontWeight: '800' },
+    activeTemplateBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1.5,
+      borderRadius: RADII.md,
+      paddingHorizontal: 11,
+      paddingVertical: 8,
+    },
+    activeTemplateTitle: { color: t.textPrimary, fontSize: 12, fontWeight: '900' },
+    activeTemplateSub: { color: t.textMuted, fontSize: 10, fontWeight: '700', marginTop: 1 },
+    tplGoBtn: {
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: RADII.pill,
+      alignItems: 'center',
+      justifyContent: 'center',
+      minWidth: 96,
+    },
+    tplGoBtnText: { color: '#020617', fontSize: 11.5, fontWeight: '900' },
+    inlineErrBox: {
+      backgroundColor: t.dangerBg,
+      borderRadius: RADII.sm,
+      borderWidth: 1,
+      borderColor: t.dangerText,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+    },
+    inlineErrText: { color: t.dangerText, fontSize: 11.5, fontWeight: '700' },
     disabled: { opacity: 0.48 },
     pressed: { opacity: 0.78 },
   });

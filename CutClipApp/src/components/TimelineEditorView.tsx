@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Image,
+  LayoutAnimation,
   PanResponder,
   Pressable,
   ScrollView,
@@ -9,12 +10,17 @@ import {
   Text,
   TextInput,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
 import Video, { type VideoRef } from 'react-native-video';
+import { launchImageLibrary } from 'react-native-image-picker';
 import Svg, { Path } from 'react-native-svg';
+import { getPlanDefinition, hasPlanAccess } from '../data/plans';
 import {
+  ADJUST_LOOK_PRESETS,
   ANIMATION_PRESETS,
   CANVAS_ASPECT_PRESETS,
   CANVAS_BG_PRESETS,
@@ -24,42 +30,58 @@ import {
   CLIP_MASK_OPTIONS,
   COLOR_FILTERS,
   CROP_MODES,
+  EMOJI_SUBGROUPS,
+  NUMERIC_SPEED_CHIPS,
   OVERLAY_BG_OPTIONS,
   OVERLAY_COLOR_SWATCHES,
   OVERLAY_FONT_OPTIONS,
   OVERLAY_SIZE_OPTIONS,
   PIP_BORDER_SWATCHES,
   PIP_SHAPES,
-  SFX_OPTIONS,
   SONG_LIBRARY,
   STICKER_PACK,
+  TEXT_ANIM_OPTIONS,
+  TEXT_STYLE_COMBOS,
   TRANSITION_OPTIONS,
+  VIDEO_FX_CATEGORIES,
   VIDEO_FX_OPTIONS,
-  VOICE_EQ_PRESETS,
-  VOICE_FX_OPTIONS,
   type AnimCategory,
+  type EmojiSubGroup,
   type FilterCategory,
-  type SongCategory,
   type StickerCategory,
   type StickerTab,
   type StudioStickerPreset,
+  type VideoFxCategory,
 } from '../data/presets';
-import { getClipFrameUrl } from '../services/api';
+import {
+  getClipFrameUrl,
+  getLibraryAudioUrl,
+  getProxyVideoUrl,
+  getSfxAudioUrl,
+  resolveAudioMediaUrl,
+} from '../services/api';
+import { stopAuditionSound } from '../services/audioBridge';
 import { CARD_ELEVATION, RADII, type ThemePalette } from '../theme/tokens';
 import type {
   AppMode,
   CompositionBlueprint,
   PipOverlayItem,
+  PlanFeatureKey,
+  PlanTierId,
   SfxEvent,
   StickerOverlay,
   TextOverlayItem,
   TimelineSegment,
 } from '../types/cutclip';
+import { AudioStudioScreen } from './AudioStudioScreen';
 import { StudioIcon, type StudioIconName } from './StudioIcon';
+import { StudioProgressSlider } from './StudioProgressSlider';
 
 interface Props {
   theme: ThemePalette;
   appMode?: AppMode;
+  planId?: PlanTierId;
+  onRequestUpgrade?: (featureKey?: PlanFeatureKey, label?: string) => void;
   apiBase?: string;
   projectId?: string;
   firstClipId?: string;
@@ -85,7 +107,7 @@ type EditorTool =
   | 'stickers'
   | 'audio';
 
-type TextSubTab = 'add' | 'style' | 'captions';
+type TextSubTab = 'add' | 'style' | 'animate' | 'captions';
 
 const WAVEFORM_BARS = [9, 17, 12, 21, 15, 24, 13, 19, 25, 14, 18, 22, 11, 20, 16, 23, 13, 18, 12, 16];
 
@@ -116,121 +138,22 @@ function formatSpeedLabel(speed: number): string {
   return `${rounded.toString().replace(/\.0+$/, '')}x`;
 }
 
-function StudioProgressSlider({
-  sliderTestID,
-  decTestID,
-  incTestID,
-  label,
-  valueText,
-  fraction,
-  defaultFraction,
-  onChangeFraction,
-  onDec,
-  onInc,
-  styles,
-}: {
-  sliderTestID?: string;
-  decTestID?: string;
-  incTestID?: string;
-  label?: string;
-  valueText: string;
-  fraction: number;
-  defaultFraction?: number;
-  onChangeFraction: (frac: number) => void;
-  onDec?: () => void;
-  onInc?: () => void;
-  styles: ReturnType<typeof createStyles>;
-}): React.JSX.Element {
-  const [trackWidth, setTrackWidth] = useState(200);
-  const [liveFrac, setLiveFrac] = useState<number | null>(null);
-  const startFracRef = useRef(0);
-  const latestRef = useRef({ fraction, trackWidth, onChangeFraction });
-  latestRef.current = { fraction, trackWidth, onChangeFraction };
+function triggerHaptic(_ms = 8) {
+  // Visual spring/layout feedback used instead of Android VIBRATE permission
+}
 
-  const pan = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 1.5,
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderGrant: e => {
-        const cur = latestRef.current;
-        const w = Math.max(40, cur.trackWidth);
-        const locX = e.nativeEvent.locationX;
-        const f = typeof locX === 'number' ? Math.max(0, Math.min(1, locX / w)) : cur.fraction;
-        startFracRef.current = f;
-        setLiveFrac(f);
-      },
-      onPanResponderMove: (_, g) => {
-        const cur = latestRef.current;
-        const w = Math.max(40, cur.trackWidth);
-        const f = Math.max(0, Math.min(1, startFracRef.current + g.dx / w));
-        setLiveFrac(f);
-      },
-      onPanResponderRelease: (_, g) => {
-        const cur = latestRef.current;
-        const w = Math.max(40, cur.trackWidth);
-        const f = Math.max(0, Math.min(1, startFracRef.current + g.dx / w));
-        setLiveFrac(null);
-        cur.onChangeFraction(f);
-      },
-      onPanResponderTerminate: () => setLiveFrac(null),
-    }),
-  ).current;
-
-  const activeFrac = Math.max(0, Math.min(1, liveFrac ?? fraction));
-  const pct = activeFrac * 100;
-
-  return (
-    <View style={styles.sliderRow}>
-      {label ? <Text style={styles.sliderLabel}>{label}</Text> : null}
-      {onDec ? (
-        <Pressable testID={decTestID} onPress={onDec} style={styles.stepMiniBtn}>
-          <Text style={styles.stepMiniText}>-</Text>
-        </Pressable>
-      ) : null}
-      <View
-        {...pan.panHandlers}
-        onLayout={e => {
-          const w = e.nativeEvent.layout.width;
-          if (w > 40) setTrackWidth(w);
-        }}
-        style={styles.sliderTrackHit}
-      >
-        <Pressable
-          testID={sliderTestID}
-          onPress={e => {
-            const locX = e.nativeEvent?.locationX;
-            const frac =
-              typeof locX === 'number'
-                ? Math.max(0, Math.min(1, locX / Math.max(40, trackWidth)))
-                : activeFrac;
-            onChangeFraction(frac);
-          }}
-          style={styles.sliderTrackShell}
-        >
-          <View style={styles.sliderTrackBg}>
-            <View style={[styles.sliderTrackFill, { width: `${Math.max(2, pct)}%` }]} />
-          </View>
-          {typeof defaultFraction === 'number' && (
-            <View
-              pointerEvents="none"
-              style={[styles.sliderDefaultTick, { left: `${Math.max(2, Math.min(98, defaultFraction * 100))}%` }]}
-            />
-          )}
-          <View
-            pointerEvents="none"
-            style={[styles.sliderThumb, { left: `${Math.max(0, Math.min(100, pct))}%` }]}
-          />
-        </Pressable>
-      </View>
-      {onInc ? (
-        <Pressable testID={incTestID} onPress={onInc} style={styles.stepMiniBtn}>
-          <Text style={styles.stepMiniText}>+</Text>
-        </Pressable>
-      ) : null}
-      <Text style={styles.sliderVal}>{valueText}</Text>
-    </View>
-  );
+function resolveInterpolatedZoom(seg: TimelineSegment | undefined, timelineTime: number): number {
+  const kfs = seg?.zoom_keyframes;
+  if (!seg || !kfs || kfs.length === 0) return 1.0;
+  if (kfs.length === 1) return kfs[0].scale ?? 1.0;
+  const first = kfs[0];
+  const last = kfs[kfs.length - 1];
+  const span = Math.max(0.25, (seg.timeline_end_sec ?? 0) - (seg.timeline_start_sec ?? 0));
+  const localT = Math.max(0, Math.min(span, timelineTime - (seg.timeline_start_sec ?? 0)));
+  const t0 = first.at_sec ?? 0;
+  const t1 = (last.at_sec ?? 0) > t0 ? last.at_sec : span;
+  const frac = Math.max(0, Math.min(1, (localT - t0) / Math.max(0.1, t1 - t0)));
+  return Number((first.scale + (last.scale - first.scale) * frac).toFixed(3));
 }
 
 function DraggableStickerOverlay({
@@ -243,6 +166,7 @@ function DraggableStickerOverlay({
   styles,
   onSelect,
   onCommitPosition,
+  onSnapGuide,
   onDelete,
 }: {
   st: StickerOverlay;
@@ -254,12 +178,13 @@ function DraggableStickerOverlay({
   styles: ReturnType<typeof createStyles>;
   onSelect: (st: StickerOverlay) => void;
   onCommitPosition: (stickerId: string, xPct: number, yPct: number) => void;
+  onSnapGuide?: (guides: { x: boolean; y: boolean }) => void;
   onDelete: (stickerId: string) => void;
 }): React.JSX.Element {
   const [boxWidth, setBoxWidth] = useState(0);
   const dragXY = useRef(new Animated.ValueXY()).current;
-  const latestRef = useRef({ st, stageWidth, stageHeight, onSelect, onCommitPosition });
-  latestRef.current = { st, stageWidth, stageHeight, onSelect, onCommitPosition };
+  const latestRef = useRef({ st, stageWidth, stageHeight, onSelect, onCommitPosition, onSnapGuide });
+  latestRef.current = { st, stageWidth, stageHeight, onSelect, onCommitPosition, onSnapGuide };
 
   const pan = useRef(
     PanResponder.create({
@@ -269,20 +194,38 @@ function DraggableStickerOverlay({
       onPanResponderGrant: () => {
         latestRef.current.onSelect(latestRef.current.st);
       },
-      onPanResponderMove: Animated.event([null, { dx: dragXY.x, dy: dragXY.y }], {
-        useNativeDriver: false,
-      }),
+      onPanResponderMove: (_, g) => {
+        dragXY.setValue({ x: g.dx, y: g.dy });
+        const cur = latestRef.current;
+        const w = Math.max(120, cur.stageWidth);
+        const h = Math.max(180, cur.stageHeight);
+        const rawX = cur.st.x_pct + (g.dx / w) * 100;
+        const rawY = cur.st.y_pct + (g.dy / h) * 100;
+        cur.onSnapGuide?.({ x: Math.abs(rawX - 50) <= 4, y: Math.abs(rawY - 50) <= 4 });
+      },
       onPanResponderRelease: (_, g) => {
         const cur = latestRef.current;
+        cur.onSnapGuide?.({ x: false, y: false });
         dragXY.setValue({ x: 0, y: 0 });
         if (Math.abs(g.dx) < 3 && Math.abs(g.dy) < 3) return;
         const w = Math.max(120, cur.stageWidth);
         const h = Math.max(180, cur.stageHeight);
-        const nextX = Math.max(10, Math.min(90, cur.st.x_pct + (g.dx / w) * 100));
-        const nextY = Math.max(8, Math.min(84, cur.st.y_pct + (g.dy / h) * 100));
+        let nextX = Math.max(10, Math.min(90, cur.st.x_pct + (g.dx / w) * 100));
+        let nextY = Math.max(8, Math.min(84, cur.st.y_pct + (g.dy / h) * 100));
+        if (Math.abs(nextX - 50) <= 4) {
+          nextX = 50;
+          triggerHaptic(8);
+        }
+        if (Math.abs(nextY - 50) <= 4) {
+          nextY = 50;
+          triggerHaptic(8);
+        }
         cur.onCommitPosition(cur.st.sticker_id, Number(nextX.toFixed(1)), Number(nextY.toFixed(1)));
       },
-      onPanResponderTerminate: () => dragXY.setValue({ x: 0, y: 0 }),
+      onPanResponderTerminate: () => {
+        latestRef.current.onSnapGuide?.({ x: false, y: false });
+        dragXY.setValue({ x: 0, y: 0 });
+      },
     }),
   ).current;
 
@@ -294,14 +237,26 @@ function DraggableStickerOverlay({
   const accent = st.accent_hex || '#38bdf8';
   const isComic = st.variant === 'comic';
   const isNeon = st.variant === 'neon';
+  const subVar = st.sub_variant || '';
+  const isGlass = subVar === 'glass';
+  const isEditorial = subVar === 'editorial';
+  const isStudio = subVar === 'studio';
   const gifPulseScale = gifLoopVal.interpolate({
     inputRange: [0, 1],
-    outputRange: [1 * st.scale, 1.14 * st.scale],
+    outputRange: [1 * st.scale, (st.animation === 'pulse' || st.animation === 'bounce' ? 1.14 : 1.05) * st.scale],
   });
   const gifFloatY = gifLoopVal.interpolate({
     inputRange: [0, 1],
     outputRange: [0, st.animation === 'float' || st.animation === 'bounce' ? -6 : 0],
   });
+  const gifSwingDeg = gifLoopVal.interpolate({
+    inputRange: [0, 1],
+    outputRange: st.animation === 'swing' ? ['-5deg', '5deg'] : ['0deg', '0deg'],
+  });
+  const gifFlashOpacity =
+    st.variant === 'gif' && st.animation === 'flash'
+      ? gifLoopVal.interpolate({ inputRange: [0, 0.5, 1], outputRange: [st.opacity ?? 1, 0.5, st.opacity ?? 1] })
+      : (st.opacity ?? 1);
 
   return (
     <Animated.View
@@ -312,11 +267,13 @@ function DraggableStickerOverlay({
         styles.stickerDragWrap,
         {
           top: `${st.y_pct}%`,
+          opacity: gifFlashOpacity,
           ...(computedLeft !== undefined ? { left: computedLeft } : {}),
           transform: [
             ...dragXY.getTranslateTransform(),
+            { scaleX: st.flip_h ? -1 : 1 },
             ...(st.variant === 'gif'
-              ? [{ scale: gifPulseScale }, { translateY: gifFloatY }]
+              ? [{ scale: gifPulseScale }, { translateY: gifFloatY }, { rotate: gifSwingDeg }]
               : [{ scale: st.scale }, ...(isComic ? [{ rotate: '-4deg' }] : [])]),
           ],
         },
@@ -326,7 +283,18 @@ function DraggableStickerOverlay({
       {st.variant === 'emoji' ? (
         <Text style={styles.emojiStageText}>{st.emoji || st.label}</Text>
       ) : st.variant === 'gif' ? (
-        <View style={[styles.gifStageCardInline, { backgroundColor: bg, borderColor: accent }]}>
+        <View
+          style={[
+            styles.gifStageCardInline,
+            {
+              backgroundColor: bg,
+              borderColor: accent,
+              shadowColor: accent,
+              shadowOpacity: 0.45,
+              shadowRadius: 8,
+            },
+          ]}
+        >
           <Text style={styles.gifStageEmoji}>{st.emoji}</Text>
           <Text style={[styles.gifStageText, { color: accent }]}>{st.label}</Text>
         </View>
@@ -335,14 +303,25 @@ function DraggableStickerOverlay({
           style={[
             styles.stickerStageBadgeInline,
             {
-              backgroundColor: bg,
-              borderColor: accent,
-              borderRadius: isComic ? 6 : 999,
-              borderWidth: isNeon || isComic ? 2 : 1.5,
+              backgroundColor: isGlass ? 'rgba(15, 23, 42, 0.56)' : bg,
+              borderColor: isGlass ? 'rgba(255,255,255,0.42)' : accent,
+              borderRadius: isComic || isStudio ? 6 : isEditorial ? 8 : 999,
+              borderWidth: isNeon || isComic ? 2 : 1.25,
+              ...(isNeon ? { shadowColor: accent, shadowOpacity: 0.65, shadowRadius: 8 } : {}),
             },
           ]}
         >
-          <Text style={[styles.stickerStageText, { color: accent }]}>{st.label}</Text>
+          <Text
+            style={[
+              styles.stickerStageText,
+              {
+                color: accent,
+                letterSpacing: isEditorial || isStudio ? 1.0 : 0.4,
+              },
+            ]}
+          >
+            {st.label}
+          </Text>
         </View>
       )}
       {selected && (
@@ -369,6 +348,7 @@ function DraggableTextOverlay({
   pillStyle,
   onSelect,
   onCommitPosition,
+  onSnapGuide,
   onDelete,
 }: {
   ov: TextOverlayItem;
@@ -379,12 +359,13 @@ function DraggableTextOverlay({
   pillStyle: StyleProp<ViewStyle>;
   onSelect: (ov: TextOverlayItem) => void;
   onCommitPosition: (overlayId: string, xPct: number, yPct: number) => void;
+  onSnapGuide?: (guides: { x: boolean; y: boolean }) => void;
   onDelete?: (overlayId: string) => void;
 }): React.JSX.Element {
   const [pillWidth, setPillWidth] = useState(0);
   const dragXY = useRef(new Animated.ValueXY()).current;
-  const latestRef = useRef({ ov, stageWidth, stageHeight, onSelect, onCommitPosition });
-  latestRef.current = { ov, stageWidth, stageHeight, onSelect, onCommitPosition };
+  const latestRef = useRef({ ov, stageWidth, stageHeight, onSelect, onCommitPosition, onSnapGuide });
+  latestRef.current = { ov, stageWidth, stageHeight, onSelect, onCommitPosition, onSnapGuide };
 
   const panResponder = useRef(
     PanResponder.create({
@@ -396,9 +377,16 @@ function DraggableTextOverlay({
       },
       onPanResponderMove: (_, g) => {
         dragXY.setValue({ x: g.dx, y: g.dy });
+        const cur = latestRef.current;
+        const sw = Math.max(120, cur.stageWidth);
+        const sh = Math.max(160, cur.stageHeight);
+        const rawX = cur.ov.x_pct + (g.dx / sw) * 100;
+        const rawY = cur.ov.y_pct + (g.dy / sh) * 100;
+        cur.onSnapGuide?.({ x: Math.abs(rawX - 50) <= 4, y: Math.abs(rawY - 50) <= 4 });
       },
       onPanResponderRelease: (_, g) => {
         const cur = latestRef.current;
+        cur.onSnapGuide?.({ x: false, y: false });
         dragXY.setValue({ x: 0, y: 0 });
         if (Math.abs(g.dx) < 5 && Math.abs(g.dy) < 5) {
           cur.onSelect(cur.ov);
@@ -406,11 +394,20 @@ function DraggableTextOverlay({
         }
         const sw = Math.max(120, cur.stageWidth);
         const sh = Math.max(160, cur.stageHeight);
-        const nextX = Number(Math.max(12, Math.min(88, cur.ov.x_pct + (g.dx / sw) * 100)).toFixed(1));
-        const nextY = Number(Math.max(6, Math.min(84, cur.ov.y_pct + (g.dy / sh) * 100)).toFixed(1));
-        cur.onCommitPosition(cur.ov.overlay_id, nextX, nextY);
+        let nextX = Math.max(12, Math.min(88, cur.ov.x_pct + (g.dx / sw) * 100));
+        let nextY = Math.max(6, Math.min(84, cur.ov.y_pct + (g.dy / sh) * 100));
+        if (Math.abs(nextX - 50) <= 4) {
+          nextX = 50;
+          triggerHaptic(8);
+        }
+        if (Math.abs(nextY - 50) <= 4) {
+          nextY = 50;
+          triggerHaptic(8);
+        }
+        cur.onCommitPosition(cur.ov.overlay_id, Number(nextX.toFixed(1)), Number(nextY.toFixed(1)));
       },
       onPanResponderTerminate: () => {
+        latestRef.current.onSnapGuide?.({ x: false, y: false });
         dragXY.setValue({ x: 0, y: 0 });
       },
     }),
@@ -421,37 +418,56 @@ function DraggableTextOverlay({
   const bgColor =
     bgStyle === 'none'
       ? 'transparent'
-      : bgStyle === 'glass'
-        ? 'rgba(255,255,255,0.18)'
-        : bgStyle === 'solid_neon'
-          ? ov.color_hex
-          : bgStyle === 'neon_glow'
-            ? 'rgba(15,23,42,0.72)'
-            : bgStyle === 'comic_pop'
-              ? '#facc15'
-              : bgStyle === 'gold_luxury'
-                ? 'rgba(24,18,8,0.90)'
-                : 'rgba(2,6,23,0.82)';
+      : bgStyle === 'outline_stroke'
+        ? 'rgba(2,6,23,0.28)'
+        : bgStyle === 'glass'
+          ? 'rgba(255,255,255,0.18)'
+          : bgStyle === 'highlight_pop'
+            ? '#facc15'
+            : bgStyle === 'block_3d'
+              ? '#7c3aed'
+              : bgStyle === 'solid_neon'
+                ? ov.color_hex
+                : bgStyle === 'neon_glow'
+                  ? 'rgba(15,23,42,0.72)'
+                  : bgStyle === 'comic_pop'
+                    ? '#facc15'
+                    : bgStyle === 'gold_luxury'
+                      ? 'rgba(24,18,8,0.90)'
+                      : 'rgba(2,6,23,0.82)';
   const txtColor =
-    bgStyle === 'solid_neon' || bgStyle === 'comic_pop'
-      ? '#020617'
+    bgStyle === 'solid_neon' || bgStyle === 'comic_pop' || bgStyle === 'highlight_pop'
+      ? '#090d16'
       : bgStyle === 'gold_luxury'
         ? '#fde68a'
         : ov.color_hex;
+  const strokeTint = ov.stroke_color || ov.color_hex;
   const borderCol = selected
     ? primaryColor
     : bgStyle === 'none'
       ? 'transparent'
-      : bgStyle === 'comic_pop'
-        ? '#020617'
-        : bgStyle === 'gold_luxury'
-          ? '#f59e0b'
-          : ov.color_hex;
+      : bgStyle === 'outline_stroke'
+        ? strokeTint
+        : bgStyle === 'glass'
+          ? 'rgba(255,255,255,0.48)'
+          : bgStyle === 'comic_pop' || bgStyle === 'block_3d'
+            ? '#020617'
+            : bgStyle === 'gold_luxury'
+              ? '#f59e0b'
+              : ov.color_hex;
   const computedLeft =
     pillWidth > 0 && stageWidth > 0
       ? Math.max(10, Math.min(stageWidth - pillWidth - 10, (stageWidth * ov.x_pct) / 100 - pillWidth / 2))
       : undefined;
 
+  const ovAnim = ov.animation || 'none';
+  const ovAlpha = ov.opacity ?? 1.0;
+  const ovTrack = ov.letter_spacing ?? 0;
+  const ovAlign = ov.align ?? 'center';
+  const ovRotDeg = ov.rotation_deg ?? (bgStyle === 'comic_pop' ? -2 : 0);
+  const ovRadius = ov.pill_radius ?? (bgStyle === 'comic_pop' || bgStyle === 'block_3d' || bgStyle === 'highlight_pop' ? 6 : bgStyle === 'gold_luxury' ? 4 : undefined);
+  const showShadow = ov.shadow ?? true;
+  const displayText = ovAnim === 'typewriter' ? `${ov.text} ▏` : ov.text;
   return (
     <Animated.View
       testID={`stage-ovl-${ov.overlay_id}`}
@@ -461,21 +477,23 @@ function DraggableTextOverlay({
         pillStyle,
         {
           top: `${ov.y_pct}%`,
+          opacity: ovAlpha,
           ...(computedLeft !== undefined ? { left: computedLeft, alignSelf: 'auto' as const } : { alignSelf: 'center' as const }),
           backgroundColor: bgColor,
           borderColor: borderCol,
-          borderWidth: selected ? 1.8 : bgStyle === 'comic_pop' ? 2 : 1,
+          borderWidth: selected ? 1.8 : bgStyle === 'comic_pop' || bgStyle === 'outline_stroke' || bgStyle === 'block_3d' ? 2 : 1,
+          ...(ovRadius !== undefined ? { borderRadius: ovRadius } : {}),
           ...(bgStyle === 'neon_glow'
             ? { shadowColor: ov.color_hex, shadowOpacity: 0.9, shadowRadius: 10, elevation: 6 }
-            : bgStyle === 'comic_pop'
-              ? { borderRadius: 6, shadowColor: '#020617', shadowOpacity: 0.75, shadowRadius: 0, shadowOffset: { width: 2, height: 2 } }
-              : bgStyle === 'gold_luxury'
-                ? { borderRadius: 4 }
-                : {}),
-          transform:
-            bgStyle === 'comic_pop'
-              ? [{ translateX: dragXY.x }, { translateY: dragXY.y }, { rotate: '-2deg' }]
-              : [{ translateX: dragXY.x }, { translateY: dragXY.y }],
+            : bgStyle === 'comic_pop' || bgStyle === 'block_3d'
+              ? { shadowColor: bgStyle === 'block_3d' ? '#090d16' : '#020617', shadowOpacity: 0.9, shadowRadius: 0, shadowOffset: { width: 3, height: 3 } }
+              : {}),
+          transform: [
+            { translateX: dragXY.x },
+            { translateY: dragXY.y },
+            ...(ovRotDeg !== 0 ? [{ rotate: `${ovRotDeg}deg` }] : []),
+            ...(ovAnim === 'bounce' ? [{ scale: 1.03 }] : []),
+          ],
         },
       ]}
     >
@@ -483,7 +501,13 @@ function DraggableTextOverlay({
         style={{
           color: txtColor,
           fontSize: ov.font_size ?? 15,
-          fontWeight: fontStyle === 'serif_classic' ? '700' : '900',
+          textAlign: ovAlign,
+          fontWeight:
+            fontStyle === 'airy_light'
+              ? '400'
+              : fontStyle === 'serif_classic' || fontStyle === 'editorial_clean'
+                ? '700'
+                : '900',
           fontStyle: fontStyle === 'handwritten' ? 'italic' : 'normal',
           fontFamily:
             fontStyle === 'mono_code'
@@ -491,16 +515,28 @@ function DraggableTextOverlay({
               : fontStyle === 'serif_classic'
                 ? 'serif'
                 : undefined,
+          textTransform: fontStyle === 'condensed_impact' ? 'uppercase' : 'none',
+          ...(ovTrack > 0.05
+            ? { letterSpacing: ovTrack }
+            : fontStyle === 'editorial_clean' || fontStyle === 'airy_light'
+              ? { letterSpacing: 1.1 }
+              : fontStyle === 'neon_tech'
+                ? { letterSpacing: 1.5 }
+                : {}),
           ...(bgStyle === 'neon_glow'
             ? { textShadowColor: ov.color_hex, textShadowRadius: 8, textShadowOffset: { width: 0, height: 0 } }
-            : bgStyle === 'none'
-              ? { textShadowColor: 'rgba(2,6,23,0.95)', textShadowRadius: 3, textShadowOffset: { width: 1, height: 1 } }
-              : bgStyle === 'gold_luxury'
-                ? { letterSpacing: 1.1 }
-                : {}),
+            : ovAnim === 'glitch_flicker'
+              ? { textShadowColor: '#22d3ee', textShadowRadius: 2, textShadowOffset: { width: 2, height: -1 } }
+              : bgStyle === 'outline_stroke'
+                ? { textShadowColor: strokeTint, textShadowRadius: 3, textShadowOffset: { width: 0, height: 0 } }
+                : showShadow && (bgStyle === 'none' || bgStyle === 'glass')
+                  ? { textShadowColor: 'rgba(2,6,23,0.92)', textShadowRadius: 3, textShadowOffset: { width: 1, height: 1 } }
+                  : bgStyle === 'gold_luxury' && ovTrack <= 0.05
+                    ? { letterSpacing: 1.1 }
+                    : {}),
         }}
       >
-        {ov.text}
+        {displayText}
       </Text>
       {selected && onDelete && (
         <Pressable
@@ -618,6 +654,14 @@ function buildShapeSvgPath(
     const splitY = Math.max(4, Math.min(h - 4, h * 0.5 * s));
     return `M 0,0 H ${w} V ${splitY} H 0 Z`;
   }
+  if (shape === 'filmstrip') {
+    const stripH = Math.max(12, h * 0.56 * s);
+    return `M 0,${cy - stripH * 0.5} H ${w} V ${cy + stripH * 0.5} H 0 Z`;
+  }
+  if (shape === 'linear') {
+    const cutY = Math.max(10, Math.min(h - 10, cy));
+    return `M 0,0 H ${w} V ${cutY} H 0 Z`;
+  }
   return `M 0,0 H ${w} V ${h} H 0 Z`;
 }
 
@@ -628,12 +672,14 @@ function StageMaskOverlay({
   feather,
   xPct,
   yPct,
+  rotationDeg = 0,
   stageWidth,
   stageHeight,
   matteColor,
   primaryColor,
   isEditing,
   onCommitPosition,
+  onCommitScale,
 }: {
   shape: string;
   scale: number;
@@ -641,16 +687,35 @@ function StageMaskOverlay({
   feather: number;
   xPct: number;
   yPct: number;
+  rotationDeg?: number;
   stageWidth: number;
   stageHeight: number;
   matteColor: string;
   primaryColor: string;
   isEditing: boolean;
   onCommitPosition: (nx: number, ny: number) => void;
+  onCommitScale?: (nextScale: number) => void;
 }): React.JSX.Element {
   const [livePos, setLivePos] = useState<{ x: number; y: number } | null>(null);
-  const latestRef = useRef({ xPct, yPct, stageWidth, stageHeight, onCommitPosition });
-  latestRef.current = { xPct, yPct, stageWidth, stageHeight, onCommitPosition };
+  const [liveScale, setLiveScale] = useState<number | null>(null);
+  const latestRef = useRef({
+    xPct,
+    yPct,
+    scale,
+    stageWidth,
+    stageHeight,
+    onCommitPosition,
+    onCommitScale,
+  });
+  latestRef.current = {
+    xPct,
+    yPct,
+    scale,
+    stageWidth,
+    stageHeight,
+    onCommitPosition,
+    onCommitScale,
+  };
 
   const pan = useRef(
     PanResponder.create({
@@ -679,46 +744,114 @@ function StageMaskOverlay({
     }),
   ).current;
 
+  const resizePan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => isEditing,
+      onMoveShouldSetPanResponder: () => isEditing,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderMove: (_, g) => {
+        const cur = latestRef.current;
+        const nextS = Number(Math.max(0.2, Math.min(1.0, cur.scale + (g.dx + g.dy) / 140)).toFixed(2));
+        setLiveScale(nextS);
+      },
+      onPanResponderRelease: (_, g) => {
+        const cur = latestRef.current;
+        setLiveScale(null);
+        const nextS = Number(Math.max(0.2, Math.min(1.0, cur.scale + (g.dx + g.dy) / 140)).toFixed(2));
+        cur.onCommitScale?.(nextS);
+      },
+      onPanResponderTerminate: () => setLiveScale(null),
+    }),
+  ).current;
+
   const w = Math.max(120, Math.round(stageWidth || 160));
   const h = Math.max(160, Math.round(stageHeight || 280));
   const curX = livePos ? livePos.x : xPct;
   const curY = livePos ? livePos.y : yPct;
+  const curScale = liveScale ?? scale;
+  const rotDeg = rotationDeg || 0;
+  const cxPx = (w * curX) / 100;
+  const cyPx = (h * curY) / 100;
   const outerPath = `M 0,0 H ${w} V ${h} H 0 Z`;
-  const innerPath = buildShapeSvgPath(w, h, shape, scale, curX, curY);
+  const innerPath = buildShapeSvgPath(w, h, shape, curScale, curX, curY);
   const fillPath = invert ? innerPath : `${outerPath} ${innerPath}`;
-  const featherStroke = Math.max(0, Math.min(20, feather || 0));
+  const featherStroke = Math.max(
+    shape === 'linear' ? 12 : 0,
+    Math.min(24, feather || 0),
+  );
+  const handleLeft = Math.max(10, Math.min(w - 28, Math.round(cxPx + Math.min(w, h) * 0.24 * curScale)));
+  const handleTop = Math.max(10, Math.min(h - 28, Math.round(cyPx + Math.min(w, h) * 0.24 * curScale)));
 
   return (
     <View
       testID={`stage-mask-${shape}`}
-      pointerEvents={isEditing ? 'box-only' : 'none'}
-      {...(isEditing ? pan.panHandlers : {})}
+      pointerEvents={isEditing ? 'box-none' : 'none'}
       style={[StyleSheet.absoluteFill, { zIndex: 14 }]}
     >
-      <Svg width="100%" height="100%" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none">
-        <Path
-          d={fillPath}
-          fill={matteColor || '#07090D'}
-          fillOpacity={0.92}
-          fillRule="evenodd"
-        />
-        {featherStroke > 0.5 && (
+      <View
+        {...(isEditing ? pan.panHandlers : {})}
+        style={[
+          StyleSheet.absoluteFill,
+          rotDeg !== 0 ? { transform: [{ rotate: `${rotDeg}deg` }] } : undefined,
+        ]}
+      >
+        <Svg width="100%" height="100%" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none">
+          <Path
+            d={fillPath}
+            fill={matteColor || '#07090D'}
+            fillOpacity={0.92}
+            fillRule="evenodd"
+          />
+          {featherStroke > 0.5 && (
+            <>
+              <Path
+                d={innerPath}
+                fill="none"
+                stroke={matteColor || '#07090D'}
+                strokeOpacity={0.35}
+                strokeWidth={featherStroke * 2.1}
+              />
+              <Path
+                d={innerPath}
+                fill="none"
+                stroke={matteColor || '#07090D'}
+                strokeOpacity={0.55}
+                strokeWidth={featherStroke * 1.1}
+              />
+            </>
+          )}
           <Path
             d={innerPath}
             fill="none"
-            stroke={matteColor || '#07090D'}
-            strokeOpacity={0.45}
-            strokeWidth={featherStroke * 1.4}
+            stroke={isEditing ? primaryColor : 'rgba(255,255,255,0.22)'}
+            strokeWidth={isEditing ? 1.8 : 0.8}
+            strokeDasharray={isEditing ? '5 3' : undefined}
           />
-        )}
-        <Path
-          d={innerPath}
-          fill="none"
-          stroke={isEditing ? primaryColor : 'rgba(255,255,255,0.22)'}
-          strokeWidth={isEditing ? 1.8 : 0.8}
-          strokeDasharray={isEditing ? '5 3' : undefined}
-        />
-      </Svg>
+        </Svg>
+      </View>
+      {isEditing && onCommitScale && (
+        <View
+          testID="stage-mask-resize-handle"
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          {...resizePan.panHandlers}
+          style={{
+            position: 'absolute',
+            left: handleLeft,
+            top: handleTop,
+            width: 22,
+            height: 22,
+            borderRadius: 11,
+            backgroundColor: primaryColor,
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderWidth: 1.5,
+            borderColor: '#ffffff',
+            zIndex: 16,
+          }}
+        >
+          <Text style={{ color: '#020617', fontSize: 10, fontWeight: '900', lineHeight: 12 }}>⤡</Text>
+        </View>
+      )}
     </View>
   );
 }
@@ -733,6 +866,7 @@ function DraggablePipOverlay({
   onSelect,
   onCommitPosition,
   onCommitScale,
+  onSnapGuide,
   onDelete,
 }: {
   pip: PipOverlayItem;
@@ -744,13 +878,14 @@ function DraggablePipOverlay({
   onSelect: (pip: PipOverlayItem) => void;
   onCommitPosition: (id: string, nextX: number, nextY: number) => void;
   onCommitScale: (id: string, nextScale: number) => void;
+  onSnapGuide?: (guides: { x: boolean; y: boolean }) => void;
   onDelete: (id: string) => void;
 }): React.JSX.Element {
   const dragXY = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
   const [liveScale, setLiveScale] = useState<number | null>(null);
   const startRef = useRef({ xPct: pip.x_pct, yPct: pip.y_pct, scale: pip.scale || 1, w: stageWidth, h: stageHeight });
-  const latestRef = useRef({ pip, onSelect, onCommitPosition, onCommitScale });
-  latestRef.current = { pip, onSelect, onCommitPosition, onCommitScale };
+  const latestRef = useRef({ pip, onSelect, onCommitPosition, onCommitScale, onSnapGuide });
+  latestRef.current = { pip, onSelect, onCommitPosition, onCommitScale, onSnapGuide };
 
   const panResponder = useRef(
     PanResponder.create({
@@ -770,19 +905,36 @@ function DraggablePipOverlay({
       },
       onPanResponderMove: (_, g) => {
         dragXY.setValue({ x: g.dx, y: g.dy });
+        const w = Math.max(80, startRef.current.w || 200);
+        const h = Math.max(120, startRef.current.h || 300);
+        const rawX = startRef.current.xPct + (g.dx / w) * 100;
+        const rawY = startRef.current.yPct + (g.dy / h) * 100;
+        latestRef.current.onSnapGuide?.({ x: Math.abs(rawX - 50) <= 4, y: Math.abs(rawY - 50) <= 4 });
       },
       onPanResponderRelease: (_, g) => {
         const cur = latestRef.current.pip;
+        latestRef.current.onSnapGuide?.({ x: false, y: false });
         const w = Math.max(80, startRef.current.w || 200);
         const h = Math.max(120, startRef.current.h || 300);
         if (Math.abs(g.dx) > 2 || Math.abs(g.dy) > 2) {
-          const nextX = Number(Math.max(10, Math.min(90, startRef.current.xPct + (g.dx / w) * 100)).toFixed(1));
-          const nextY = Number(Math.max(8, Math.min(86, startRef.current.yPct + (g.dy / h) * 100)).toFixed(1));
-          latestRef.current.onCommitPosition(cur.pip_id, nextX, nextY);
+          let nextX = Math.max(10, Math.min(90, startRef.current.xPct + (g.dx / w) * 100));
+          let nextY = Math.max(8, Math.min(86, startRef.current.yPct + (g.dy / h) * 100));
+          if (Math.abs(nextX - 50) <= 4) {
+            nextX = 50;
+            triggerHaptic(8);
+          }
+          if (Math.abs(nextY - 50) <= 4) {
+            nextY = 50;
+            triggerHaptic(8);
+          }
+          latestRef.current.onCommitPosition(cur.pip_id, Number(nextX.toFixed(1)), Number(nextY.toFixed(1)));
         }
         dragXY.setValue({ x: 0, y: 0 });
       },
-      onPanResponderTerminate: () => dragXY.setValue({ x: 0, y: 0 }),
+      onPanResponderTerminate: () => {
+        latestRef.current.onSnapGuide?.({ x: false, y: false });
+        dragXY.setValue({ x: 0, y: 0 });
+      },
     }),
   ).current;
 
@@ -898,9 +1050,9 @@ function DraggablePipOverlay({
           backgroundColor: '#0f172a',
         }}
       >
-        {thumbUri ? (
+        {pip.local_uri || thumbUri ? (
           <Image
-            source={{ uri: thumbUri }}
+            source={{ uri: pip.local_uri || thumbUri }}
             style={{
               width: '100%',
               height: '100%',
@@ -1163,7 +1315,7 @@ function InteractiveCropFrame({
   );
 }
 
-function DraggableResizableSpanBar({
+const DraggableResizableSpanBar = React.memo(function DraggableResizableSpanBar({
   startSec,
   endSec,
   totalDuration,
@@ -1181,6 +1333,7 @@ function DraggableResizableSpanBar({
   onSelect,
   onCommitTiming,
   onVerticalDragCommit,
+  onDragActiveChange,
 }: {
   startSec: number;
   endSec: number;
@@ -1188,7 +1341,7 @@ function DraggableResizableSpanBar({
   trackWidth: number;
   minSpanSec?: number;
   active: boolean;
-  variant: 'text' | 'sticker' | 'music' | 'pip';
+  variant: 'text' | 'sticker' | 'music' | 'pip' | 'sfx';
   accentColor?: string;
   label: string;
   waveform?: number[];
@@ -1199,6 +1352,7 @@ function DraggableResizableSpanBar({
   onSelect: () => void;
   onCommitTiming: (nextStartSec: number, nextEndSec: number) => void;
   onVerticalDragCommit?: (deltaRow: number) => void;
+  onDragActiveChange?: (dragging: boolean) => void;
 }): React.JSX.Element {
   const [previewRange, setPreviewRange] = useState<{ start: number; end: number } | null>(null);
   const [previewDy, setPreviewDy] = useState(0);
@@ -1208,9 +1362,11 @@ function DraggableResizableSpanBar({
     totalDuration,
     trackWidth,
     minSpanSec,
+    variant,
     onSelect,
     onCommitTiming,
     onVerticalDragCommit,
+    onDragActiveChange,
   });
   latestRef.current = {
     startSec,
@@ -1218,19 +1374,40 @@ function DraggableResizableSpanBar({
     totalDuration,
     trackWidth,
     minSpanSec,
+    variant,
     onSelect,
     onCommitTiming,
     onVerticalDragCommit,
+    onDragActiveChange,
   };
 
   const calcSecPerPx = (cur: typeof latestRef.current) =>
     Math.max(0.5, cur.totalDuration) / Math.max(120, cur.trackWidth);
+
+  const computeMovedRange = (cur: typeof latestRef.current, dx: number) => {
+    const span = Math.max(cur.minSpanSec, cur.endSec - cur.startSec);
+    const deltaSec = dx * calcSecPerPx(cur);
+    if (cur.variant === 'music' && span >= cur.totalDuration - 0.12 && Math.abs(deltaSec) > 0.04) {
+      if (deltaSec > 0) {
+        const nextStart = Number(Math.min(Math.max(0, cur.totalDuration - 0.8), deltaSec).toFixed(2));
+        return { start: nextStart, end: Number(cur.totalDuration.toFixed(2)) };
+      }
+      const nextEnd = Number(Math.max(Math.min(cur.totalDuration, 0.8), cur.totalDuration + deltaSec).toFixed(2));
+      return { start: 0, end: nextEnd };
+    }
+    const maxStart = Math.max(0, cur.totalDuration - span);
+    const nextStart = Number(Math.max(0, Math.min(maxStart, cur.startSec + deltaSec)).toFixed(2));
+    return { start: nextStart, end: Number((nextStart + span).toFixed(2)) };
+  };
 
   const movePan = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 2 || Math.abs(g.dy) > 2,
       onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        latestRef.current.onDragActiveChange?.(true);
+      },
       onPanResponderMove: (_, g) => {
         const cur = latestRef.current;
         if (cur.onVerticalDragCommit && Math.abs(g.dy) > Math.abs(g.dx) && Math.abs(g.dy) > 6) {
@@ -1239,14 +1416,11 @@ function DraggableResizableSpanBar({
           return;
         }
         setPreviewDy(0);
-        const span = Math.max(cur.minSpanSec, cur.endSec - cur.startSec);
-        const maxStart = Math.max(0, cur.totalDuration - span);
-        const deltaSec = g.dx * calcSecPerPx(cur);
-        const nextStart = Number(Math.max(0, Math.min(maxStart, cur.startSec + deltaSec)).toFixed(2));
-        setPreviewRange({ start: nextStart, end: Number((nextStart + span).toFixed(2)) });
+        setPreviewRange(computeMovedRange(cur, g.dx));
       },
       onPanResponderRelease: (_, g) => {
         const cur = latestRef.current;
+        cur.onDragActiveChange?.(false);
         setPreviewRange(null);
         setPreviewDy(0);
         if (Math.abs(g.dx) < 5 && Math.abs(g.dy) < 5) {
@@ -1261,14 +1435,11 @@ function DraggableResizableSpanBar({
           cur.onVerticalDragCommit(steps);
           return;
         }
-        const span = Math.max(cur.minSpanSec, cur.endSec - cur.startSec);
-        const maxStart = Math.max(0, cur.totalDuration - span);
-        const deltaSec = g.dx * calcSecPerPx(cur);
-        const nextStart = Number(Math.max(0, Math.min(maxStart, cur.startSec + deltaSec)).toFixed(2));
-        const nextEnd = Number((nextStart + span).toFixed(2));
-        cur.onCommitTiming(nextStart, nextEnd);
+        const moved = computeMovedRange(cur, g.dx);
+        cur.onCommitTiming(moved.start, moved.end);
       },
       onPanResponderTerminate: () => {
+        latestRef.current.onDragActiveChange?.(false);
         setPreviewRange(null);
         setPreviewDy(0);
       },
@@ -1280,6 +1451,9 @@ function DraggableResizableSpanBar({
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: () => true,
       onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        latestRef.current.onDragActiveChange?.(true);
+      },
       onPanResponderMove: (_, g) => {
         const cur = latestRef.current;
         const deltaSec = g.dx * calcSecPerPx(cur);
@@ -1289,6 +1463,7 @@ function DraggableResizableSpanBar({
       },
       onPanResponderRelease: (_, g) => {
         const cur = latestRef.current;
+        cur.onDragActiveChange?.(false);
         setPreviewRange(null);
         if (Math.abs(g.dx) < 3) {
           cur.onSelect();
@@ -1299,7 +1474,10 @@ function DraggableResizableSpanBar({
         const nextStart = Number(Math.max(0, Math.min(maxStart, cur.startSec + deltaSec)).toFixed(2));
         cur.onCommitTiming(nextStart, cur.endSec);
       },
-      onPanResponderTerminate: () => setPreviewRange(null),
+      onPanResponderTerminate: () => {
+        latestRef.current.onDragActiveChange?.(false);
+        setPreviewRange(null);
+      },
     }),
   ).current;
 
@@ -1308,6 +1486,9 @@ function DraggableResizableSpanBar({
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: () => true,
       onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        latestRef.current.onDragActiveChange?.(true);
+      },
       onPanResponderMove: (_, g) => {
         const cur = latestRef.current;
         const deltaSec = g.dx * calcSecPerPx(cur);
@@ -1317,6 +1498,7 @@ function DraggableResizableSpanBar({
       },
       onPanResponderRelease: (_, g) => {
         const cur = latestRef.current;
+        cur.onDragActiveChange?.(false);
         setPreviewRange(null);
         if (Math.abs(g.dx) < 3) {
           cur.onSelect();
@@ -1327,7 +1509,10 @@ function DraggableResizableSpanBar({
         const nextEnd = Number(Math.max(minEnd, Math.min(cur.totalDuration, cur.endSec + deltaSec)).toFixed(2));
         cur.onCommitTiming(cur.startSec, nextEnd);
       },
-      onPanResponderTerminate: () => setPreviewRange(null),
+      onPanResponderTerminate: () => {
+        latestRef.current.onDragActiveChange?.(false);
+        setPreviewRange(null);
+      },
     }),
   ).current;
 
@@ -1448,9 +1633,19 @@ function DraggableResizableSpanBar({
       </View>
     </View>
   );
-}
+}, (prev, next) =>
+  prev.startSec === next.startSec &&
+  prev.endSec === next.endSec &&
+  prev.totalDuration === next.totalDuration &&
+  prev.trackWidth === next.trackWidth &&
+  prev.active === next.active &&
+  prev.variant === next.variant &&
+  prev.accentColor === next.accentColor &&
+  prev.label === next.label &&
+  prev.theme === next.theme,
+);
 
-function DraggableResizableVideoClip({
+const DraggableResizableVideoClip = React.memo(function DraggableResizableVideoClip({
   seg,
   clipIndex,
   thumbs,
@@ -1617,6 +1812,7 @@ function DraggableResizableVideoClip({
           thumbs.map((uri, idx) => (
             <Image
               key={`${seg.segment_id}_tf_${idx}`}
+              fadeDuration={0}
               source={uri ? { uri } : undefined}
               style={{ flex: 1, height: '100%', resizeMode: 'cover' }}
             />
@@ -1675,11 +1871,23 @@ function DraggableResizableVideoClip({
       </View>
     </View>
   );
-}
+}, (prev, next) =>
+  prev.seg === next.seg &&
+  prev.clipIndex === next.clipIndex &&
+  prev.thumbs === next.thumbs &&
+  prev.totalDuration === next.totalDuration &&
+  prev.trackWidth === next.trackWidth &&
+  prev.selected === next.selected &&
+  prev.canReorder === next.canReorder &&
+  prev.maxSourceDur === next.maxSourceDur &&
+  prev.theme === next.theme,
+);
 
 export function TimelineEditorView({
   theme,
   appMode = 'pro',
+  planId = 'pro_studio',
+  onRequestUpgrade,
   apiBase = '',
   projectId = '',
   firstClipId = '',
@@ -1690,7 +1898,16 @@ export function TimelineEditorView({
   onNextSocial,
 }: Props): React.JSX.Element {
   const styles = useMemo(() => createStyles(theme), [theme]);
+  const blueprintRef = useRef(blueprint);
+  blueprintRef.current = blueprint;
   const videoRef = useRef<VideoRef>(null);
+  const musicPlayerRef = useRef<VideoRef>(null);
+  const sfxPlayerRef = useRef<VideoRef>(null);
+  const [videoReloadKey, setVideoReloadKey] = useState(0);
+  const [openAudioModalReq, setOpenAudioModalReq] = useState<{
+    tab: 'music' | 'effects' | 'record' | 'mixer' | 'voice';
+    seq: number;
+  } | null>(null);
 
   const [paused, setPaused] = useState(!proxyVideoUrl);
   const pausedRef = useRef(paused);
@@ -1701,10 +1918,15 @@ export function TimelineEditorView({
   const [fullscreenPreview, setFullscreenPreview] = useState(false);
   const [showClipVolume, setShowClipVolume] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
+  const currentTimeRef = useRef(0);
+  currentTimeRef.current = currentTime;
   const [stageSize, setStageSize] = useState({ width: 200, height: 300 });
   const [timelineViewportWidth, setTimelineViewportWidth] = useState(280);
-  const [timelineZoom, setTimelineZoom] = useState<1 | 2>(1);
+  const [timelineZoom, setTimelineZoom] = useState<1 | 2 | 4>(1);
+  const [parallelDragActive, setParallelDragActive] = useState(false);
   const [comparingOriginal, setComparingOriginal] = useState(false);
+  const [splitCompare, setSplitCompare] = useState(false);
+  const [snapGuides, setSnapGuides] = useState<{ x: boolean; y: boolean }>({ x: false, y: false });
   const [showSafeZone, setShowSafeZone] = useState(initialShowSafeZone);
   const [selectedSegId, setSelectedSegId] = useState<string>(
     blueprint.timeline_segments[0]?.segment_id ?? '',
@@ -1714,9 +1936,18 @@ export function TimelineEditorView({
 
   // Active editing tool dock drawer state
   const [activeTool, setActiveTool] = useState<EditorTool | null>(null);
+  const [timelineCollapsed, setTimelineCollapsed] = useState(false);
+  const [panelExpanded, setPanelExpanded] = useState(false);
+  const [videoCollapsed, setVideoCollapsed] = useState(false);
   const [textSubTab, setTextSubTab] = useState<TextSubTab>('add');
+  const workspaceScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const lastScrollYRef = useRef(0);
+  const isUserScrollingRef = useRef(false);
+  const lastScrollToggleMsRef = useRef(0);
 
-  const [copiedSegment, setCopiedSegment] = useState<TimelineSegment | null>(null);
+  const [applyScope, setApplyScope] = useState<'clip' | 'all'>('clip');
+  const [showEditGuide, setShowEditGuide] = useState(false);
+  const [editActionHint, setEditActionHint] = useState('');
   const [undoStack, setUndoStack] = useState<CompositionBlueprint[]>([]);
   const [redoStack, setRedoStack] = useState<CompositionBlueprint[]>([]);
 
@@ -1734,15 +1965,25 @@ export function TimelineEditorView({
   const [stickerBadgeCat, setStickerBadgeCat] = useState<'All' | Exclude<StickerCategory, 'Emojis' | 'GIF'>>('All');
   const [gifSubCat, setGifSubCat] = useState<'All' | 'Motion Loops' | 'Reactions' | 'CTAs' | 'Creator HUD' | 'Aesthetic FX'>('All');
   const [stickerSearchQuery, setStickerSearchQuery] = useState('');
-  const [filterScope, setFilterScope] = useState<'clip' | 'all'>('all');
   const [stickerPosY, setStickerPosY] = useState<number>(22);
   const [stickerScale, setStickerScale] = useState<number>(1.0);
   const [stickerDuration, setStickerDuration] = useState<number>(3.5);
+  const [recentStickerIds, setRecentStickerIds] = useState<string[]>([
+    'subscribe',
+    'now_playing',
+    'shot_on_4k',
+    'gif_spectrum',
+  ]);
   const [animCat, setAnimCat] = useState<'All' | AnimCategory>('All');
   const [animDurationMs, setAnimDurationMs] = useState<number>(500);
   const [filterCat, setFilterCat] = useState<'All' | FilterCategory>('All');
-  const [filterIntensity, setFilterIntensity] = useState<number>(1.0);
-  const [songCat, setSongCat] = useState<SongCategory>('All');
+  const [filterIntensity, setFilterIntensity] = useState<number>(blueprint.profile.filter_intensity ?? 1.0);
+  const [filterFxView, setFilterFxView] = useState<'all' | 'filters' | 'fx'>('all');
+  const [videoFxCat, setVideoFxCat] = useState<VideoFxCategory>('All');
+  const [fxIntensity, setFxIntensity] = useState<number>(blueprint.profile.fx_intensity ?? 0.8);
+  const [emojiGroupCat, setEmojiGroupCat] = useState<EmojiSubGroup>('All');
+  const [overlayRotationDeg, setOverlayRotationDeg] = useState<number>(0);
+  const [overlayShadow, setOverlayShadow] = useState<boolean>(true);
 
   // Looping GIF motion driver for Animated GIF stickers (skipped in Jest to avoid timer handle leaks)
   const gifLoopVal = useRef(new Animated.Value(0)).current;
@@ -1791,36 +2032,169 @@ export function TimelineEditorView({
     return Math.max(0.5, sum || blueprint.analysis_metadata.edited_duration_sec || 1.0);
   }, [blueprint.timeline_segments, blueprint.analysis_metadata.edited_duration_sec]);
 
+  const activeNonExcludedSegments = useMemo(
+    () => blueprint.timeline_segments.filter(s => !s.excluded_by_user),
+    [blueprint.timeline_segments],
+  );
+
   const selectedSegment: TimelineSegment | undefined =
     blueprint.timeline_segments.find(s => s.segment_id === selectedSegId) ??
     blueprint.timeline_segments[0];
 
   const activePlaybackSeg: TimelineSegment | undefined =
-    blueprint.timeline_segments.find(
-      s => !s.excluded_by_user && currentTime >= s.timeline_start_sec && currentTime <= s.timeline_end_sec,
-    ) ?? selectedSegment;
+    findPlaybackSegmentAt(activeNonExcludedSegments, currentTime) ?? selectedSegment;
 
-  // Fallback playback driver when no live proxy stream is attached (e.g. offline/demo preview)
+  const activePlaybackSegRef = useRef(activePlaybackSeg);
+  activePlaybackSegRef.current = activePlaybackSeg;
+
+  const activeClipId = activePlaybackSeg?.clip_id || firstClipId;
+  const effectiveVideoUrl = proxyVideoUrl
+    ? apiBase && projectId && activeClipId && activeClipId !== firstClipId
+      ? getProxyVideoUrl(apiBase, projectId, activeClipId)
+      : proxyVideoUrl
+    : '';
+
+  function findPlaybackSegmentAt(
+    segmentsList: TimelineSegment[],
+    tSec: number,
+  ): TimelineSegment | undefined {
+    if (segmentsList.length === 0) return undefined;
+    const clampedT = Math.max(0, tSec);
+    for (let i = 0; i < segmentsList.length; i++) {
+      const s = segmentsList[i];
+      const isLast = i === segmentsList.length - 1;
+      const inStart = clampedT >= s.timeline_start_sec - 0.001;
+      const inEnd = isLast
+        ? clampedT <= s.timeline_end_sec + 0.01
+        : clampedT < s.timeline_end_sec - 0.001;
+      if (inStart && inEnd) {
+        return s;
+      }
+    }
+    const nextAfter = segmentsList.find(s => clampedT < s.timeline_end_sec - 0.001);
+    return nextAfter ?? segmentsList[segmentsList.length - 1];
+  }
+
+  function timelineTimeToSourceTime(
+    tSec: number,
+    segmentsList: TimelineSegment[] = activeNonExcludedSegments,
+    fallbackSeg: TimelineSegment | undefined = selectedSegment,
+  ): { seg?: TimelineSegment; sourceSec: number } {
+    const seg = findPlaybackSegmentAt(segmentsList, tSec) ?? fallbackSeg;
+    if (!seg) return { seg: undefined, sourceSec: Math.max(0, tSec) };
+    const spd = Math.max(0.25, seg.speed || 1.0);
+    const localTimeline = Math.max(0, tSec - seg.timeline_start_sec);
+    const raw = seg.reversed
+      ? Math.max(seg.source_start_sec, seg.source_end_sec - localTimeline * spd)
+      : Math.min(seg.source_end_sec, seg.source_start_sec + localTimeline * spd);
+    return { seg, sourceSec: Number(raw.toFixed(3)) };
+  }
+
+  function sourceTimeToTimelineTime(srcSec: number, hintSeg?: TimelineSegment): number {
+    const seg =
+      (hintSeg &&
+      srcSec >= hintSeg.source_start_sec - 0.15 &&
+      srcSec <= hintSeg.source_end_sec + 0.15
+        ? hintSeg
+        : activeNonExcludedSegments.find(
+            s => srcSec >= s.source_start_sec - 0.05 && srcSec <= s.source_end_sec + 0.05,
+          )) ?? hintSeg;
+    if (!seg) return Math.max(0, srcSec);
+    const spd = Math.max(0.25, seg.speed || 1.0);
+    const relSrc = Math.max(
+      0,
+      Math.min(seg.source_end_sec - seg.source_start_sec, srcSec - seg.source_start_sec),
+    );
+    const segLimit = Math.max(seg.timeline_start_sec, seg.timeline_end_sec);
+    return Number(
+      Math.min(computedTotalDuration, segLimit, seg.timeline_start_sec + relSrc / spd).toFixed(3),
+    );
+  }
+
+  const playbackSpeedForStepping = comparingOriginal
+    ? 1.0
+    : Math.max(0.25, activePlaybackSeg?.speed ?? 1.0);
+  const isHighSpeedStepped = Boolean(effectiveVideoUrl) && !comparingOriginal && playbackSpeedForStepping > 4.0;
+  const isReversedPreview = Boolean(effectiveVideoUrl) && !comparingOriginal && Boolean(activePlaybackSeg?.reversed);
+  const useSteppedPlaybackDriver = !effectiveVideoUrl || isHighSpeedStepped || isReversedPreview;
+
+  const pendingSeekRef = useRef<{
+    targetSec: number;
+    fromSec: number | null;
+    startedAtMs: number;
+  } | null>(null);
+
+  function seekNativeVideo(sec: number, fromSec: number | null = null) {
+    if (fromSec !== null && Math.abs(sec - fromSec) > 0.25) {
+      pendingSeekRef.current = {
+        targetSec: sec,
+        fromSec,
+        startedAtMs: Date.now(),
+      };
+    } else {
+      pendingSeekRef.current = null;
+    }
+    if (typeof videoRef.current?.seek === 'function') {
+      videoRef.current.seek(sec);
+    }
+  }
+
+  function syncAudioPlayersToTimeline(sec: number) {
+    const mStart = blueprint.audio_mix.bg_music.start_sec ?? 0;
+    const mOffset = blueprint.audio_mix.bg_music.track_offset_sec ?? 0;
+    const musicTarget = Number(Math.max(0, mOffset + Math.max(0, sec - mStart)).toFixed(2));
+    if (typeof musicPlayerRef.current?.seek === 'function') {
+      musicPlayerRef.current.seek(musicTarget);
+    }
+    const cue = (blueprint.sfx_events ?? []).find(ev => {
+      const dur = ev.duration_sec ?? 2.2;
+      return sec >= ev.at_sec - 0.05 && sec <= ev.at_sec + dur;
+    });
+    if (cue && typeof sfxPlayerRef.current?.seek === 'function') {
+      sfxPlayerRef.current.seek(Math.max(0, sec - cue.at_sec));
+    }
+  }
+
+  const timelineToSourceRef = useRef(timelineTimeToSourceTime);
+  timelineToSourceRef.current = timelineTimeToSourceTime;
+
+  // Drives playback when offline/demo, reversed, or >4x fast-forward (up to 20x) cleanly
   useEffect(() => {
     const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
-    if (proc?.env?.JEST_WORKER_ID || proxyVideoUrl || paused) return;
-    const speed = comparingOriginal ? 1.0 : Math.max(0.25, activePlaybackSeg?.speed ?? 1.0);
+    if (proc?.env?.JEST_WORKER_ID || paused || !useSteppedPlaybackDriver) return;
+    const stepMs = 80;
     const id = setInterval(() => {
-      setCurrentTime(prev => {
-        const next = prev + 0.1 * speed;
-        return next >= computedTotalDuration ? 0 : Number(next.toFixed(2));
-      });
-    }, 100);
+      const nextRaw = currentTimeRef.current + stepMs / 1000;
+      const nextT = nextRaw >= computedTotalDuration ? 0 : Number(nextRaw.toFixed(3));
+      currentTimeRef.current = nextT;
+      setCurrentTime(nextT);
+      if (proxyVideoUrl) {
+        const { sourceSec } = timelineToSourceRef.current(nextT);
+        seekNativeVideo(sourceSec);
+      }
+    }, stepMs);
     return () => clearInterval(id);
-  }, [proxyVideoUrl, paused, computedTotalDuration, comparingOriginal, activePlaybackSeg?.speed]);
+  }, [proxyVideoUrl, paused, computedTotalDuration, useSteppedPlaybackDriver]);
 
   function handleVideoStageTap() {
     const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
     const nextPaused = !pausedRef.current;
     pausedRef.current = nextPaused;
     setPaused(nextPaused);
-    if (!nextPaused && currentTime >= computedTotalDuration - 0.15) {
-      seekTo(0);
+    if (!nextPaused) {
+      void stopAuditionSound();
+      let targetTimeline = currentTimeRef.current;
+      if (targetTimeline >= computedTotalDuration - 0.12) {
+        targetTimeline = 0;
+      } else if (
+        activeTool === 'speed' &&
+        selectedSegment &&
+        (targetTimeline < selectedSegment.timeline_start_sec ||
+          targetTimeline >= selectedSegment.timeline_end_sec - 0.08)
+      ) {
+        targetTimeline = selectedSegment.timeline_start_sec;
+      }
+      seekTo(targetTimeline);
     }
     setTapFeedback(nextPaused ? 'pause' : 'play');
     if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
@@ -1928,30 +2302,209 @@ export function TimelineEditorView({
 
   const fxSourceSeg = activeTool === 'filter' && selectedSegment ? selectedSegment : activePlaybackSeg;
   const effectiveColorLut = fxSourceSeg?.clip_filter ?? blueprint.profile.color_lut;
-  const activeFilter =
-    COLOR_FILTERS.find(f => f.id === effectiveColorLut) ?? COLOR_FILTERS[0];
-
-  const activeWords = blueprint.captions.words.filter(w => !w.deleted);
-  const currentChunk = activeWords
-    .filter(w => currentTime >= w.start_sec - 0.15 && currentTime <= w.end_sec + 0.65)
-    .slice(0, 3);
-  const previewWords =
-    currentChunk.length > 0 ? currentChunk : activeWords.slice(0, 3);
-
-  const stickers = blueprint.stickers ?? [];
-  const overlays = blueprint.overlays ?? [];
-  const pipOverlays = blueprint.pip_overlays ?? [];
-  const sfxEvents = blueprint.sfx_events ?? [];
-
-  const visibleStickers = stickers.filter(
-    st => currentTime >= st.start_sec - 0.1 && currentTime <= st.end_sec + 0.1,
+  const activeFilter = useMemo(
+    () => COLOR_FILTERS.find(f => f.id === effectiveColorLut) ?? COLOR_FILTERS[0],
+    [effectiveColorLut],
   );
-  const visibleOverlays = overlays.filter(
-    ov => currentTime >= ov.start_sec - 0.1 && currentTime <= ov.end_sec + 0.1,
+
+  const activeWords = useMemo(
+    () => blueprint.captions.words.filter(w => !w.deleted),
+    [blueprint.captions.words],
   );
-  const visiblePips = pipOverlays.filter(
-    pip => currentTime >= pip.start_sec - 0.1 && currentTime <= pip.end_sec + 0.1,
+  const currentChunk = useMemo(
+    () =>
+      activeWords
+        .filter(w => currentTime >= w.start_sec - 0.15 && currentTime <= w.end_sec + 0.65)
+        .slice(0, 3),
+    [activeWords, currentTime],
   );
+  const previewWords = useMemo(
+    () => (currentChunk.length > 0 ? currentChunk : activeWords.slice(0, 3)),
+    [currentChunk, activeWords],
+  );
+
+  const stickers = useMemo(() => blueprint.stickers ?? [], [blueprint.stickers]);
+  const overlays = useMemo(() => blueprint.overlays ?? [], [blueprint.overlays]);
+  const pipOverlays = useMemo(() => blueprint.pip_overlays ?? [], [blueprint.pip_overlays]);
+  const sfxEvents = useMemo(() => blueprint.sfx_events ?? [], [blueprint.sfx_events]);
+
+  const visibleStickers = useMemo(
+    () => stickers.filter(st => currentTime >= st.start_sec - 0.1 && currentTime <= st.end_sec + 0.1),
+    [stickers, currentTime],
+  );
+  const visibleOverlays = useMemo(
+    () => overlays.filter(ov => currentTime >= ov.start_sec - 0.1 && currentTime <= ov.end_sec + 0.1),
+    [overlays, currentTime],
+  );
+  const visiblePips = useMemo(
+    () => pipOverlays.filter(pip => currentTime >= pip.start_sec - 0.1 && currentTime <= pip.end_sec + 0.1),
+    [pipOverlays, currentTime],
+  );
+
+  function triggerSmoothLayout() {
+    const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
+    if (proc?.env?.JEST_WORKER_ID) return;
+    try {
+      LayoutAnimation.configureNext(
+        LayoutAnimation.create(180, LayoutAnimation.Types.easeInEaseOut, LayoutAnimation.Properties.opacity),
+      );
+    } catch {
+      // Ignore if native layout animation is unavailable
+    }
+  }
+
+  useEffect(() => {
+    const isTimelineLinked =
+      activeTool === 'trim' ||
+      activeTool === 'text' ||
+      activeTool === 'stickers' ||
+      activeTool === 'pip' ||
+      activeTool === 'audio';
+    triggerSmoothLayout();
+    setPanelExpanded(false);
+    setVideoCollapsed(false);
+    setTimelineCollapsed(activeTool !== null && !isTimelineLinked);
+    setEditActionHint('');
+    setShowEditGuide(false);
+    lastScrollYRef.current = 0;
+    workspaceScrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [activeTool]);
+
+  const sheetGestureStateRef = useRef({
+    activeTool,
+    panelExpanded,
+    timelineCollapsed,
+    setActiveTool,
+  });
+  sheetGestureStateRef.current = {
+    activeTool,
+    panelExpanded,
+    timelineCollapsed,
+    setActiveTool,
+  };
+
+  const videoGestureStateRef = useRef({
+    activeTool,
+    fullscreenPreview,
+    videoCollapsed,
+    panelExpanded,
+  });
+  videoGestureStateRef.current = {
+    activeTool,
+    fullscreenPreview,
+    videoCollapsed,
+    panelExpanded,
+  };
+
+  function handleVideoStageVerticalScroll(dy: number) {
+    const cur = videoGestureStateRef.current;
+    if (dy > 20) {
+      triggerSmoothLayout();
+      if (cur.videoCollapsed) {
+        setVideoCollapsed(false);
+        setPanelExpanded(false);
+      } else if (cur.activeTool !== null && cur.panelExpanded) {
+        setPanelExpanded(false);
+      } else if (!cur.fullscreenPreview) {
+        setFullscreenPreview(true);
+        setVideoCollapsed(false);
+      }
+      return;
+    }
+    if (dy < -20) {
+      triggerSmoothLayout();
+      if (cur.fullscreenPreview) {
+        setFullscreenPreview(false);
+      } else if (!cur.videoCollapsed) {
+        setVideoCollapsed(true);
+        if (cur.activeTool !== null) {
+          setPanelExpanded(true);
+          setTimelineCollapsed(true);
+        }
+      }
+    }
+  }
+
+  const stageViewportPan = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, g) =>
+        Math.abs(g.dy) > 14 && Math.abs(g.dy) > Math.abs(g.dx) * 1.15,
+      onPanResponderRelease: (_, g) => handleVideoStageVerticalScroll(g.dy),
+    }),
+  ).current;
+
+  const stageSurfacePan = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, g) =>
+        Math.abs(g.dy) > 12 && Math.abs(g.dy) > Math.abs(g.dx) * 1.15,
+      onMoveShouldSetPanResponderCapture: (_, g) =>
+        Math.abs(g.dy) > 12 && Math.abs(g.dy) > Math.abs(g.dx) * 1.15,
+      onPanResponderRelease: (_, g) => handleVideoStageVerticalScroll(g.dy),
+    }),
+  ).current;
+
+  const sheetHandlePan = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, g) =>
+        Math.abs(g.dy) > 10 && Math.abs(g.dy) > Math.abs(g.dx),
+      onPanResponderRelease: (_, g) => {
+        const cur = sheetGestureStateRef.current;
+        if (g.dy < -18) {
+          triggerSmoothLayout();
+          setPanelExpanded(true);
+          setTimelineCollapsed(true);
+          return;
+        }
+        if (g.dy > 20) {
+          triggerSmoothLayout();
+          if (cur.panelExpanded) {
+            setPanelExpanded(false);
+            const isLinked =
+              cur.activeTool === 'trim' ||
+              cur.activeTool === 'text' ||
+              cur.activeTool === 'stickers' ||
+              cur.activeTool === 'pip' ||
+              cur.activeTool === 'audio';
+            if (isLinked) setTimelineCollapsed(false);
+          } else if (cur.timelineCollapsed && g.dy < 46) {
+            setTimelineCollapsed(false);
+          } else {
+            cur.setActiveTool(null);
+          }
+        }
+      },
+    }),
+  ).current;
+
+  function handleWorkspaceScroll(e: NativeSyntheticEvent<NativeScrollEvent>) {
+    if (activeTool === null) return;
+    const y = e.nativeEvent.contentOffset.y;
+    const dy = y - lastScrollYRef.current;
+    lastScrollYRef.current = y;
+    const now = Date.now();
+    if (!isUserScrollingRef.current && y > 0) return;
+    if (now - lastScrollToggleMsRef.current < 300) return;
+
+    if (!panelExpanded && y > 16 && dy > 3) {
+      lastScrollToggleMsRef.current = now;
+      triggerSmoothLayout();
+      setPanelExpanded(true);
+      setTimelineCollapsed(true);
+    } else if (panelExpanded && y <= 4 && dy < -3) {
+      lastScrollToggleMsRef.current = now;
+      triggerSmoothLayout();
+      setPanelExpanded(false);
+      const isLinked =
+        activeTool === 'trim' ||
+        activeTool === 'text' ||
+        activeTool === 'stickers' ||
+        activeTool === 'pip' ||
+        activeTool === 'audio';
+      if (isLinked) {
+        setTimelineCollapsed(false);
+      }
+    }
+  }
 
   function thumbUrl(sec: number, clipIdOverride?: string): string {
     const cid = clipIdOverride || firstClipId;
@@ -1959,12 +2512,24 @@ export function TimelineEditorView({
     return getClipFrameUrl(apiBase, projectId, cid, sec);
   }
 
+  function getToolRequiredFeature(tool: EditorTool): PlanFeatureKey | null {
+    if (tool === 'animate') return 'clip_animations';
+    if (tool === 'adjust') return 'pro_adjust';
+    if (tool === 'mask' || tool === 'pip') return 'mask_pip';
+    return null;
+  }
+
   function toggleTool(tool: EditorTool) {
+    const req = getToolRequiredFeature(tool);
+    if (req && !hasPlanAccess(planId, req)) {
+      onRequestUpgrade?.(req);
+      return;
+    }
     setActiveTool(prev => (prev === tool ? null : tool));
   }
 
   function commitBlueprint(next: CompositionBlueprint) {
-    setUndoStack(prev => [...prev.slice(-14), blueprint]);
+    setUndoStack(prev => [...prev.slice(-14), blueprintRef.current]);
     setRedoStack([]);
     onUpdateBlueprint(next);
   }
@@ -1987,8 +2552,13 @@ export function TimelineEditorView({
 
   function seekTo(sec: number) {
     const clamped = Math.max(0, Math.min(sec, computedTotalDuration));
+    currentTimeRef.current = clamped;
     setCurrentTime(clamped);
-    videoRef.current?.seek(clamped);
+    if (proxyVideoUrl) {
+      const { sourceSec } = timelineTimeToSourceTime(clamped);
+      seekNativeVideo(sourceSec);
+    }
+    syncAudioPlayersToTimeline(clamped);
   }
 
   function recomputeTimelinePositions(segments: TimelineSegment[]): TimelineSegment[] {
@@ -2007,19 +2577,58 @@ export function TimelineEditorView({
   }
 
   function updateSegment(segId: string, patch: Partial<TimelineSegment>) {
-    const mapped = blueprint.timeline_segments.map(s =>
+    const bp = blueprintRef.current;
+    const prevSeg = bp.timeline_segments.find(s => s.segment_id === segId);
+    const mapped = bp.timeline_segments.map(s =>
       s.segment_id === segId ? { ...s, ...patch } : s,
     );
+    const recomputed = recomputeTimelinePositions(mapped);
     commitBlueprint({
-      ...blueprint,
-      timeline_segments: recomputeTimelinePositions(mapped),
+      ...bp,
+      timeline_segments: recomputed,
     });
+    if (patch.speed !== undefined && prevSeg) {
+      const nextSeg = recomputed.find(s => s.segment_id === segId);
+      if (nextSeg) {
+        const oldSpan = Math.max(0.1, prevSeg.timeline_end_sec - prevSeg.timeline_start_sec);
+        const newSpan = Math.max(0.1, nextSeg.timeline_end_sec - nextSeg.timeline_start_sec);
+        const wasInside =
+          currentTimeRef.current >= prevSeg.timeline_start_sec &&
+          currentTimeRef.current <= prevSeg.timeline_end_sec;
+        const nextTotalDur = recomputed.reduce(
+          (acc, s) =>
+            s.excluded_by_user
+              ? acc
+              : Math.max(acc, s.timeline_end_sec),
+          0,
+        );
+        if (wasInside) {
+          const frac = Math.min(
+            0.95,
+            Math.max(0, (currentTimeRef.current - prevSeg.timeline_start_sec) / oldSpan),
+          );
+          const nextTimelineT = Number((nextSeg.timeline_start_sec + frac * newSpan).toFixed(3));
+          currentTimeRef.current = nextTimelineT;
+          setCurrentTime(nextTimelineT);
+          if (proxyVideoUrl) {
+            const activeList = recomputed.filter(s => !s.excluded_by_user);
+            const { sourceSec } = timelineTimeToSourceTime(nextTimelineT, activeList, nextSeg);
+            seekNativeVideo(sourceSec);
+          }
+        } else if (nextTotalDur > 0 && currentTimeRef.current > nextTotalDur) {
+          const clampedT = Number(Math.max(0, nextTotalDur - 0.1).toFixed(3));
+          currentTimeRef.current = clampedT;
+          setCurrentTime(clampedT);
+        }
+      }
+    }
   }
 
   function trimSegmentEdge(segId: string, edge: 'start' | 'end', deltaSec: number) {
-    const seg = blueprint.timeline_segments.find(s => s.segment_id === segId);
+    const bp = blueprintRef.current;
+    const seg = bp.timeline_segments.find(s => s.segment_id === segId);
     if (!seg) return;
-    const maxSourceEnd = Math.max(blueprint.analysis_metadata.source_duration_sec ?? 60, seg.source_end_sec + 10);
+    const maxSourceEnd = Math.max(bp.analysis_metadata.source_duration_sec ?? 60, seg.source_end_sec + 10);
     if (edge === 'start') {
       const nextStart = Math.max(
         0,
@@ -2057,22 +2666,24 @@ export function TimelineEditorView({
   }
 
   function reorderSegmentByDelta(segId: string, deltaIdx: number) {
-    const idx = blueprint.timeline_segments.findIndex(s => s.segment_id === segId);
+    const bp = blueprintRef.current;
+    const idx = bp.timeline_segments.findIndex(s => s.segment_id === segId);
     if (idx < 0) return;
-    const targetIdx = Math.max(0, Math.min(blueprint.timeline_segments.length - 1, idx + deltaIdx));
+    const targetIdx = Math.max(0, Math.min(bp.timeline_segments.length - 1, idx + deltaIdx));
     if (targetIdx === idx) return;
-    const list = [...blueprint.timeline_segments];
+    const list = [...bp.timeline_segments];
     const [moved] = list.splice(idx, 1);
     list.splice(targetIdx, 0, moved);
     commitBlueprint({
-      ...blueprint,
+      ...bp,
       timeline_segments: recomputeTimelinePositions(list),
     });
     setSelectedSegId(segId);
   }
 
   function slipSegmentWindow(segId: string, deltaSec: number, maxDur: number) {
-    const seg = blueprint.timeline_segments.find(s => s.segment_id === segId);
+    const bp = blueprintRef.current;
+    const seg = bp.timeline_segments.find(s => s.segment_id === segId);
     if (!seg) return;
     const span = seg.source_end_sec - seg.source_start_sec;
     const maxStart = Math.max(0, maxDur - span);
@@ -2123,30 +2734,185 @@ export function TimelineEditorView({
       ...blueprint,
       timeline_segments: recomputeTimelinePositions(rawNext),
     });
+    triggerHaptic(10);
     setSelectedSegId(secondHalf.segment_id);
   }
 
-  function copySelectedSegment() {
-    if (!selectedSegment) return;
-    setCopiedSegment({ ...selectedSegment });
-  }
-
-  function pasteCopiedSegment() {
-    const source = copiedSegment ?? selectedSegment;
-    if (!source) return;
-    const pasted: TimelineSegment = {
-      ...source,
-      segment_id: `seg_paste_${Date.now().toString().slice(-4)}`,
-      is_hook: false,
-    };
-    const insertIdx = blueprint.timeline_segments.findIndex(s => s.segment_id === selectedSegId);
-    const list = [...blueprint.timeline_segments];
-    list.splice(insertIdx >= 0 ? insertIdx + 1 : list.length, 0, pasted);
+  function handleSmartAutoMaster() {
+    triggerHaptic(12);
     commitBlueprint({
       ...blueprint,
-      timeline_segments: recomputeTimelinePositions(list),
+      profile: {
+        ...blueprint.profile,
+        ai_sharpen: true,
+        brightness: 0.04,
+        contrast: 1.1,
+        saturation: 1.14,
+        warmth: 0.06,
+        highlights: 0.08,
+        fade_matte: 0,
+      },
+      audio_mix: {
+        ...blueprint.audio_mix,
+        vocal_chain: {
+          ...blueprint.audio_mix.vocal_chain,
+          eq_preset: 'studio_warmth_presence',
+        },
+      },
     });
-    setSelectedSegId(pasted.segment_id);
+    setEditActionHint('✦ AI Auto-Master applied (Balanced Tone, Sharpen & Vocal EQ)');
+  }
+
+  function updateScopedSegments(
+    segId: string,
+    patch: Partial<TimelineSegment>,
+    featureLabel?: string,
+  ) {
+    if (applyScope === 'all') {
+      const mapped = blueprint.timeline_segments.map(s => ({ ...s, ...patch }));
+      const recomputed = recomputeTimelinePositions(mapped);
+      commitBlueprint({
+        ...blueprint,
+        timeline_segments: recomputed,
+      });
+      if (patch.speed !== undefined) {
+        const curNext =
+          recomputed.find(s => s.segment_id === segId) ?? recomputed[0];
+        if (curNext) {
+          const clampedT = Number(
+            Math.max(
+              curNext.timeline_start_sec,
+              Math.min(curNext.timeline_end_sec - 0.05, currentTimeRef.current),
+            ).toFixed(3),
+          );
+          currentTimeRef.current = clampedT;
+          setCurrentTime(clampedT);
+          if (proxyVideoUrl) {
+            const activeList = recomputed.filter(s => !s.excluded_by_user);
+            const { sourceSec } = timelineTimeToSourceTime(clampedT, activeList, curNext);
+            seekNativeVideo(sourceSec);
+          }
+        }
+      }
+      if (featureLabel) {
+        setEditActionHint(
+          `✓✓ ${featureLabel} applied to all ${blueprint.timeline_segments.length} clip(s)`,
+        );
+      }
+      return;
+    }
+    updateSegment(segId, patch);
+    if (featureLabel) {
+      const idx = blueprint.timeline_segments.findIndex(s => s.segment_id === segId);
+      setEditActionHint(`✓ ${featureLabel} applied to clip ${Math.max(1, idx + 1)}`);
+    }
+  }
+
+  function handleSelectApplyScope(nextScope: 'clip' | 'all') {
+    setApplyScope(nextScope);
+    if (nextScope === 'clip') {
+      const idx = blueprint.timeline_segments.findIndex(s => s.segment_id === selectedSegId);
+      setEditActionHint(`✓ Single clip mode: edits affect clip ${Math.max(1, idx + 1)} only`);
+      return;
+    }
+    if (!selectedSegment) return;
+    if (activeTool === 'speed') {
+      applySpeedToAllSegments(selectedSegment.speed);
+      setEditActionHint(`✓✓ Speed (${formatSpeedLabel(selectedSegment.speed)}) applied to all clips`);
+    } else if (activeTool === 'animate') {
+      const mapped = blueprint.timeline_segments.map(s => ({
+        ...s,
+        animation_in: selectedSegment.animation_in ?? 'none',
+        transition_in: selectedSegment.transition_in ?? 'none',
+      }));
+      commitBlueprint({ ...blueprint, timeline_segments: recomputeTimelinePositions(mapped) });
+      setEditActionHint('✓✓ Animation & Transition applied to all clips');
+    } else if (activeTool === 'filter') {
+      const chosenLut = effectiveColorLut;
+      const chosenFx = effectiveVideoFx;
+      commitBlueprint({
+        ...blueprint,
+        profile: { ...blueprint.profile, color_lut: chosenLut, video_fx: chosenFx },
+        timeline_segments: blueprint.timeline_segments.map(s => ({
+          ...s,
+          clip_filter: chosenLut,
+          clip_video_fx: chosenFx,
+        })),
+      });
+      setEditActionHint('✓✓ Filter & FX applied to all clips');
+    } else if (activeTool === 'transform') {
+      commitBlueprint({
+        ...blueprint,
+        timeline_segments: blueprint.timeline_segments.map(s => ({
+          ...s,
+          crop_mode: selectedSegment.crop_mode ?? 'fill',
+          crop_focal_point: selectedSegment.crop_focal_point,
+          zoom_keyframes: selectedSegment.zoom_keyframes,
+        })),
+      });
+      setEditActionHint('✓✓ Crop & Zoom applied to all clips');
+    } else if (activeTool === 'rotate') {
+      commitBlueprint({
+        ...blueprint,
+        timeline_segments: blueprint.timeline_segments.map(s => ({
+          ...s,
+          rotation_deg: selectedSegment.rotation_deg ?? 0,
+          fine_rotate_deg: selectedSegment.fine_rotate_deg ?? 0,
+          flip_h: selectedSegment.flip_h ?? false,
+          flip_v: selectedSegment.flip_v ?? false,
+        })),
+      });
+      setEditActionHint('✓✓ Rotation & Flip applied to all clips');
+    } else if (activeTool === 'mask') {
+      commitBlueprint({
+        ...blueprint,
+        timeline_segments: blueprint.timeline_segments.map(s => ({
+          ...s,
+          mask_shape: selectedSegment.mask_shape ?? 'none',
+          mask_scale: selectedSegment.mask_scale ?? 1.0,
+          mask_invert: selectedSegment.mask_invert ?? false,
+          mask_feather: selectedSegment.mask_feather ?? 0,
+          mask_x_pct: selectedSegment.mask_x_pct ?? 50,
+          mask_y_pct: selectedSegment.mask_y_pct ?? 50,
+          opacity: selectedSegment.opacity ?? 1.0,
+        })),
+      });
+      setEditActionHint('✓✓ Mask & Opacity applied to all clips');
+    } else if (activeTool === 'canvas') {
+      commitBlueprint({
+        ...blueprint,
+        timeline_segments: blueprint.timeline_segments.map(s => ({
+          ...s,
+          crop_mode: selectedSegment.crop_mode ?? 'fill',
+        })),
+      });
+      setEditActionHint('✓✓ Canvas Fit/Fill applied to all clips');
+    } else if (activeTool === 'trim' || activeTool === 'audio') {
+      commitBlueprint({
+        ...blueprint,
+        timeline_segments: blueprint.timeline_segments.map(s => ({
+          ...s,
+          volume: selectedSegment.volume ?? 1.0,
+          fade_in_sec: selectedSegment.fade_in_sec ?? 0,
+          fade_out_sec: selectedSegment.fade_out_sec ?? 0,
+        })),
+      });
+      setEditActionHint('✓✓ Audio & Fade applied to all clips');
+    } else if (activeTool === 'text' && selectedOverlayId) {
+      handleUpdateOverlayTiming(selectedOverlayId, {
+        start_sec: 0,
+        end_sec: Number(computedTotalDuration.toFixed(2)),
+      });
+      setEditActionHint('✓✓ Active text extended across full video');
+    } else if (activeTool === 'stickers' && selectedStickerId) {
+      handleUpdateStickerTiming(selectedStickerId, 0, Number(computedTotalDuration.toFixed(2)));
+      setEditActionHint('✓✓ Active sticker extended across full video');
+    } else if (activeTool === 'pip' && selectedPipId) {
+      handleUpdatePipTiming(selectedPipId, 0, Number(computedTotalDuration.toFixed(2)));
+      setEditActionHint('✓✓ Active PIP extended across full video');
+    } else {
+      setEditActionHint(`✓✓ All-clips mode active (${blueprint.timeline_segments.length} clips)`);
+    }
   }
 
   function removeSelectedSegment() {
@@ -2159,6 +2925,7 @@ export function TimelineEditorView({
       timeline_segments: recomputeTimelinePositions(filtered),
     });
     setSelectedSegId(filtered[0]?.segment_id ?? '');
+    setEditActionHint('✓ Deleted selected clip');
   }
 
   function moveSelectedSegment(direction: -1 | 1) {
@@ -2174,6 +2941,7 @@ export function TimelineEditorView({
       ...blueprint,
       timeline_segments: recomputeTimelinePositions(copy),
     });
+    setEditActionHint(`✓ Moved clip ${direction < 0 ? 'left' : 'right'}`);
   }
 
   function duplicateSelectedSegment() {
@@ -2183,7 +2951,9 @@ export function TimelineEditorView({
       segment_id: `seg_dup_${Date.now().toString().slice(-4)}`,
       is_hook: false,
     };
-    const insertIdx = blueprint.timeline_segments.findIndex(s => s.segment_id === selectedSegment.segment_id);
+    const insertIdx = blueprint.timeline_segments.findIndex(
+      s => s.segment_id === selectedSegment.segment_id,
+    );
     const list = [...blueprint.timeline_segments];
     list.splice(insertIdx >= 0 ? insertIdx + 1 : list.length, 0, cloned);
     commitBlueprint({
@@ -2191,6 +2961,7 @@ export function TimelineEditorView({
       timeline_segments: recomputeTimelinePositions(list),
     });
     setSelectedSegId(cloned.segment_id);
+    setEditActionHint('✓ Duplicated clip next on timeline');
   }
 
   function freezeSelectedSegment() {
@@ -2202,12 +2973,18 @@ export function TimelineEditorView({
       currentTime <= selectedSegment.timeline_end_sec;
     const cursorSrc = inSeg
       ? selectedSegment.source_start_sec +
-        (currentTime - selectedSegment.timeline_start_sec) * Math.max(selectedSegment.speed || 1, 0.25)
+        (currentTime - selectedSegment.timeline_start_sec) *
+          Math.max(selectedSegment.speed || 1, 0.25)
       : selectedSegment.source_start_sec + dur / 2;
     const freezeStart = Number(
-      Math.max(selectedSegment.source_start_sec, Math.min(selectedSegment.source_end_sec - 0.35, cursorSrc)).toFixed(2),
+      Math.max(
+        selectedSegment.source_start_sec,
+        Math.min(selectedSegment.source_end_sec - 0.35, cursorSrc),
+      ).toFixed(2),
     );
-    const freezeEnd = Number(Math.min(selectedSegment.source_end_sec, freezeStart + 0.35).toFixed(2));
+    const freezeEnd = Number(
+      Math.min(selectedSegment.source_end_sec, freezeStart + 0.35).toFixed(2),
+    );
     const frozenSeg: TimelineSegment = {
       ...selectedSegment,
       segment_id: `seg_freeze_${Date.now().toString().slice(-4)}`,
@@ -2219,7 +2996,9 @@ export function TimelineEditorView({
       animation_in: 'none',
       transition_in: 'hard_cut',
     };
-    const insertIdx = blueprint.timeline_segments.findIndex(s => s.segment_id === selectedSegment.segment_id);
+    const insertIdx = blueprint.timeline_segments.findIndex(
+      s => s.segment_id === selectedSegment.segment_id,
+    );
     const list = [...blueprint.timeline_segments];
     list.splice(insertIdx >= 0 ? insertIdx + 1 : list.length, 0, frozenSeg);
     commitBlueprint({
@@ -2227,6 +3006,7 @@ export function TimelineEditorView({
       timeline_segments: recomputeTimelinePositions(list),
     });
     setSelectedSegId(frozenSeg.segment_id);
+    setEditActionHint('✓ Freeze frame inserted at slow-hold speed');
   }
 
   function applySpeedToAllSegments(speed: number) {
@@ -2246,8 +3026,11 @@ export function TimelineEditorView({
       emoji: item.emoji,
       label: item.badgeText,
       variant: item.variant,
+      sub_variant: item.subStyle,
       bg_hex: item.bgHex,
       accent_hex: item.accentHex,
+      opacity: 1.0,
+      flip_h: false,
       start_sec: start,
       end_sec: Math.max(start + 0.8, end),
       x_pct: 50,
@@ -2259,7 +3042,23 @@ export function TimelineEditorView({
       ...blueprint,
       stickers: [...stickers, nextSticker],
     });
+    setRecentStickerIds(prev => [item.id, ...prev.filter(id => id !== item.id)].slice(0, 8));
     setSelectedStickerId(newId);
+  }
+
+  function handleDuplicateSticker(sourceStk: StickerOverlay) {
+    const dupId = `stk_dup_${Date.now().toString().slice(-4)}`;
+    const copy: StickerOverlay = {
+      ...sourceStk,
+      sticker_id: dupId,
+      x_pct: Number(Math.max(15, Math.min(85, sourceStk.x_pct + 10)).toFixed(1)),
+      y_pct: Number(Math.max(10, Math.min(82, sourceStk.y_pct + 8)).toFixed(1)),
+    };
+    commitBlueprint({
+      ...blueprint,
+      stickers: [...stickers, copy],
+    });
+    setSelectedStickerId(dupId);
   }
 
   function handleUpdateStickerPosition(stickerId: string, xPct: number, yPct: number) {
@@ -2326,6 +3125,25 @@ export function TimelineEditorView({
     });
   }
 
+  function handleMoveSfxEvent(eventId: string, nextAtSec: number, nextEndSec?: number) {
+    const clampedAt = Number(Math.max(0, Math.min(computedTotalDuration - 0.25, nextAtSec)).toFixed(2));
+    commitBlueprint({
+      ...blueprint,
+      sfx_events: sfxEvents.map(ev =>
+        ev.event_id === eventId
+          ? {
+              ...ev,
+              at_sec: clampedAt,
+              duration_sec:
+                typeof nextEndSec === 'number'
+                  ? Number(Math.max(0.3, Math.min(computedTotalDuration - clampedAt, nextEndSec - clampedAt)).toFixed(2))
+                  : ev.duration_sec,
+            }
+          : ev,
+      ),
+    });
+  }
+
   function handleUpdateSticker(stickerId: string, patch: Partial<StickerOverlay>) {
     commitBlueprint({
       ...blueprint,
@@ -2341,6 +3159,50 @@ export function TimelineEditorView({
       ...blueprint,
       stickers: stickers.filter(s => s.sticker_id !== id),
     });
+  }
+
+  async function handleImportPipMedia() {
+    try {
+      const res = await launchImageLibrary({
+        mediaType: 'mixed',
+        selectionLimit: 1,
+        includeExtra: true,
+      });
+      if (res.didCancel) return;
+      const asset = (res.assets ?? []).find(a => Boolean(a.uri));
+      if (!asset?.uri) return;
+      const start = Number(Math.max(0, currentTime).toFixed(2));
+      const end = Number(Math.min(computedTotalDuration, start + 5.0).toFixed(2));
+      const newId = `pip_${Date.now().toString().slice(-4)}`;
+      const nameClean = (asset.fileName || 'Gallery Cutout').replace(/\.[^.]+$/, '').slice(0, 14);
+      const nextPip: PipOverlayItem = {
+        pip_id: newId,
+        label: nameClean || 'PIP Media',
+        shape: 'rounded',
+        local_uri: asset.uri,
+        animation: 'pop',
+        x_pct: 74,
+        y_pct: 22,
+        scale: 1.0,
+        opacity: 1.0,
+        border_color: '#ffffff',
+        border_width: 2,
+        rotation_deg: 0,
+        flip_h: false,
+        flip_v: false,
+        muted: true,
+        shadow: true,
+        start_sec: start,
+        end_sec: Math.max(start + 1.0, end),
+      };
+      commitBlueprint({
+        ...blueprint,
+        pip_overlays: [...pipOverlays, nextPip],
+      });
+      setSelectedPipId(newId);
+    } catch {
+      // Ignore canceled picker errors
+    }
   }
 
   function handleAddPipOverlay(
@@ -2444,6 +3306,12 @@ export function TimelineEditorView({
       font_size: overlayFontSize,
       bg_style: overlayBgStyle,
       color_hex: overrideColor ?? overlayColor,
+      opacity: 1.0,
+      letter_spacing: 0,
+      rotation_deg: overlayRotationDeg,
+      shadow: overlayShadow,
+      align: 'center',
+      animation: 'none',
       start_sec: start,
       end_sec: Math.max(start + 1.0, end),
       x_pct: 50,
@@ -2456,6 +3324,20 @@ export function TimelineEditorView({
     });
     setSelectedOverlayId(newId);
     setCustomOverlayInput('');
+  }
+
+  function handleDuplicateOverlay(sourceOv: TextOverlayItem) {
+    const dupId = `ovl_dup_${Date.now().toString().slice(-4)}`;
+    const copy: TextOverlayItem = {
+      ...sourceOv,
+      overlay_id: dupId,
+      y_pct: Number(Math.max(8, Math.min(82, sourceOv.y_pct + 9)).toFixed(1)),
+    };
+    commitBlueprint({
+      ...blueprint,
+      overlays: [...overlays, copy],
+    });
+    setSelectedOverlayId(dupId);
   }
 
   function handleVerticalMoveOverlay(overlayId: string, deltaRow: number) {
@@ -2584,7 +3466,8 @@ export function TimelineEditorView({
   const segFineRot = rotateSourceSeg?.fine_rotate_deg ?? 0;
   const segFlipX = rotateSourceSeg?.flip_h ? -1 : 1;
   const segFlipY = rotateSourceSeg?.flip_v ? -1 : 1;
-  const segZoom = activePlaybackSeg?.zoom_keyframes?.[0]?.scale ?? 1.0;
+  const segZoom = resolveInterpolatedZoom(activePlaybackSeg, currentTime);
+  const segCropZoomBase = activePlaybackSeg?.zoom_keyframes?.[0]?.scale ?? 1.0;
   const cropPanX = ((activePlaybackSeg?.crop_focal_point?.x ?? 0.5) - 0.5) * -90 * (segZoom - 1);
   const cropPanY = ((activePlaybackSeg?.crop_focal_point?.y ?? 0.35) - 0.5) * -90 * (segZoom - 1);
   const animRotInterp = animRotateDeg.interpolate({
@@ -2609,7 +3492,23 @@ export function TimelineEditorView({
   const activeMaskFeather = maskSourceSeg?.mask_feather ?? 0;
   const activeMaskX = maskSourceSeg?.mask_x_pct ?? 50;
   const activeMaskY = maskSourceSeg?.mask_y_pct ?? 50;
-  const activeClipOpacity = maskSourceSeg?.opacity ?? 1.0;
+  const activeMaskRot = maskSourceSeg?.mask_rotation_deg ?? 0;
+  const activeClipFadeAlpha = (() => {
+    if (comparingOriginal || !activePlaybackSeg) return 1;
+    const localT = Math.max(0, currentTime - activePlaybackSeg.timeline_start_sec);
+    const segSpan = Math.max(0.2, activePlaybackSeg.timeline_end_sec - activePlaybackSeg.timeline_start_sec);
+    const remainT = Math.max(0, segSpan - localT);
+    let alpha = 1;
+    if ((activePlaybackSeg.fade_in_sec ?? 0) > 0 && localT < activePlaybackSeg.fade_in_sec!) {
+      alpha = Math.min(alpha, Math.max(0.15, localT / activePlaybackSeg.fade_in_sec!));
+    }
+    if ((activePlaybackSeg.fade_out_sec ?? 0) > 0 && remainT < activePlaybackSeg.fade_out_sec!) {
+      alpha = Math.min(alpha, Math.max(0.15, remainT / activePlaybackSeg.fade_out_sec!));
+    }
+    return alpha;
+  })();
+
+  const activeClipOpacity = (maskSourceSeg?.opacity ?? 1.0) * activeClipFadeAlpha;
   const effectiveVideoFx = fxSourceSeg?.clip_video_fx ?? blueprint.profile.video_fx ?? 'none';
   const activeVideoFx =
     VIDEO_FX_OPTIONS.find(fx => fx.id === effectiveVideoFx) ?? VIDEO_FX_OPTIONS[0];
@@ -2619,6 +3518,69 @@ export function TimelineEditorView({
   const rawMusicEnd = blueprint.audio_mix.bg_music.end_sec ?? computedTotalDuration;
   const musicStartSec = Number(Math.max(0, Math.min(computedTotalDuration - 0.5, rawMusicStart)).toFixed(2));
   const musicEndSec = Number(Math.max(musicStartSec + 0.5, Math.min(computedTotalDuration, rawMusicEnd)).toFixed(2));
+  const liveMonitorEnabled = blueprint.audio_mix.live_monitor ?? true;
+  const matchedSongPresetId =
+    blueprint.audio_mix.bg_music.track_id ??
+    SONG_LIBRARY.find(
+      s =>
+        s.title === blueprint.audio_mix.bg_music.track_title ||
+        s.genre === blueprint.audio_mix.bg_music.genre,
+    )?.id;
+  const activeMusicPlaybackUri =
+    blueprint.audio_mix.bg_music.genre === 'None'
+      ? ''
+      : blueprint.audio_mix.bg_music.local_uri ||
+        resolveAudioMediaUrl(apiBase, blueprint.audio_mix.bg_music.audio_url) ||
+        (apiBase && matchedSongPresetId && matchedSongPresetId !== 'none'
+          ? getLibraryAudioUrl(apiBase, matchedSongPresetId)
+          : '');
+  const voiceSoloed = Boolean(blueprint.audio_mix.vocal_chain.solo);
+  const musicSoloed = Boolean(blueprint.audio_mix.bg_music.solo);
+  const voiceMutedEffective = Boolean(
+    blueprint.audio_mix.vocal_chain.mute || (musicSoloed && !voiceSoloed),
+  );
+  const musicMutedEffective = Boolean(
+    blueprint.audio_mix.bg_music.mute || (voiceSoloed && !musicSoloed),
+  );
+  const speechAudibleNow =
+    !voiceMutedEffective && (activePlaybackSeg?.volume ?? 1) > 0.05;
+  const effectiveMusicPlaybackVol =
+    (blueprint.audio_mix.bg_music.duck_enabled ?? true) && speechAudibleNow
+      ? blueprint.audio_mix.bg_music.ducked_volume ?? Math.min(songVol, 0.12)
+      : songVol;
+  const musicPausedNow =
+    paused ||
+    previewMuted ||
+    musicMutedEffective ||
+    !liveMonitorEnabled ||
+    isHighSpeedStepped ||
+    isReversedPreview ||
+    currentTime < musicStartSec - 0.05 ||
+    currentTime > musicEndSec + 0.05;
+  const activeAudioCue = sfxEvents.find(ev => {
+    const dur = ev.duration_sec ?? 2.2;
+    return currentTime >= ev.at_sec - 0.05 && currentTime <= ev.at_sec + dur;
+  });
+  const activeAudioCueUri = activeAudioCue
+    ? activeAudioCue.local_uri ||
+      resolveAudioMediaUrl(apiBase, activeAudioCue.audio_url) ||
+      (apiBase && activeAudioCue.sfx_id && activeAudioCue.sfx_id !== 'voiceover_rec'
+        ? getSfxAudioUrl(apiBase, activeAudioCue.sfx_id)
+        : '')
+    : '';
+  const videoSource = useMemo(
+    () => (effectiveVideoUrl ? { uri: effectiveVideoUrl } : undefined),
+    [effectiveVideoUrl],
+  );
+  const musicSource = useMemo(
+    () => (activeMusicPlaybackUri ? { uri: activeMusicPlaybackUri } : undefined),
+    [activeMusicPlaybackUri],
+  );
+  const sfxSource = useMemo(
+    () => (activeAudioCueUri ? { uri: activeAudioCueUri } : undefined),
+    [activeAudioCueUri],
+  );
+
   const maxSourceDuration = Math.max(
     blueprint.analysis_metadata.source_duration_sec ?? 0,
     ...blueprint.timeline_segments.map(s => s.source_end_sec),
@@ -2688,17 +3650,43 @@ export function TimelineEditorView({
     }),
   ).current;
 
+  const isCompactFitTool =
+    activeTool === 'trim' || activeTool === 'speed' || activeTool === 'rotate';
+
   return (
     <View style={styles.container}>
       {/* BIG HERO VIDEO REVIEW STAGE */}
-      <View style={[styles.stageCard, (fullscreenPreview || (activeTool === null && appMode !== 'ai')) && styles.flexOne]}>
+      <View
+        style={[
+          styles.stageCard,
+          (fullscreenPreview || (!videoCollapsed && (activeTool === null || (isCompactFitTool && !panelExpanded)))) &&
+            styles.flexOne,
+        ]}
+      >
         <View style={styles.stageHeader}>
           <View style={styles.stageTopActionsBar}>
-            <Text numberOfLines={1} style={styles.timecode}>
+            <Text testID="stage-timecode" numberOfLines={1} style={styles.timecode}>
               {currentTime.toFixed(1)}s / {computedTotalDuration.toFixed(1)}s
             </Text>
 
-            <View style={styles.stageActions}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.flexOne}
+              contentContainerStyle={styles.stageActionsScroll}
+            >
+              <Pressable
+                testID="stage-step-back-btn"
+                accessibilityLabel="Step back 0.1s"
+                onPress={() => {
+                  triggerHaptic(6);
+                  setPaused(true);
+                  seekTo(Math.max(0, Number((currentTime - 0.1).toFixed(2))));
+                }}
+                style={styles.comparePillBtn}
+              >
+                <Text style={styles.comparePillText}>-0.1s</Text>
+              </Pressable>
               <Pressable
                 testID="stage-play-pause-btn"
                 accessibilityRole="button"
@@ -2713,16 +3701,46 @@ export function TimelineEditorView({
                 />
               </Pressable>
               <Pressable
+                testID="stage-step-fwd-btn"
+                accessibilityLabel="Step forward 0.1s"
+                onPress={() => {
+                  triggerHaptic(6);
+                  setPaused(true);
+                  seekTo(Math.min(computedTotalDuration, Number((currentTime + 0.1).toFixed(2))));
+                }}
+                style={styles.comparePillBtn}
+              >
+                <Text style={styles.comparePillText}>+0.1s</Text>
+              </Pressable>
+              <Pressable
                 testID="compare-original-btn"
                 accessibilityRole="button"
                 accessibilityLabel="Hold or tap to compare original"
-                onPress={() => setComparingOriginal(v => !v)}
+                onPress={() => {
+                  setSplitCompare(false);
+                  setComparingOriginal(v => !v);
+                }}
                 onPressIn={() => setComparingOriginal(true)}
                 onPressOut={() => setComparingOriginal(false)}
                 style={[styles.comparePillBtn, comparingOriginal && styles.comparePillActive]}
               >
                 <Text style={[styles.comparePillText, comparingOriginal && styles.comparePillTextActive]}>
                   {comparingOriginal ? 'RAW' : 'Before'}
+                </Text>
+              </Pressable>
+              <Pressable
+                testID="compare-split-btn"
+                accessibilityRole="button"
+                accessibilityLabel="Toggle split screen before and after"
+                onPress={() => {
+                  triggerHaptic(8);
+                  setComparingOriginal(false);
+                  setSplitCompare(v => !v);
+                }}
+                style={[styles.comparePillBtn, splitCompare && styles.comparePillActive]}
+              >
+                <Text style={[styles.comparePillText, splitCompare && styles.comparePillTextActive]}>
+                  Split
                 </Text>
               </Pressable>
               <Pressable
@@ -2759,7 +3777,11 @@ export function TimelineEditorView({
               <Pressable
                 testID="stage-fullscreen-btn"
                 accessibilityLabel={fullscreenPreview ? 'Exit fullscreen preview' : 'Fullscreen preview'}
-                onPress={() => setFullscreenPreview(v => !v)}
+                onPress={() => {
+                  triggerSmoothLayout();
+                  setVideoCollapsed(false);
+                  setFullscreenPreview(v => !v);
+                }}
                 style={[styles.miniIconBtn, fullscreenPreview && styles.safeToggleActive]}
               >
                 <StudioIcon
@@ -2768,16 +3790,17 @@ export function TimelineEditorView({
                   color={fullscreenPreview ? theme.primary : theme.textMuted}
                 />
               </Pressable>
-              <Pressable
-                testID="editor-next-export-btn"
-                onPress={onNextSocial}
-                style={styles.stageExportPill}
-              >
-                <Text style={styles.stageExportText}>Export →</Text>
-              </Pressable>
-            </View>
+            </ScrollView>
+            <Pressable
+              testID="editor-next-export-btn"
+              onPress={onNextSocial}
+              style={styles.stageExportPill}
+            >
+              <Text style={styles.stageExportText}>Export →</Text>
+            </Pressable>
           </View>
 
+          {activeTool === null && (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -2790,7 +3813,7 @@ export function TimelineEditorView({
             </Pressable>
             {isAiPromptProject && (
               <View style={styles.aiLiveBadge}>
-                <Text numberOfLines={1} style={styles.aiLiveText}>3D</Text>
+                <Text numberOfLines={1} style={styles.aiLiveText}>AI</Text>
               </View>
             )}
             <Pressable onPress={() => setActiveTool('filter')} style={[styles.lutMiniBadge, { borderColor: activeFilter.swatch }]}>
@@ -2816,9 +3839,18 @@ export function TimelineEditorView({
               </Pressable>
             )}
           </ScrollView>
+          )}
         </View>
 
-        <View style={[styles.stageViewportWrap, (fullscreenPreview || (activeTool === null && appMode !== 'ai')) && styles.flexOne]}>
+        <View
+          testID="video-stage-viewport"
+          {...stageViewportPan.panHandlers}
+          style={[
+            styles.stageViewportWrap,
+            (fullscreenPreview || (!videoCollapsed && (activeTool === null || (isCompactFitTool && !panelExpanded)))) &&
+              styles.flexOne,
+          ]}
+        >
           <View
             onLayout={e => {
               const { width, height } = e.nativeEvent.layout;
@@ -2828,9 +3860,17 @@ export function TimelineEditorView({
             }}
             style={[
               styles.videoFrame,
-              fullscreenPreview || (activeTool === null && appMode !== 'ai')
+              fullscreenPreview
                 ? styles.videoFrameAutoFill
-                : styles.videoFrameCompact,
+                : videoCollapsed
+                  ? styles.videoFrameCollapsed
+                  : activeTool === null || (isCompactFitTool && !panelExpanded)
+                    ? styles.videoFrameAutoFill
+                    : panelExpanded
+                      ? styles.videoFrameExpandedSheet
+                      : timelineCollapsed
+                        ? styles.videoFrameMedium
+                        : styles.videoFrameCompact,
               { aspectRatio: stageAspect, backgroundColor: canvasBgColor, padding: comparingOriginal ? 0 : canvasBgPadding },
               !comparingOriginal && canvasFrameStyle === 'rounded' && styles.frameRounded,
               !comparingOriginal && canvasFrameStyle === 'neon' && styles.frameNeon,
@@ -2901,11 +3941,12 @@ export function TimelineEditorView({
                 },
               ]}
             >
-              {proxyVideoUrl ? (
+              {videoSource ? (
                 <Video
+                  key={`${effectiveVideoUrl}_${videoReloadKey}`}
                   ref={videoRef}
                   pointerEvents="none"
-                  source={{ uri: proxyVideoUrl }}
+                  source={videoSource}
                   style={StyleSheet.absoluteFill}
                   resizeMode={!comparingOriginal && cropMode === 'fit' ? 'contain' : 'cover'}
                   viewType={0}
@@ -2913,22 +3954,113 @@ export function TimelineEditorView({
                   focusable={false}
                   shutterColor="transparent"
                   hideShutterView
+                  disableFocus
+                  mixWithOthers="mix"
+                  ignoreSilentSwitch="ignore"
                   progressUpdateInterval={100}
-                  paused={paused}
-                  muted={previewMuted || blueprint.audio_mix.vocal_chain.mute || (activePlaybackSeg?.volume ?? 1) === 0}
-                  rate={comparingOriginal ? 1.0 : Math.min(16, Math.max(0.25, activePlaybackSpeed))}
-                  repeat
+                  paused={paused || isHighSpeedStepped || isReversedPreview}
+                  volume={Math.max(0, Math.min(1, voiceVol * (activePlaybackSeg?.volume ?? 1)))}
+                  muted={
+                    previewMuted ||
+                    voiceMutedEffective ||
+                    (activePlaybackSeg?.volume ?? 1) === 0 ||
+                    isHighSpeedStepped ||
+                    isReversedPreview
+                  }
+                  rate={comparingOriginal ? 1.0 : Math.min(4.0, Math.max(0.25, activePlaybackSpeed))}
+                  repeat={false}
                   onLoad={() => {
-                    if (currentTime > 0.05) {
-                      videoRef.current?.seek(currentTime);
+                    const { sourceSec } = timelineTimeToSourceTime(currentTimeRef.current);
+                    if (sourceSec > 0.05) {
+                      seekNativeVideo(sourceSec);
+                    } else {
+                      pendingSeekRef.current = null;
                     }
+                  }}
+                  onSeek={() => {
+                    pendingSeekRef.current = null;
                   }}
                   onProgress={e => {
-                    if (!pausedRef.current) {
-                      setCurrentTime(e.currentTime);
+                    if (pausedRef.current || useSteppedPlaybackDriver) return;
+                    const rawSrc = e.currentTime;
+                    const pendingSeek = pendingSeekRef.current;
+                    if (pendingSeek) {
+                      const settled = Math.abs(rawSrc - pendingSeek.targetSec) <= 0.35;
+                      const stillAtOldPos =
+                        pendingSeek.fromSec !== null &&
+                        Math.abs(rawSrc - pendingSeek.fromSec) <= 0.45 &&
+                        !settled;
+                      const expired = Date.now() - pendingSeek.startedAtMs > 2500;
+                      if (stillAtOldPos && !expired) {
+                        return;
+                      }
+                      pendingSeekRef.current = null;
+                    }
+                    const curSeg =
+                      findPlaybackSegmentAt(activeNonExcludedSegments, currentTimeRef.current) ??
+                      activePlaybackSegRef.current;
+                    if (!curSeg) {
+                      setCurrentTime(Math.min(computedTotalDuration, rawSrc));
+                      return;
+                    }
+                    const activeIdx = activeNonExcludedSegments.findIndex(
+                      s => s.segment_id === curSeg.segment_id,
+                    );
+                    if (rawSrc >= curSeg.source_end_sec - 0.08) {
+                      const nextSeg =
+                        activeIdx >= 0 ? activeNonExcludedSegments[activeIdx + 1] : undefined;
+                      if (nextSeg) {
+                        currentTimeRef.current = nextSeg.timeline_start_sec;
+                        setCurrentTime(nextSeg.timeline_start_sec);
+                        const sameClip =
+                          (nextSeg.clip_id || firstClipId) === (curSeg.clip_id || firstClipId);
+                        if (
+                          sameClip &&
+                          (nextSeg.source_start_sec < curSeg.source_end_sec - 0.05 ||
+                            Math.abs(nextSeg.source_start_sec - rawSrc) > 0.18)
+                        ) {
+                          seekNativeVideo(nextSeg.source_start_sec, rawSrc);
+                        } else if (!sameClip) {
+                          pendingSeekRef.current = {
+                            targetSec: nextSeg.source_start_sec,
+                            fromSec: rawSrc,
+                            startedAtMs: Date.now(),
+                          };
+                        }
+                        return;
+                      }
+                      seekTo(0);
+                      return;
+                    }
+                    const nextTimeline = sourceTimeToTimelineTime(rawSrc, curSeg);
+                    if (Math.abs(nextTimeline - currentTimeRef.current) >= 0.04) {
+                      currentTimeRef.current = nextTimeline;
+                      setCurrentTime(nextTimeline);
                     }
                   }}
-                  onEnd={() => seekTo(0)}
+                  onEnd={() => {
+                    const curSeg =
+                      findPlaybackSegmentAt(activeNonExcludedSegments, currentTimeRef.current) ??
+                      activePlaybackSegRef.current;
+                    if (curSeg) {
+                      const activeIdx = activeNonExcludedSegments.findIndex(
+                        s => s.segment_id === curSeg.segment_id,
+                      );
+                      const nextSeg =
+                        activeIdx >= 0 ? activeNonExcludedSegments[activeIdx + 1] : undefined;
+                      if (nextSeg) {
+                        const sameClip =
+                          (nextSeg.clip_id || firstClipId) === (curSeg.clip_id || firstClipId);
+                        seekTo(nextSeg.timeline_start_sec);
+                        if (sameClip) {
+                          setVideoReloadKey(k => k + 1);
+                        }
+                        return;
+                      }
+                    }
+                    seekTo(0);
+                    setVideoReloadKey(k => k + 1);
+                  }}
                 />
               ) : sampleThumbUrl ? (
                 <Image
@@ -2939,17 +4071,69 @@ export function TimelineEditorView({
                 />
               ) : null}
               </Animated.View>
+              {musicSource ? (
+                <Video
+                  ref={musicPlayerRef}
+                  testID="live-bg-music-player"
+                  source={musicSource}
+                  paused={musicPausedNow}
+                  muted={musicPausedNow || effectiveMusicPlaybackVol <= 0.01}
+                  volume={Math.max(0, Math.min(1, effectiveMusicPlaybackVol))}
+                  repeat={blueprint.audio_mix.bg_music.loop_song ?? true}
+                  disableFocus
+                  mixWithOthers="mix"
+                  ignoreSilentSwitch="ignore"
+                  playInBackground={false}
+                  onLoad={() => {
+                    const mOffset = blueprint.audio_mix.bg_music.track_offset_sec ?? 0;
+                    const tTarget = Math.max(0, mOffset + Math.max(0, currentTimeRef.current - musicStartSec));
+                    if (tTarget > 0.05 && typeof musicPlayerRef.current?.seek === 'function') {
+                      musicPlayerRef.current.seek(tTarget);
+                    }
+                  }}
+                  style={styles.hiddenAudioPlayer}
+                />
+              ) : null}
+              {sfxSource ? (
+                <Video
+                  key={activeAudioCue?.event_id ?? 'sfx'}
+                  ref={sfxPlayerRef}
+                  testID="live-sfx-audio-player"
+                  source={sfxSource}
+                  paused={paused || previewMuted || !liveMonitorEnabled || isHighSpeedStepped}
+                  volume={Math.max(0, Math.min(1, activeAudioCue?.volume ?? 0.9))}
+                  repeat={false}
+                  disableFocus
+                  mixWithOthers="mix"
+                  ignoreSilentSwitch="ignore"
+                  playInBackground={false}
+                  onLoad={() => {
+                    const offset = Math.max(0, currentTimeRef.current - (activeAudioCue?.at_sec ?? 0));
+                    if (offset > 0.08 && typeof sfxPlayerRef.current?.seek === 'function') {
+                      sfxPlayerRef.current.seek(offset);
+                    }
+                  }}
+                  style={styles.hiddenAudioPlayer}
+                />
+              ) : null}
             </View>
 
-            {/* Full-Frame Tap Catcher Over Video (viewType=0 + opaque 0.001 alpha + collapsable=false ensures Android/iOS taps toggle play/pause reliably) */}
-            <Pressable
-              testID="video-stage-pressable"
+            {/* Full-Frame Tap + Vertical Scroll/Swipe Catcher Over Video */}
+            <View
+              testID="video-stage-gesture-surface"
               collapsable={false}
-              accessibilityRole="button"
-              accessibilityLabel={paused ? 'Tap video to play' : 'Tap video to pause'}
-              onPress={handleVideoStageTap}
+              {...stageSurfacePan.panHandlers}
               style={styles.videoTapCatcher}
-            />
+            >
+              <Pressable
+                testID="video-stage-pressable"
+                collapsable={false}
+                accessibilityRole="button"
+                accessibilityLabel={paused ? 'Tap video to play' : 'Tap video to pause'}
+                onPress={handleVideoStageTap}
+                style={StyleSheet.absoluteFill}
+              />
+            </View>
 
             {/* Live LUT Color Tint & Exposure/Contrast/Saturation Overlay */}
             {!comparingOriginal && activeFilter.tint !== 'transparent' && (
@@ -2964,11 +4148,11 @@ export function TimelineEditorView({
             {!comparingOriginal && activeVideoFx.tint !== 'transparent' && (
               <View
                 pointerEvents="none"
-                style={[StyleSheet.absoluteFill, { backgroundColor: activeVideoFx.tint }]}
+                style={[StyleSheet.absoluteFill, { backgroundColor: activeVideoFx.tint, opacity: fxIntensity }]}
               />
             )}
             {!comparingOriginal && effectiveVideoFx === 'vhs_98' && (
-              <View testID="stage-fx-vhs_98" pointerEvents="none" style={StyleSheet.absoluteFill}>
+              <View testID="stage-fx-vhs_98" pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: fxIntensity }]}>
                 <View style={styles.vhsScanline1} />
                 <View style={styles.vhsScanline2} />
                 <View style={styles.vhsScanline3} />
@@ -2978,7 +4162,7 @@ export function TimelineEditorView({
               </View>
             )}
             {!comparingOriginal && effectiveVideoFx === 'glitch' && (
-              <View testID="stage-fx-glitch" pointerEvents="none" style={StyleSheet.absoluteFill}>
+              <View testID="stage-fx-glitch" pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: fxIntensity }]}>
                 <View style={styles.glitchBarCyan} />
                 <View style={styles.glitchBarMagenta} />
               </View>
@@ -2992,7 +4176,7 @@ export function TimelineEditorView({
                   {
                     opacity: gifLoopVal.interpolate({
                       inputRange: [0, 0.5, 1],
-                      outputRange: [0.45, 1, 0.45],
+                      outputRange: [0.45 * fxIntensity, 1 * fxIntensity, 0.45 * fxIntensity],
                     }),
                   },
                 ]}
@@ -3000,10 +4184,68 @@ export function TimelineEditorView({
                 <Text style={[styles.sparkleStar, styles.sparklePos1]}>✦</Text>
                 <Text style={[styles.sparkleStar, styles.sparklePos2]}>✧</Text>
                 <Text style={[styles.sparkleStar, styles.sparklePos3]}>✦</Text>
+                <Text style={[styles.sparkleStar, styles.sparklePos4]}>✧</Text>
               </Animated.View>
             )}
             {!comparingOriginal && effectiveVideoFx === 'sunbeam' && (
-              <View testID="stage-fx-sunbeam" pointerEvents="none" style={styles.sunbeamOverlay} />
+              <View testID="stage-fx-sunbeam" pointerEvents="none" style={[styles.sunbeamOverlay, { opacity: fxIntensity }]} />
+            )}
+            {!comparingOriginal && effectiveVideoFx === 'light_leak' && (
+              <View testID="stage-fx-light_leak" pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: fxIntensity }]}>
+                <View style={styles.lightLeakTop} />
+                <View style={styles.lightLeakSide} />
+              </View>
+            )}
+            {!comparingOriginal && effectiveVideoFx === 'halation' && (
+              <View testID="stage-fx-halation" pointerEvents="none" style={[styles.halationOverlay, { opacity: fxIntensity }]} />
+            )}
+            {!comparingOriginal && effectiveVideoFx === 'strobe_flash' && (
+              <Animated.View
+                testID="stage-fx-strobe_flash"
+                pointerEvents="none"
+                style={[
+                  StyleSheet.absoluteFill,
+                  {
+                    backgroundColor: '#ffffff',
+                    opacity: gifLoopVal.interpolate({
+                      inputRange: [0, 0.45, 0.55, 1],
+                      outputRange: [0.02, 0.26 * fxIntensity, 0.04, 0.02],
+                    }),
+                  },
+                ]}
+              />
+            )}
+            {!comparingOriginal && effectiveVideoFx === 'super8_frame' && (
+              <View testID="stage-fx-super8_frame" pointerEvents="none" style={[styles.super8FrameOverlay, { opacity: fxIntensity }]} />
+            )}
+            {!comparingOriginal && effectiveVideoFx === 'sepia_dust' && (
+              <View testID="stage-fx-sepia_dust" pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: fxIntensity }]}>
+                <View style={styles.sepiaDustTint} />
+                <Text style={[styles.dustSpeck, { top: '20%', left: '24%' }]}>·</Text>
+                <Text style={[styles.dustSpeck, { top: '62%', right: '22%' }]}>•</Text>
+              </View>
+            )}
+            {!comparingOriginal && effectiveVideoFx === 'velocity_blur' && (
+              <View testID="stage-fx-velocity_blur" pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: fxIntensity }]}>
+                <View style={styles.velocityBlurLeft} />
+                <View style={styles.velocityBlurRight} />
+              </View>
+            )}
+            {!comparingOriginal && effectiveVideoFx === 'cam_shake' && (
+              <Animated.View
+                testID="stage-fx-cam_shake"
+                pointerEvents="none"
+                style={[
+                  styles.camShakeFrame,
+                  {
+                    opacity: fxIntensity,
+                    transform: [
+                      { translateX: gifLoopVal.interpolate({ inputRange: [0, 0.5, 1], outputRange: [-2, 2, -2] }) },
+                      { translateY: gifLoopVal.interpolate({ inputRange: [0, 0.5, 1], outputRange: [1, -2, 1] }) },
+                    ],
+                  },
+                ]}
+              />
             )}
             {!comparingOriginal && effectiveVideoFx === 'cinema_bars' && (
               <View testID="stage-fx-cinema_bars" pointerEvents="none" style={StyleSheet.absoluteFill}>
@@ -3023,11 +4265,20 @@ export function TimelineEditorView({
                 </View>
               </View>
             )}
+            {!comparingOriginal && effectiveVideoFx === 'crt_scan' && (
+              <View testID="stage-fx-crt_scan" pointerEvents="none" style={[styles.crtScanOverlay, { opacity: fxIntensity }]}>
+                <View style={styles.crtLineTop} />
+                <View style={styles.crtLineMid} />
+              </View>
+            )}
+            {!comparingOriginal && effectiveVideoFx === 'blur_halo' && (
+              <View testID="stage-fx-blur_halo" pointerEvents="none" style={[styles.blurHaloOverlay, { opacity: fxIntensity }]} />
+            )}
             {!comparingOriginal && effectiveVideoFx === 'cinema_grain' && (
-              <View testID="stage-fx-cinema_grain" pointerEvents="none" style={styles.cinemaGrainOverlay} />
+              <View testID="stage-fx-cinema_grain" pointerEvents="none" style={[styles.cinemaGrainOverlay, { opacity: fxIntensity }]} />
             )}
             {!comparingOriginal && effectiveVideoFx === 'neon_edge' && (
-              <View testID="stage-fx-neon_edge" pointerEvents="none" style={styles.neonEdgeOverlay} />
+              <View testID="stage-fx-neon_edge" pointerEvents="none" style={[styles.neonEdgeOverlay, { opacity: fxIntensity }]} />
             )}
             {!comparingOriginal && contrastVal !== 1.0 && (
               <View
@@ -3043,14 +4294,27 @@ export function TimelineEditorView({
                 ]}
               />
             )}
-            {!comparingOriginal && saturationVal < 0.9 && (
+            {!comparingOriginal && saturationVal !== 1.0 && (
               <View
                 pointerEvents="none"
                 style={[
                   StyleSheet.absoluteFill,
-                  { backgroundColor: `rgba(100,116,139,${Math.min(0.45, (1.0 - saturationVal) * 0.45)})` },
+                  {
+                    backgroundColor:
+                      saturationVal < 1.0
+                        ? `rgba(100,116,139,${Math.min(0.45, (1.0 - saturationVal) * 0.45)})`
+                        : `rgba(255,155,80,${Math.min(0.16, (saturationVal - 1.0) * 0.14)})`,
+                  },
                 ]}
               />
+            )}
+            {!comparingOriginal && (activePlaybackSpeed !== 1.0 || activePlaybackSeg?.reversed) && (
+              <View testID="stage-live-speed-pill" pointerEvents="none" style={styles.stageLiveSpeedHud}>
+                <Text style={styles.stageLiveSpeedText}>
+                  {activePlaybackSeg?.reversed ? 'REV · ' : ''}
+                  {formatSpeedLabel(activePlaybackSpeed)}
+                </Text>
+              </View>
             )}
             {!comparingOriginal && brightnessVal !== 0 && (
               <View
@@ -3121,6 +4385,7 @@ export function TimelineEditorView({
                 feather={activeMaskFeather}
                 xPct={activeMaskX}
                 yPct={activeMaskY}
+                rotationDeg={activeMaskRot}
                 stageWidth={stageSize.width}
                 stageHeight={stageSize.height}
                 matteColor={canvasBgColor || '#07090D'}
@@ -3129,6 +4394,11 @@ export function TimelineEditorView({
                 onCommitPosition={(nx, ny) => {
                   if (maskSourceSeg) {
                     updateSegment(maskSourceSeg.segment_id, { mask_x_pct: nx, mask_y_pct: ny });
+                  }
+                }}
+                onCommitScale={nextScale => {
+                  if (maskSourceSeg) {
+                    updateSegment(maskSourceSeg.segment_id, { mask_scale: nextScale });
                   }
                 }}
               />
@@ -3214,6 +4484,7 @@ export function TimelineEditorView({
                 }}
                 onCommitPosition={(id, nx, ny) => handleUpdatePip(id, { x_pct: nx, y_pct: ny })}
                 onCommitScale={(id, nextScale) => handleUpdatePip(id, { scale: nextScale })}
+                onSnapGuide={setSnapGuides}
                 onDelete={handleRemovePip}
               />
             ))}
@@ -3234,6 +4505,7 @@ export function TimelineEditorView({
                   setActiveTool('stickers');
                 }}
                 onCommitPosition={handleUpdateStickerPosition}
+                onSnapGuide={setSnapGuides}
                 onDelete={handleRemoveSticker}
               />
             ))}
@@ -3256,9 +4528,29 @@ export function TimelineEditorView({
                 onCommitPosition={(id, nextX, nextY) =>
                   handleUpdateOverlayTiming(id, { x_pct: nextX, y_pct: nextY })
                 }
+                onSnapGuide={setSnapGuides}
                 onDelete={handleRemoveOverlay}
               />
             ))}
+
+            {/* Magnetic Center Alignment Crosshair Guides */}
+            {snapGuides.x && <View testID="stage-snap-guide-v" pointerEvents="none" style={styles.snapGuideV} />}
+            {snapGuides.y && <View testID="stage-snap-guide-h" pointerEvents="none" style={styles.snapGuideH} />}
+
+            {/* Pro Split Compare Curtain (Left RAW vs Right GRADE) */}
+            {splitCompare && !comparingOriginal && (
+              <View testID="stage-split-compare-curtain" pointerEvents="none" style={StyleSheet.absoluteFill}>
+                <View style={styles.splitCurtainRawHalf}>
+                  <View style={styles.splitTagPill}>
+                    <Text numberOfLines={1} style={styles.splitTagText}>RAW</Text>
+                  </View>
+                </View>
+                <View style={styles.splitDividerLine} />
+                <View style={[styles.splitTagPill, styles.splitTagRight]}>
+                  <Text numberOfLines={1} style={[styles.splitTagText, { color: '#38bdf8' }]}>GRADE</Text>
+                </View>
+              </View>
+            )}
 
             {/* Kinetic Word-by-Word Karaoke Captions */}
             {!comparingOriginal && (blueprint.captions.enabled ?? true) && previewWords.length > 0 && (
@@ -3310,28 +4602,95 @@ export function TimelineEditorView({
               />
             </View>
           </View>
+          <Pressable
+            testID="video-view-handle"
+            accessibilityRole="button"
+            accessibilityLabel={
+              fullscreenPreview
+                ? 'Collapse expanded video view'
+                : videoCollapsed
+                  ? 'Expand video view'
+                  : 'Resize video view'
+            }
+            onPress={() => handleVideoStageVerticalScroll(fullscreenPreview || !videoCollapsed ? -32 : 32)}
+            style={styles.videoViewGrabberBtn}
+          >
+            <View style={styles.videoViewGrabberPill} />
+          </Pressable>
         </View>
       </View>
 
-      {/* ZONE 4: INSHOT-STANDARD SYNCHRONIZED PARALLEL MULTI-STREAM TIMELINE (VIDEO | TEXT | PIP | MUSIC) */}
-      {!fullscreenPreview && (
-      <View testID="parallel-timeline-studio" style={styles.timelineWindow}>
+      {/* ZONE 4: CUTFIT COLLAPSIBLE PARALLEL MULTI-STREAM TIMELINE (VIDEO | TEXT | PIP | MUSIC) */}
+      {!fullscreenPreview && activeTool !== null && timelineCollapsed && (
+        <View testID="timeline-collapsed-bar" style={styles.timelineCollapsedBar}>
+          <Pressable
+            testID="timeline-collapse-toggle"
+            accessibilityRole="button"
+            accessibilityLabel="Expand timeline tracks"
+            onPress={() => {
+              triggerSmoothLayout();
+              setTimelineCollapsed(false);
+              setPanelExpanded(false);
+            }}
+            style={styles.timelineCollapsedPill}
+          >
+            <StudioIcon name="film" size={12} color={theme.primary} />
+            <Text style={styles.timelineCollapsedText}>Timeline · {activeVideoSegments.length} clip(s)</Text>
+            <StudioIcon name="chevronDown" size={12} color={theme.primary} />
+          </Pressable>
+          <View style={styles.timelineMiniScrubWrap}>
+            <View
+              style={[
+                styles.timelineMiniScrubFill,
+                {
+                  width: `${Math.min(100, Math.max(0, (currentTime / Math.max(0.5, computedTotalDuration)) * 100))}%`,
+                },
+              ]}
+            />
+          </View>
+          <Text style={styles.timelineMiniTime}>
+            {currentTime.toFixed(1)}s / {computedTotalDuration.toFixed(1)}s
+          </Text>
+        </View>
+      )}
+      {!fullscreenPreview && (activeTool === null || !timelineCollapsed) && (
+      <View testID="parallel-timeline-studio" style={[styles.timelineWindow, activeTool !== null && styles.timelineWindowCompact]}>
         <View style={styles.parallelTimelineGrid}>
           {/* Fixed Left Stream Labels Column */}
-          <View style={styles.parallelLabelCol}>
-            <Pressable
-              testID="timeline-zoom-toggle"
-              onPress={() => setTimelineZoom(z => (z === 1 ? 2 : 1))}
-              style={styles.zoomToggleBtn}
-            >
-              <Text style={styles.zoomToggleText}>{timelineZoom}x</Text>
-            </Pressable>
+          <View style={[styles.parallelLabelCol, activeTool !== null && styles.parallelLabelColCompact]}>
+            <View style={styles.timelineHeaderBtns}>
+              <Pressable
+                testID="timeline-zoom-toggle"
+                onPress={() => {
+                  triggerHaptic(6);
+                  triggerSmoothLayout();
+                  setTimelineZoom(z => (z === 1 ? 2 : z === 2 ? 4 : 1));
+                }}
+                style={[styles.zoomToggleBtn, { flex: 1 }]}
+              >
+                <Text style={styles.zoomToggleText}>{timelineZoom}x</Text>
+              </Pressable>
+              {activeTool !== null && (
+                <Pressable
+                  testID="timeline-collapse-toggle"
+                  accessibilityRole="button"
+                  accessibilityLabel="Collapse timeline tracks"
+                  onPress={() => {
+                    triggerSmoothLayout();
+                    setTimelineCollapsed(true);
+                  }}
+                  style={styles.timelineHideBtn}
+                >
+                  <StudioIcon name="chevronUp" size={11} color={theme.textSecondary} />
+                </Pressable>
+              )}
+            </View>
             <Pressable
               onPress={() => setActiveTool('trim')}
               style={[
                 styles.parallelRowLabelBox,
                 styles.labelAccentVideo,
-                { height: 46 },
+                { height: activeTool !== null ? 34 : 46 },
                 activeTool === 'trim' && styles.parallelRowLabelActive,
               ]}
             >
@@ -3344,7 +4703,12 @@ export function TimelineEditorView({
               style={[
                 styles.parallelRowLabelBox,
                 styles.labelAccentText,
-                { height: Math.min(54, Math.max(26, (overlays.length + stickers.length) * 24)) },
+                {
+                  height:
+                    activeTool !== null
+                      ? Math.min(34, Math.max(22, (overlays.length + stickers.length) * 20))
+                      : Math.min(54, Math.max(26, (overlays.length + stickers.length) * 24)),
+                },
                 (activeTool === 'text' || activeTool === 'stickers') && styles.parallelRowLabelActive,
               ]}
             >
@@ -3358,7 +4722,7 @@ export function TimelineEditorView({
                 style={[
                   styles.parallelRowLabelBox,
                   styles.labelAccentPip,
-                  { height: 26 },
+                  { height: activeTool !== null ? 22 : 26 },
                   activeTool === 'pip' && styles.parallelRowLabelActive,
                 ]}
               >
@@ -3368,11 +4732,14 @@ export function TimelineEditorView({
               </Pressable>
             )}
             <Pressable
-              onPress={() => setActiveTool('audio')}
+              onPress={() => {
+                setActiveTool('audio');
+                setOpenAudioModalReq({ tab: 'music', seq: Date.now() });
+              }}
               style={[
                 styles.parallelRowLabelBox,
                 styles.labelAccentMusic,
-                { height: 28 },
+                { height: activeTool !== null ? 22 : 28 },
                 activeTool === 'audio' && styles.parallelRowLabelActive,
               ]}
             >
@@ -3380,6 +4747,24 @@ export function TimelineEditorView({
                 MUSIC
               </Text>
             </Pressable>
+            {sfxEvents.length > 0 && (
+              <Pressable
+                onPress={() => {
+                  setActiveTool('audio');
+                  setOpenAudioModalReq({ tab: 'effects', seq: Date.now() });
+                }}
+                style={[
+                  styles.parallelRowLabelBox,
+                  styles.labelAccentPip,
+                  { height: activeTool !== null ? 22 : 26 },
+                  activeTool === 'audio' && styles.parallelRowLabelActive,
+                ]}
+              >
+                <Text numberOfLines={1} style={[styles.parallelTrackLabel, activeTool === 'audio' && styles.miniPillTextActive]}>
+                  SFX/VO
+                </Text>
+              </Pressable>
+            )}
           </View>
 
           {/* Right Synchronized Horizontal Multi-Track Grid */}
@@ -3393,7 +4778,7 @@ export function TimelineEditorView({
             <ScrollView
               testID="parallel-timeline-scroll"
               horizontal
-              scrollEnabled
+              scrollEnabled={!parallelDragActive}
               nestedScrollEnabled
               showsHorizontalScrollIndicator
             >
@@ -3420,7 +4805,7 @@ export function TimelineEditorView({
                 </View>
 
                 {/* Stream 1: VIDEO CLIP STREAM (Parallel, Draggable & Left/Right Resizable) */}
-                <View testID="horizontal-video-stream" style={styles.parallelVideoRow}>
+                <View testID="horizontal-video-stream" style={[styles.parallelVideoRow, activeTool !== null && styles.parallelVideoRowCompact]}>
                   {activeVideoSegments.map((seg, idx) => (
                     <DraggableResizableVideoClip
                       key={seg.segment_id}
@@ -3449,7 +4834,7 @@ export function TimelineEditorView({
                     testID="timeline-add-clip-btn"
                     accessibilityLabel="Duplicate selected clip on timeline"
                     onPress={duplicateSelectedSegment}
-                    style={styles.timelineAddClipBtn}
+                    style={[styles.timelineAddClipBtn, activeTool !== null && styles.timelineAddClipBtnCompact]}
                   >
                     <StudioIcon name="plus" size={12} color={theme.onPrimary} />
                   </Pressable>
@@ -3482,7 +4867,13 @@ export function TimelineEditorView({
                   testID="overlay-timeline-track"
                   style={[
                     styles.parallelOverlayRow,
-                    { height: Math.min(54, Math.max(26, (overlays.length + stickers.length) * 24)) },
+                    {
+                      minHeight: activeTool !== null ? 22 : 26,
+                      height:
+                        activeTool !== null
+                          ? Math.min(34, Math.max(22, (overlays.length + stickers.length) * 20))
+                          : Math.min(54, Math.max(26, (overlays.length + stickers.length) * 24)),
+                    },
                   ]}
                 >
                   {overlays.length === 0 && stickers.length === 0 ? (
@@ -3555,7 +4946,7 @@ export function TimelineEditorView({
 
                 {/* Stream 3: PIP STREAM (Parallel, Draggable & Left/Right Resizable) */}
                 {pipOverlays.length > 0 && (
-                  <View testID="pip-timeline-track" style={styles.parallelPipRow}>
+                  <View testID="pip-timeline-track" style={[styles.parallelPipRow, activeTool !== null && styles.parallelLaneCompact]}>
                     <ScrollView nestedScrollEnabled showsVerticalScrollIndicator={pipOverlays.length > 1}>
                       <View style={styles.overlayBarsStack}>
                         {pipOverlays.map(pip => (
@@ -3590,9 +4981,15 @@ export function TimelineEditorView({
                 )}
 
                 {/* Stream 4: MUSIC STREAM (Parallel, Draggable & Left/Right Resizable) */}
-                <View testID="music-timeline-track" style={styles.parallelMusicRow}>
+                <View testID="music-timeline-track" style={[styles.parallelMusicRow, activeTool !== null && styles.parallelLaneCompact]}>
                   {blueprint.audio_mix.bg_music.genre === 'None' ? (
-                    <Pressable onPress={() => setActiveTool('audio')} style={styles.emptyLaneTap}>
+                    <Pressable
+                      onPress={() => {
+                        setActiveTool('audio');
+                        setOpenAudioModalReq({ tab: 'music', seq: Date.now() });
+                      }}
+                      style={styles.emptyLaneTap}
+                    >
                       <Text style={styles.emptyLaneText}>+ Tap to add Music track (Drag &amp; Resize)</Text>
                     </Pressable>
                   ) : (
@@ -3609,11 +5006,47 @@ export function TimelineEditorView({
                       waveform={WAVEFORM_BARS}
                       theme={theme}
                       label={`${activeSongTitle} (${musicStartSec.toFixed(1)}s–${musicEndSec.toFixed(1)}s · ${Math.round(songVol * 100)}%)`}
-                      onSelect={() => setActiveTool('audio')}
+                      onSelect={() => {
+                        setActiveTool('audio');
+                        setOpenAudioModalReq({ tab: 'music', seq: Date.now() });
+                      }}
                       onCommitTiming={handleUpdateMusicTiming}
+                      onDragActiveChange={setParallelDragActive}
                     />
                   )}
                 </View>
+
+                {/* Stream 5: DRAGGABLE AUDIO SFX & VOICEOVER CUES STREAM */}
+                {sfxEvents.length > 0 && (
+                  <View testID="sfx-timeline-track" style={[styles.parallelPipRow, activeTool !== null && styles.parallelLaneCompact]}>
+                    {sfxEvents.map(ev => {
+                      const evEnd = Math.min(computedTotalDuration, ev.at_sec + (ev.duration_sec ?? 1.2));
+                      return (
+                        <DraggableResizableSpanBar
+                          key={ev.event_id}
+                          testID={`timeline-sfx-${ev.event_id}`}
+                          leftHandleTestID={`sfx-resize-left-${ev.event_id}`}
+                          rightHandleTestID={`sfx-resize-right-${ev.event_id}`}
+                          startSec={ev.at_sec}
+                          endSec={Math.max(ev.at_sec + 0.4, evEnd)}
+                          totalDuration={computedTotalDuration}
+                          trackWidth={parallelContentWidth}
+                          active={activeTool === 'audio'}
+                          variant="sfx"
+                          accentColor={ev.sfx_id === 'voiceover_rec' ? theme.dangerText : theme.primary}
+                          theme={theme}
+                          label={`${ev.sfx_id === 'voiceover_rec' ? '🎙' : '⚡'} ${ev.label} (@${ev.at_sec.toFixed(1)}s)`}
+                          onSelect={() => {
+                            setActiveTool('audio');
+                            seekTo(ev.at_sec);
+                          }}
+                          onCommitTiming={(st, en) => handleMoveSfxEvent(ev.event_id, st, en)}
+                          onDragActiveChange={setParallelDragActive}
+                        />
+                      );
+                    })}
+                  </View>
+                )}
 
                 {/* Continuous Vertical Playhead Across All 3 Parallel Streams */}
                 <View pointerEvents="none" style={[styles.parallelPlayheadLine, { left: playheadX }]}>
@@ -3626,12 +5059,139 @@ export function TimelineEditorView({
       </View>
       )}
 
-      {/* ACTIVE CONTEXT EDITING DRAWER (OPENED BELOW PARALLEL TIMELINE WHEN A TOOL IS SELECTED) */}
+      {/* ACTIVE EXPANDABLE FEATURE SHEET */}
+      {!fullscreenPreview && activeTool !== null && (
+        <View
+          testID="panel-sheet-handle"
+          {...sheetHandlePan.panHandlers}
+          style={styles.sheetHandleWrap}
+        >
+          <View style={styles.sheetHandleBar}>
+            <Text numberOfLines={1} style={styles.sheetHandleTitle}>
+              {activeTool === 'canvas'
+                ? 'Canvas'
+                : activeTool === 'trim'
+                  ? 'Edit'
+                  : activeTool === 'filter'
+                    ? 'Filters'
+                    : activeTool === 'transform'
+                      ? 'Crop'
+                      : activeTool === 'text'
+                        ? 'Text'
+                        : activeTool === 'stickers'
+                          ? 'Stickers'
+                          : activeTool.charAt(0).toUpperCase() + activeTool.slice(1)}
+            </Text>
+            <View testID="edit-apply-scope-bar" style={styles.scopeSegTrack}>
+              <Pressable
+                testID="apply-scope-one-btn"
+                accessibilityRole="button"
+                accessibilityLabel="Apply to this clip only"
+                onPress={() => handleSelectApplyScope('clip')}
+                style={[styles.scopeSegBtn, applyScope === 'clip' && styles.scopeSegBtnActive]}
+              >
+                <StudioIcon
+                  name="check"
+                  size={11}
+                  color={applyScope === 'clip' ? theme.onPrimary : theme.textSecondary}
+                />
+                <Text style={[styles.scopeSegText, applyScope === 'clip' && styles.scopeSegTextActive]}>
+                  1 Clip
+                </Text>
+              </Pressable>
+              <Pressable
+                testID="apply-scope-all-btn"
+                accessibilityRole="button"
+                accessibilityLabel="Apply to all clips"
+                onPress={() => handleSelectApplyScope('all')}
+                style={[styles.scopeSegBtn, applyScope === 'all' && styles.scopeSegBtnActive]}
+              >
+                <StudioIcon
+                  name="doubleCheck"
+                  size={11}
+                  color={applyScope === 'all' ? theme.onPrimary : theme.textSecondary}
+                />
+                <Text style={[styles.scopeSegText, applyScope === 'all' && styles.scopeSegTextActive]}>
+                  All
+                </Text>
+              </Pressable>
+            </View>
+            <View style={styles.sheetHandleActions}>
+              <Pressable
+                testID="panel-expand-collapse-btn"
+                accessibilityRole="button"
+                accessibilityLabel={panelExpanded ? 'Collapse feature panel' : 'Expand feature panel'}
+                onPress={() => {
+                  triggerSmoothLayout();
+                  if (panelExpanded) {
+                    setPanelExpanded(false);
+                    if (
+                      activeTool === 'trim' ||
+                      activeTool === 'text' ||
+                      activeTool === 'stickers' ||
+                      activeTool === 'pip' ||
+                      activeTool === 'audio'
+                    ) {
+                      setTimelineCollapsed(false);
+                    }
+                  } else {
+                    setPanelExpanded(true);
+                    setTimelineCollapsed(true);
+                  }
+                }}
+                style={[styles.sheetActionChip, panelExpanded && styles.sheetActionChipActive]}
+              >
+                <StudioIcon
+                  name={panelExpanded ? 'chevronDown' : 'chevronUp'}
+                  size={12}
+                  color={panelExpanded ? theme.primary : theme.textSecondary}
+                />
+              </Pressable>
+              <Pressable
+                testID="panel-done-btn"
+                accessibilityRole="button"
+                accessibilityLabel="Done editing tool"
+                onPress={() => setActiveTool(null)}
+                style={styles.sheetDonePill}
+              >
+                <Text style={styles.sheetDoneText}>✓ Done</Text>
+              </Pressable>
+            </View>
+          </View>
+          {editActionHint ? (
+            <View testID="edit-scope-feedback" style={styles.editFeedbackBar}>
+              <Text numberOfLines={1} style={styles.editFeedbackText}>
+                {editActionHint}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      )}
       {!fullscreenPreview && (activeTool !== null || appMode === 'ai') && (
       <ScrollView
-        style={styles.workspacePane}
+        ref={workspaceScrollRef}
+        testID="editor-workspace-scroll"
+        style={
+          activeTool !== null
+            ? isCompactFitTool && !panelExpanded
+              ? styles.workspacePaneSnug
+              : styles.workspacePane
+            : styles.aiStripPane
+        }
         contentContainerStyle={styles.workspaceBody}
-        showsVerticalScrollIndicator={false}
+        showsVerticalScrollIndicator={activeTool !== null}
+        nestedScrollEnabled
+        scrollEventThrottle={16}
+        onScrollBeginDrag={() => {
+          isUserScrollingRef.current = true;
+        }}
+        onScrollEndDrag={() => {
+          isUserScrollingRef.current = false;
+        }}
+        onMomentumScrollEnd={() => {
+          isUserScrollingRef.current = false;
+        }}
+        onScroll={handleWorkspaceScroll}
         keyboardShouldPersistTaps="handled"
       >
 
@@ -3666,7 +5226,7 @@ export function TimelineEditorView({
               style={styles.aiPolishPill}
             >
               <StudioIcon name="text" size={13} color={theme.primary} />
-              <Text style={styles.aiPolishText}>AI Hormozi Captions</Text>
+              <Text style={styles.aiPolishText}>AI Punch Captions</Text>
             </Pressable>
             <Pressable
               onPress={() =>
@@ -3683,177 +5243,218 @@ export function TimelineEditorView({
               <StudioIcon name="audio" size={13} color={theme.successText} />
               <Text style={styles.aiPolishText}>AI Studio Vocal EQ</Text>
             </Pressable>
+            {(
+              [
+                {
+                  id: 'tpl_cyber',
+                  label: 'Cyber Neon Look',
+                  lut: 'cyber_neon.cube',
+                  fx: 'neon_edge',
+                  cap: 'neon_glow',
+                  frame: 'neon',
+                },
+                {
+                  id: 'tpl_cinema',
+                  label: 'Golden Cinema Look',
+                  lut: 'teal_orange_travel.cube',
+                  fx: 'cinema_bars',
+                  cap: 'aesthetic_minimal',
+                  frame: 'cinema',
+                },
+                {
+                  id: 'tpl_peach',
+                  label: 'Soft Peach Look',
+                  lut: 'pastel_peach.cube',
+                  fx: 'sparkle_bokeh',
+                  cap: 'aesthetic_minimal',
+                  frame: 'rounded',
+                },
+              ] as const
+            ).map(tplLook => (
+              <Pressable
+                key={tplLook.id}
+                testID={`ai-look-${tplLook.id}`}
+                onPress={() =>
+                  commitBlueprint({
+                    ...blueprint,
+                    profile: {
+                      ...blueprint.profile,
+                      color_lut: tplLook.lut,
+                      video_fx: tplLook.fx,
+                      ai_sharpen: true,
+                    },
+                    canvas: { ...blueprint.canvas, frame_style: tplLook.frame },
+                    captions: { ...blueprint.captions, template_id: tplLook.cap },
+                  })
+                }
+                style={styles.aiPolishPill}
+              >
+                <StudioIcon name="filter" size={13} color={theme.accent} />
+                <Text style={styles.aiPolishText}>{tplLook.label}</Text>
+              </Pressable>
+            ))}
           </ScrollView>
         )}
 
-      {/* TOOL 1: INSHOT-STANDARD ICON-FIRST CLIP EDIT BAR (NO LABEL CLUTTER) */}
+      {/* TOOL 1: CLEAR LABELED CLIP EDIT BAR (NO REPEATS) */}
       {activeTool === 'trim' && selectedSegment && (
         <View testID="clip-edit-icon-bar" style={styles.card}>
+          <View style={styles.rowBetween}>
+            <Text testID="edit-usage-guide" numberOfLines={1} style={[styles.helperNote, styles.flexOne]}>
+              Tap any option below · Use ✓ (1 Clip) or ✓✓ (All) above
+            </Text>
+            <Pressable
+              testID="edit-guide-toggle-btn"
+              accessibilityRole="button"
+              accessibilityLabel="Toggle Edit tool guide"
+              onPress={() => setShowEditGuide(v => !v)}
+              style={[styles.actionPill, showEditGuide && styles.actionPillActive]}
+            >
+              <Text style={[styles.actionPillText, showEditGuide && styles.actionPillTextActive]}>
+                {showEditGuide ? 'Hide Guide' : '? Guide'}
+              </Text>
+            </Pressable>
+          </View>
+          {showEditGuide && (
+            <View testID="edit-guide-card" style={styles.editGuideCard}>
+              <Text style={styles.editGuideText}>
+                • Split: Cuts the selected clip into 2 clips at the red playhead.{'\n'}
+                • Trim In / Out: Cuts the start or end of the clip to the playhead.{'\n'}
+                • Duplicate / Freeze: Clones clip, or inserts a 2s slow still frame.{'\n'}
+                • Order ◀▶ / Shift ◀▶: Moves clip position in timeline or slides source window.{'\n'}
+                • Reverse / Fade / Mute / Vol: Play backwards, 0.5s fade in/out, or audio level.
+              </Text>
+            </View>
+          )}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.iconActionStrip}>
             <Pressable
               testID="split-segment-btn"
-              accessibilityLabel="Split"
-              onPress={splitSelectedSegment}
-              style={styles.iconActionBtn}
+              accessibilityLabel="Split clip at playhead"
+              onPress={() => {
+                splitSelectedSegment();
+                setEditActionHint('✓ Split clip into two parts at playhead');
+              }}
+              style={styles.clipActionTile}
             >
               <StudioIcon name="split" size={16} color={theme.primary} />
+              <Text style={styles.clipActionLabel}>Split</Text>
             </Pressable>
             <Pressable
               testID="trim-in-playhead-btn"
               accessibilityLabel="Trim start to playhead"
-              onPress={() => trimToPlayhead('start')}
-              style={styles.iconActionBtn}
+              onPress={() => {
+                trimToPlayhead('start');
+                setEditActionHint('✓ Trimmed clip start to current playhead');
+              }}
+              style={styles.clipActionTile}
             >
-              <StudioIcon name="arrowRight" size={14} color={theme.primary} />
+              <StudioIcon name="arrowRight" size={15} color={theme.primary} />
+              <Text style={styles.clipActionLabel}>Trim In</Text>
             </Pressable>
             <Pressable
               testID="trim-out-playhead-btn"
               accessibilityLabel="Trim end to playhead"
-              onPress={() => trimToPlayhead('end')}
-              style={styles.iconActionBtn}
+              onPress={() => {
+                trimToPlayhead('end');
+                setEditActionHint('✓ Trimmed clip end to current playhead');
+              }}
+              style={styles.clipActionTile}
             >
-              <StudioIcon name="arrowLeft" size={14} color={theme.primary} />
+              <StudioIcon name="arrowLeft" size={15} color={theme.primary} />
+              <Text style={styles.clipActionLabel}>Trim Out</Text>
             </Pressable>
             <Pressable
               testID="duplicate-segment-btn"
-              accessibilityLabel="Duplicate"
+              accessibilityLabel="Duplicate clip"
               onPress={duplicateSelectedSegment}
-              style={styles.iconActionBtn}
+              style={styles.clipActionTile}
             >
               <StudioIcon name="duplicate" size={16} color={theme.primary} />
+              <Text style={styles.clipActionLabel}>Duplicate</Text>
             </Pressable>
             <Pressable
               testID="freeze-segment-btn"
               accessibilityLabel="Freeze frame"
               onPress={freezeSelectedSegment}
-              style={styles.iconActionBtn}
+              style={styles.clipActionTile}
             >
               <StudioIcon name="freeze" size={16} color={theme.primary} />
+              <Text style={styles.clipActionLabel}>Freeze</Text>
             </Pressable>
             <Pressable
-              testID="copy-segment-btn"
-              accessibilityLabel="Copy"
-              onPress={copySelectedSegment}
-              style={styles.iconActionBtn}
-            >
-              <StudioIcon name="copy" size={16} color={theme.primary} />
-            </Pressable>
-            <Pressable
-              testID="paste-segment-btn"
-              accessibilityLabel="Paste"
-              onPress={pasteCopiedSegment}
-              style={styles.iconActionBtn}
-            >
-              <StudioIcon name="paste" size={16} color={theme.primary} />
-            </Pressable>
-            <Pressable
-              accessibilityLabel="Move clip left"
+              accessibilityLabel="Move clip earlier"
               onPress={() => moveSelectedSegment(-1)}
-              style={styles.iconActionBtn}
+              style={styles.clipActionTile}
             >
-              <StudioIcon name="arrowLeft" size={16} color={theme.primary} />
+              <StudioIcon name="prev" size={15} color={theme.primary} />
+              <Text style={styles.clipActionLabel}>Order ◀</Text>
             </Pressable>
             <Pressable
-              accessibilityLabel="Move clip right"
+              accessibilityLabel="Move clip later"
               onPress={() => moveSelectedSegment(1)}
-              style={styles.iconActionBtn}
+              style={styles.clipActionTile}
             >
-              <StudioIcon name="arrowRight" size={16} color={theme.primary} />
+              <StudioIcon name="next" size={15} color={theme.primary} />
+              <Text style={styles.clipActionLabel}>Order ▶</Text>
+            </Pressable>
+            <Pressable
+              testID="slip-back-btn"
+              accessibilityLabel="Shift source video earlier"
+              onPress={() => {
+                slipSegmentWindow(selectedSegment.segment_id, -0.5, maxSourceDuration);
+                setEditActionHint('✓ Shifted source video 0.5s earlier');
+              }}
+              style={styles.clipActionTile}
+            >
+              <StudioIcon name="rewind" size={15} color={theme.textSecondary} />
+              <Text style={styles.clipActionLabel}>Shift ◀</Text>
+            </Pressable>
+            <Pressable
+              testID="slip-fwd-btn"
+              accessibilityLabel="Shift source video later"
+              onPress={() => {
+                slipSegmentWindow(selectedSegment.segment_id, 0.5, maxSourceDuration);
+                setEditActionHint('✓ Shifted source video 0.5s later');
+              }}
+              style={styles.clipActionTile}
+            >
+              <StudioIcon name="forward" size={15} color={theme.textSecondary} />
+              <Text style={styles.clipActionLabel}>Shift ▶</Text>
             </Pressable>
             <Pressable
               testID="reverse-segment-btn"
               accessibilityLabel="Reverse clip"
               onPress={() =>
-                updateSegment(selectedSegment.segment_id, {
-                  reversed: !selectedSegment.reversed,
-                })
+                updateScopedSegments(
+                  selectedSegment.segment_id,
+                  { reversed: !selectedSegment.reversed },
+                  'Reverse',
+                )
               }
-              style={[styles.iconActionBtn, selectedSegment.reversed && styles.iconActionBtnActive]}
+              style={[styles.clipActionTile, selectedSegment.reversed && styles.iconActionBtnActive]}
             >
               <StudioIcon
                 name="reverse"
                 size={16}
                 color={selectedSegment.reversed ? theme.onPrimary : theme.primary}
               />
-            </Pressable>
-            <Pressable
-              testID="toggle-clip-mute-btn"
-              accessibilityLabel="Toggle clip sound"
-              onPress={() =>
-                updateSegment(selectedSegment.segment_id, {
-                  volume: (selectedSegment.volume ?? 1) === 0 ? 1.0 : 0.0,
-                })
-              }
-              style={[
-                styles.iconActionBtn,
-                (selectedSegment.volume ?? 1) === 0 && styles.iconActionBtnWarn,
-              ]}
-            >
-              <StudioIcon
-                name={(selectedSegment.volume ?? 1) === 0 ? 'mute' : 'sound'}
-                size={16}
-                color={(selectedSegment.volume ?? 1) === 0 ? theme.dangerText : theme.primary}
-              />
-            </Pressable>
-            <Pressable
-              testID="clip-volume-toggle-btn"
-              accessibilityLabel="Clip volume slider"
-              onPress={() => setShowClipVolume(v => !v)}
-              style={[styles.iconActionBtn, showClipVolume && styles.iconActionBtnActive]}
-            >
-              <StudioIcon
-                name="sliders"
-                size={16}
-                color={showClipVolume ? theme.onPrimary : theme.primary}
-              />
-            </Pressable>
-            <Pressable
-              testID="toggle-clip-active-btn"
-              accessibilityLabel="Toggle clip visibility"
-              onPress={() =>
-                updateSegment(selectedSegment.segment_id, {
-                  excluded_by_user: !selectedSegment.excluded_by_user,
-                })
-              }
-              style={[
-                styles.iconActionBtn,
-                selectedSegment.excluded_by_user && styles.iconActionBtnWarn,
-              ]}
-            >
-              <StudioIcon
-                name={selectedSegment.excluded_by_user ? 'eyeOff' : 'eye'}
-                size={16}
-                color={selectedSegment.excluded_by_user ? theme.dangerText : theme.successText}
-              />
-            </Pressable>
-            <Pressable
-              testID="slip-back-btn"
-              accessibilityLabel="Slip clip earlier"
-              onPress={() => slipSegmentWindow(selectedSegment.segment_id, -0.5, maxSourceDuration)}
-              style={styles.iconActionBtn}
-            >
-              <StudioIcon name="arrowLeft" size={14} color={theme.textSecondary} />
-            </Pressable>
-            <Pressable
-              testID="slip-fwd-btn"
-              accessibilityLabel="Slip clip later"
-              onPress={() => slipSegmentWindow(selectedSegment.segment_id, 0.5, maxSourceDuration)}
-              style={styles.iconActionBtn}
-            >
-              <StudioIcon name="arrowRight" size={14} color={theme.textSecondary} />
+              <Text style={[styles.clipActionLabel, selectedSegment.reversed && styles.clipActionLabelActive]}>
+                Reverse
+              </Text>
             </Pressable>
             <Pressable
               testID="clip-fade-btn"
               accessibilityLabel="Toggle clip fade in and out"
               onPress={() => {
                 const enabled = (selectedSegment.fade_in_sec ?? 0) > 0;
-                updateSegment(selectedSegment.segment_id, {
-                  fade_in_sec: enabled ? 0 : 0.5,
-                  fade_out_sec: enabled ? 0 : 0.5,
-                });
+                updateScopedSegments(
+                  selectedSegment.segment_id,
+                  { fade_in_sec: enabled ? 0 : 0.5, fade_out_sec: enabled ? 0 : 0.5 },
+                  enabled ? 'Fade Off' : '0.5s Fade',
+                );
               }}
               style={[
-                styles.iconActionBtn,
+                styles.clipActionTile,
                 (selectedSegment.fade_in_sec ?? 0) > 0 && styles.iconActionBtnActive,
               ]}
             >
@@ -3862,36 +5463,100 @@ export function TimelineEditorView({
                 size={15}
                 color={(selectedSegment.fade_in_sec ?? 0) > 0 ? theme.onPrimary : theme.primary}
               />
+              <Text
+                style={[
+                  styles.clipActionLabel,
+                  (selectedSegment.fade_in_sec ?? 0) > 0 && styles.clipActionLabelActive,
+                ]}
+              >
+                Fade
+              </Text>
             </Pressable>
             <Pressable
-              testID="trim-rotate-cw-btn"
-              accessibilityLabel="Rotate clip 90 degrees"
+              testID="toggle-clip-mute-btn"
+              accessibilityLabel="Toggle clip sound"
               onPress={() =>
-                updateSegment(selectedSegment.segment_id, {
-                  rotation_deg: ((selectedSegment.rotation_deg ?? 0) + 90) % 360,
-                })
+                updateScopedSegments(
+                  selectedSegment.segment_id,
+                  { volume: (selectedSegment.volume ?? 1) === 0 ? 1.0 : 0.0 },
+                  (selectedSegment.volume ?? 1) === 0 ? 'Unmute' : 'Mute',
+                )
               }
-              style={styles.iconActionBtn}
+              style={[
+                styles.clipActionTile,
+                (selectedSegment.volume ?? 1) === 0 && styles.iconActionBtnWarn,
+              ]}
             >
-              <StudioIcon name="rotateCw" size={15} color={theme.primary} />
+              <StudioIcon
+                name={(selectedSegment.volume ?? 1) === 0 ? 'mute' : 'sound'}
+                size={16}
+                color={(selectedSegment.volume ?? 1) === 0 ? theme.dangerText : theme.primary}
+              />
+              <Text
+                style={[
+                  styles.clipActionLabel,
+                  (selectedSegment.volume ?? 1) === 0 && styles.clipActionLabelWarn,
+                ]}
+              >
+                {(selectedSegment.volume ?? 1) === 0 ? 'Unmute' : 'Mute'}
+              </Text>
+            </Pressable>
+            <Pressable
+              testID="clip-volume-toggle-btn"
+              accessibilityLabel="Clip volume slider"
+              onPress={() => setShowClipVolume(v => !v)}
+              style={[styles.clipActionTile, showClipVolume && styles.iconActionBtnActive]}
+            >
+              <StudioIcon
+                name="sliders"
+                size={16}
+                color={showClipVolume ? theme.onPrimary : theme.primary}
+              />
+              <Text style={[styles.clipActionLabel, showClipVolume && styles.clipActionLabelActive]}>
+                Volume
+              </Text>
+            </Pressable>
+            <Pressable
+              testID="toggle-clip-active-btn"
+              accessibilityLabel="Toggle clip visibility"
+              onPress={() => {
+                updateSegment(selectedSegment.segment_id, {
+                  excluded_by_user: !selectedSegment.excluded_by_user,
+                });
+                setEditActionHint(
+                  selectedSegment.excluded_by_user ? '✓ Clip restored on timeline' : '✓ Clip hidden from timeline',
+                );
+              }}
+              style={[
+                styles.clipActionTile,
+                selectedSegment.excluded_by_user && styles.iconActionBtnWarn,
+              ]}
+            >
+              <StudioIcon
+                name={selectedSegment.excluded_by_user ? 'eyeOff' : 'eye'}
+                size={16}
+                color={selectedSegment.excluded_by_user ? theme.dangerText : theme.successText}
+              />
+              <Text
+                style={[
+                  styles.clipActionLabel,
+                  selectedSegment.excluded_by_user && styles.clipActionLabelWarn,
+                ]}
+              >
+                {selectedSegment.excluded_by_user ? 'Show' : 'Hide'}
+              </Text>
             </Pressable>
             {blueprint.timeline_segments.length > 1 && (
               <Pressable
                 testID="delete-segment-btn"
                 accessibilityLabel="Delete clip"
                 onPress={removeSelectedSegment}
-                style={[styles.iconActionBtn, styles.dangerPill]}
+                style={[styles.clipActionTile, styles.dangerPill]}
               >
                 <StudioIcon name="trash" size={16} color={theme.dangerText} />
+                <Text style={[styles.clipActionLabel, styles.clipActionLabelWarn]}>Delete</Text>
               </Pressable>
             )}
-            <Pressable
-              accessibilityLabel="Close clip edit"
-              onPress={() => setActiveTool(null)}
-              style={styles.closeDrawerBtn}
-            >
-              <StudioIcon name="close" size={14} color={theme.textSecondary} />
-            </Pressable>
           </ScrollView>
           {showClipVolume && (
             <StudioProgressSlider
@@ -3904,62 +5569,99 @@ export function TimelineEditorView({
               defaultFraction={0.5}
               styles={styles}
               onChangeFraction={frac =>
-                updateSegment(selectedSegment.segment_id, {
-                  volume: Number((frac * 2.0).toFixed(2)),
-                })
+                updateScopedSegments(
+                  selectedSegment.segment_id,
+                  { volume: Number((frac * 2.0).toFixed(2)) },
+                  'Clip Volume',
+                )
               }
               onDec={() =>
-                updateSegment(selectedSegment.segment_id, {
-                  volume: Number(Math.max(0, (selectedSegment.volume ?? 1.0) - 0.15).toFixed(2)),
-                })
+                updateScopedSegments(
+                  selectedSegment.segment_id,
+                  { volume: Number(Math.max(0, (selectedSegment.volume ?? 1.0) - 0.15).toFixed(2)) },
+                  'Clip Volume',
+                )
               }
               onInc={() =>
-                updateSegment(selectedSegment.segment_id, {
-                  volume: Number(Math.min(2.0, (selectedSegment.volume ?? 1.0) + 0.15).toFixed(2)),
-                })
+                updateScopedSegments(
+                  selectedSegment.segment_id,
+                  { volume: Number(Math.min(2.0, (selectedSegment.volume ?? 1.0) + 0.15).toFixed(2)) },
+                  'Clip Volume',
+                )
               }
             />
           )}
         </View>
       )}
 
-      {/* TOOL 2: PROGRESS BAR SPEED SLIDER (0.25x – 20x, ZERO LABEL CHIP CLUTTER) */}
+      {/* TOOL 2: PROGRESS BAR SPEED SLIDER (0.25x – 20x, ZERO REPEATS) */}
       {activeTool === 'speed' && selectedSegment && (
         <View testID="speed-progress-panel" style={styles.card}>
           <View style={styles.rowBetween}>
             <Text style={styles.cardTitle}>
-              Speed · {(Math.max(0.1, selectedSegment.source_end_sec - selectedSegment.source_start_sec) / Math.max(0.25, selectedSegment.speed || 1)).toFixed(1)}s
+              Speed · {(Math.max(0.1, selectedSegment.source_end_sec - selectedSegment.source_start_sec) / Math.max(0.25, selectedSegment.speed || 1)).toFixed(1)}s / Total {computedTotalDuration.toFixed(1)}s
             </Text>
             <View style={styles.stageActions}>
+              <Pressable
+                testID="speed-smooth-motion-btn"
+                onPress={() => {
+                  if (!hasPlanAccess(planId, 'speed_20x')) {
+                    onRequestUpgrade?.('speed_20x', 'Optical Smooth & 20x Speed');
+                    return;
+                  }
+                  triggerHaptic(8);
+                  commitBlueprint({
+                    ...blueprint,
+                    profile: { ...blueprint.profile, ai_sharpen: !blueprint.profile.ai_sharpen },
+                  });
+                  setEditActionHint(!blueprint.profile.ai_sharpen ? '✓ Smooth Optical Enhance ON' : 'Optical Enhance OFF');
+                }}
+                style={[styles.miniPill, blueprint.profile.ai_sharpen && styles.miniPillActive]}
+              >
+                <Text style={[styles.miniPillText, blueprint.profile.ai_sharpen && styles.miniPillTextActive]}>
+                  Optical Smooth{!hasPlanAccess(planId, 'speed_20x') ? ' 🔒' : ''}
+                </Text>
+              </Pressable>
               <View testID="speed-value-badge" style={styles.speedBadge}>
                 <Text style={styles.speedBadgeText}>{formatSpeedLabel(selectedSegment.speed)}</Text>
               </View>
               <Pressable
                 testID="speed-reset-btn"
                 accessibilityLabel="Reset speed to 1x"
-                onPress={() => updateSegment(selectedSegment.segment_id, { speed: 1.0 })}
+                onPress={() => updateScopedSegments(selectedSegment.segment_id, { speed: 1.0 }, 'Speed 1x')}
                 style={styles.miniIconBtn}
               >
                 <StudioIcon name="refresh" size={13} color={theme.primary} />
               </Pressable>
-              {blueprint.timeline_segments.length > 1 && (
-                <Pressable
-                  testID="speed-apply-all-btn"
-                  accessibilityLabel="Apply speed to all clips"
-                  onPress={() => applySpeedToAllSegments(selectedSegment.speed)}
-                  style={styles.miniIconBtn}
-                >
-                  <StudioIcon name="check" size={13} color={theme.successText} />
-                </Pressable>
-              )}
-              <Pressable
-                onPress={() => setActiveTool(null)}
-                style={styles.closeDrawerBtn}
-              >
-                <StudioIcon name="close" size={14} color={theme.textSecondary} />
-              </Pressable>
             </View>
           </View>
+
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
+            {NUMERIC_SPEED_CHIPS.map(sp => {
+              const activeSp = Math.abs((selectedSegment.speed || 1) - sp) < 0.04;
+              const reqKey: PlanFeatureKey | null =
+                sp > 10 ? 'speed_20x' : sp > 4 ? 'speed_10x' : null;
+              const locked = Boolean(reqKey && !hasPlanAccess(planId, reqKey));
+              return (
+                <Pressable
+                  key={`spd_${sp}`}
+                  testID={`speed-preset-${sp}`}
+                  onPress={() => {
+                    if (locked && reqKey) {
+                      onRequestUpgrade?.(reqKey, `${formatSpeedLabel(sp)} Speed`);
+                      return;
+                    }
+                    updateScopedSegments(selectedSegment.segment_id, { speed: sp }, `${sp}x`);
+                  }}
+                  style={[styles.miniPill, activeSp && styles.miniPillActive, locked && styles.lockedBtnOpacity]}
+                >
+                  <Text style={[styles.miniPillText, activeSp && styles.miniPillTextActive]}>
+                    {formatSpeedLabel(sp)}{locked ? ' 🔒' : ''}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
 
           <StudioProgressSlider
             sliderTestID="speed-progress-slider"
@@ -3970,29 +5672,35 @@ export function TimelineEditorView({
             defaultFraction={0.25}
             styles={styles}
             onChangeFraction={frac =>
-              updateSegment(selectedSegment.segment_id, {
-                speed: fractionToSpeed(frac),
-              })
+              updateScopedSegments(
+                selectedSegment.segment_id,
+                { speed: fractionToSpeed(frac) },
+                'Speed',
+              )
             }
             onDec={() => {
               const cur = selectedSegment.speed || 1;
               const step = cur > 5 ? 1.0 : cur > 2 ? 0.5 : 0.25;
-              updateSegment(selectedSegment.segment_id, {
-                speed: Number(Math.max(0.25, cur - step).toFixed(2)),
-              });
+              updateScopedSegments(
+                selectedSegment.segment_id,
+                { speed: Number(Math.max(0.25, cur - step).toFixed(2)) },
+                'Speed',
+              );
             }}
             onInc={() => {
               const cur = selectedSegment.speed || 1;
               const step = cur >= 5 ? 1.0 : cur >= 2 ? 0.5 : 0.25;
-              updateSegment(selectedSegment.segment_id, {
-                speed: Number(Math.min(20.0, cur + step).toFixed(2)),
-              });
+              updateScopedSegments(
+                selectedSegment.segment_id,
+                { speed: Number(Math.min(20.0, cur + step).toFixed(2)) },
+                'Speed',
+              );
             }}
           />
         </View>
       )}
 
-      {/* TOOL 2B: INSHOT CANVAS (ASPECT RATIO + FIT/FILL + BLUR/COLOR BACKGROUND) */}
+      {/* TOOL 2B: CANVAS (ASPECT RATIO + FIT/FILL + BLUR/COLOR BACKGROUND) */}
       {activeTool === 'canvas' && (
         <View testID="canvas-studio-panel" style={styles.card}>
           <View style={styles.rowBetween}>
@@ -4023,9 +5731,11 @@ export function TimelineEditorView({
                 <Pressable
                   testID="canvas-fit-fill-btn"
                   onPress={() =>
-                    updateSegment(selectedSegment.segment_id, {
-                      crop_mode: (selectedSegment.crop_mode ?? 'fill') === 'fit' ? 'fill' : 'fit',
-                    })
+                    updateScopedSegments(
+                      selectedSegment.segment_id,
+                      { crop_mode: (selectedSegment.crop_mode ?? 'fill') === 'fit' ? 'fill' : 'fit' },
+                      'Fit/Fill',
+                    )
                   }
                   style={[styles.actionPill, (selectedSegment.crop_mode ?? 'fill') === 'fit' && styles.actionPillActive]}
                 >
@@ -4039,12 +5749,6 @@ export function TimelineEditorView({
                   </Text>
                 </Pressable>
               )}
-              <Pressable
-                onPress={() => setActiveTool(null)}
-                style={styles.closeDrawerBtn}
-              >
-                <StudioIcon name="close" size={14} color={theme.textSecondary} />
-              </Pressable>
             </View>
           </View>
 
@@ -4235,15 +5939,7 @@ export function TimelineEditorView({
       {/* TOOL 3: ANIMATE (32 FX + 5 CATEGORIES + DURATION + 16 TRANSITIONS) */}
       {activeTool === 'animate' && selectedSegment && (
         <View style={styles.card}>
-          <View style={styles.rowBetween}>
-            <Text style={styles.cardTitle}>Animation ({ANIMATION_PRESETS.length}) &amp; Transitions ({TRANSITION_OPTIONS.length})</Text>
-            <Pressable
-              onPress={() => setActiveTool(null)}
-              style={styles.closeDrawerBtn}
-            >
-              <StudioIcon name="close" size={14} color={theme.textSecondary} />
-            </Pressable>
-          </View>
+          <Text style={styles.cardTitle}>Animation ({ANIMATION_PRESETS.length}) &amp; Transitions ({TRANSITION_OPTIONS.length})</Text>
 
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
             {(['All', 'In', 'Out', 'Combo', 'Camera', 'FX'] as const).map(cat => (
@@ -4280,7 +5976,7 @@ export function TimelineEditorView({
                   key={an.id}
                   testID={`anim-opt-${an.id}`}
                   onPress={() => {
-                    updateSegment(selectedSegment.segment_id, { animation_in: an.id });
+                    updateScopedSegments(selectedSegment.segment_id, { animation_in: an.id }, an.label);
                     triggerLiveAnimation(an.id);
                   }}
                   style={[styles.visualThumbCard, active && styles.visualThumbCardActive]}
@@ -4310,7 +6006,7 @@ export function TimelineEditorView({
                 <Pressable
                   key={tr.id}
                   testID={`transition-opt-${tr.id}`}
-                  onPress={() => updateSegment(selectedSegment.segment_id, { transition_in: tr.id })}
+                  onPress={() => updateScopedSegments(selectedSegment.segment_id, { transition_in: tr.id }, tr.label)}
                   style={[styles.miniPill, active && styles.miniPillActive]}
                 >
                   <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
@@ -4323,8 +6019,7 @@ export function TimelineEditorView({
         </View>
       )}
 
-      {/* TOOL 4: 18 PRO LUT COLOR GRADES + CATEGORY TABS + INTENSITY */}
-      {/* TOOL 4: MERGED FILTERS & VISUAL EFFECTS (THIS CLIP OR APPLY ALL) */}
+      {/* TOOL 4: MERGED FILTERS & VISUAL EFFECTS STUDIO (USES UNIFIED ✓ / ✓✓ SCOPE) */}
       {activeTool === 'filter' && (
         <View style={styles.card}>
           <View style={styles.rowBetween}>
@@ -4332,21 +6027,26 @@ export function TimelineEditorView({
             <View style={styles.stageActions}>
               <Pressable
                 testID="filter-reset-btn"
-                onPress={() =>
+                onPress={() => {
+                  setFxIntensity(0.8);
+                  setFilterIntensity(1.0);
                   commitBlueprint({
                     ...blueprint,
                     profile: {
                       ...blueprint.profile,
                       color_lut: 'cutclip_crystal_rec709.cube',
                       video_fx: 'none',
+                      fx_intensity: 0.8,
+                      filter_intensity: 1.0,
                     },
                     timeline_segments: blueprint.timeline_segments.map(seg => ({
                       ...seg,
                       clip_filter: null,
                       clip_video_fx: null,
                     })),
-                  })
-                }
+                  });
+                  setEditActionHint('✓✓ Reset Filters & Effects');
+                }}
                 style={styles.actionPill}
               >
                 <Text style={styles.actionPillText}>Reset</Text>
@@ -4364,171 +6064,237 @@ export function TimelineEditorView({
                   {blueprint.profile.ai_sharpen ? 'Sharpen ON' : 'Sharpen OFF'}
                 </Text>
               </Pressable>
-              <Pressable
-                onPress={() => setActiveTool(null)}
-                style={styles.closeDrawerBtn}
-              >
-                <StudioIcon name="close" size={14} color={theme.textSecondary} />
-              </Pressable>
             </View>
           </View>
 
-          <View style={styles.inspectorRow}>
-            <Pressable
-              testID="filter-scope-clip"
-              onPress={() => setFilterScope('clip')}
-              style={[styles.miniPill, filterScope === 'clip' && styles.miniPillActive]}
-            >
-              <Text style={[styles.miniPillText, filterScope === 'clip' && styles.miniPillTextActive]}>
-                This Clip
-              </Text>
-            </Pressable>
-            <Pressable
-              testID="filter-scope-all"
-              onPress={() => setFilterScope('all')}
-              style={[styles.miniPill, filterScope === 'all' && styles.miniPillActive]}
-            >
-              <Text style={[styles.miniPillText, filterScope === 'all' && styles.miniPillTextActive]}>
-                All Clips
-              </Text>
-            </Pressable>
-            <Pressable
-              testID="filter-apply-all-btn"
-              onPress={() => {
-                const chosenLut = effectiveColorLut;
-                const chosenFx = effectiveVideoFx;
-                commitBlueprint({
-                  ...blueprint,
-                  profile: {
-                    ...blueprint.profile,
-                    color_lut: chosenLut,
-                    video_fx: chosenFx,
-                  },
-                  timeline_segments: blueprint.timeline_segments.map(seg => ({
-                    ...seg,
-                    clip_filter: chosenLut,
-                    clip_video_fx: chosenFx,
-                  })),
-                });
-              }}
-              style={styles.actionPill}
-            >
-              <Text style={styles.actionPillText}>Apply to All</Text>
-            </Pressable>
-          </View>
-
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-            {(['All', 'Cinema', 'Portrait', 'Vibrant', 'Moody', 'Retro', 'B&W'] as const).map(cat => (
-              <Pressable
-                key={cat}
-                onPress={() => setFilterCat(cat)}
-                style={[styles.miniPill, filterCat === cat && styles.miniPillActive]}
-              >
-                <Text style={[styles.miniPillText, filterCat === cat && styles.miniPillTextActive]}>{cat}</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
-            {COLOR_FILTERS.filter(f => filterCat === 'All' || f.cat === filterCat).map(flt => {
-              const active = effectiveColorLut === flt.id;
+          <View style={styles.textSubTabTrack}>
+            {(
+              [
+                { id: 'all', label: 'All Studio' },
+                { id: 'filters', label: `Filters (${COLOR_FILTERS.length})` },
+                { id: 'fx', label: `Visual FX (${VIDEO_FX_OPTIONS.length})` },
+              ] as const
+            ).map(vw => {
+              const active = filterFxView === vw.id;
               return (
                 <Pressable
-                  key={flt.id}
-                  testID={`filter-thumb-${flt.id}`}
-                  onPress={() => {
-                    if (filterScope === 'clip' && selectedSegment) {
-                      updateSegment(selectedSegment.segment_id, { clip_filter: flt.id });
-                    } else {
-                      commitBlueprint({
-                        ...blueprint,
-                        profile: { ...blueprint.profile, color_lut: flt.id },
-                        timeline_segments: blueprint.timeline_segments.map(s => ({
-                          ...s,
-                          clip_filter: flt.id,
-                        })),
-                      });
-                    }
-                  }}
-                  style={[styles.visualThumbCard, active && styles.visualThumbCardActive]}
+                  key={vw.id}
+                  testID={`filter-view-${vw.id}`}
+                  onPress={() => setFilterFxView(vw.id)}
+                  style={[styles.textSubTabBtn, active && styles.textSubTabBtnActive]}
                 >
-                  <View style={[styles.visualThumbBox, { borderColor: flt.swatch }]}>
-                    {sampleThumbUrl ? (
-                      <Image source={{ uri: sampleThumbUrl }} style={styles.visualThumbImg} />
-                    ) : (
-                      <View style={[StyleSheet.absoluteFill, { backgroundColor: `${flt.swatch}40` }]} />
-                    )}
-                    {flt.tint !== 'transparent' && (
-                      <View
-                        style={[
-                          StyleSheet.absoluteFill,
-                          { backgroundColor: flt.tint, opacity: filterIntensity },
-                        ]}
-                      />
-                    )}
-                  </View>
-                  <Text numberOfLines={1} style={[styles.thumbCardLabel, active && styles.thumbCardLabelActive]}>
-                    {flt.label}
-                  </Text>
-                  <Text numberOfLines={1} style={styles.thumbCardSub}>
-                    {flt.desc}
+                  <Text style={[styles.textSubTabText, active && styles.textSubTabTextActive]}>
+                    {vw.label}
                   </Text>
                 </Pressable>
               );
             })}
-          </ScrollView>
-
-          <StudioProgressSlider
-            sliderTestID="filter-strength-slider"
-            decTestID="filter-strength-dec"
-            incTestID="filter-strength-inc"
-            label="Intensity"
-            valueText={`${Math.round(filterIntensity * 100)}%`}
-            fraction={filterIntensity}
-            defaultFraction={1.0}
-            styles={styles}
-            onChangeFraction={frac => setFilterIntensity(Number(frac.toFixed(2)))}
-            onDec={() => setFilterIntensity(v => Number(Math.max(0, v - 0.1).toFixed(2)))}
-            onInc={() => setFilterIntensity(v => Number(Math.min(1, v + 0.1).toFixed(2)))}
-          />
-
-          <View style={styles.rowBetween}>
-            <Text style={styles.label}>Visual Effects ({VIDEO_FX_OPTIONS.length})</Text>
-            <Pressable onPress={() => setActiveTool('adjust')} style={styles.actionPill}>
-              <StudioIcon name="sliders" size={13} color={theme.primary} />
-              <Text style={styles.actionPillText}>Pro Adjust</Text>
-            </Pressable>
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
-            {VIDEO_FX_OPTIONS.map(fx => {
-              const active = effectiveVideoFx === fx.id;
-              return (
-                <Pressable
-                  key={fx.id}
-                  testID={`video-fx-${fx.id}`}
-                  onPress={() => {
-                    if (filterScope === 'clip' && selectedSegment) {
-                      updateSegment(selectedSegment.segment_id, { clip_video_fx: fx.id });
-                    } else {
-                      commitBlueprint({
-                        ...blueprint,
-                        profile: { ...blueprint.profile, video_fx: fx.id },
-                        timeline_segments: blueprint.timeline_segments.map(s => ({
-                          ...s,
-                          clip_video_fx: fx.id,
-                        })),
-                      });
-                    }
-                  }}
-                  style={[styles.effectCard, active && styles.effectCardActive]}
-                >
-                  <Text style={styles.effectBadge}>{fx.badge}</Text>
-                  <Text style={[styles.effectTitle, active && styles.miniPillTextActive]}>{fx.label}</Text>
-                  <Text style={styles.effectDesc}>{fx.desc}</Text>
+
+          {filterFxView !== 'fx' && (
+            <>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
+                {(['All', 'Cinema', 'Portrait', 'Vibrant', 'Moody', 'Retro', 'B&W'] as const).map(cat => (
+                  <Pressable
+                    key={cat}
+                    onPress={() => setFilterCat(cat)}
+                    style={[styles.miniPill, filterCat === cat && styles.miniPillActive]}
+                  >
+                    <Text style={[styles.miniPillText, filterCat === cat && styles.miniPillTextActive]}>{cat}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
+                {COLOR_FILTERS.filter(f => filterCat === 'All' || f.cat === filterCat).map((flt, fIdx) => {
+                  const active = effectiveColorLut === flt.id;
+                  const globalIdx = COLOR_FILTERS.findIndex(x => x.id === flt.id);
+                  const locked = (globalIdx >= 0 ? globalIdx : fIdx) >= 12 && !hasPlanAccess(planId, 'all_filters');
+                  return (
+                    <Pressable
+                      key={flt.id}
+                      testID={`filter-thumb-${flt.id}`}
+                      onPress={() => {
+                        if (locked) {
+                          onRequestUpgrade?.('all_filters', `${flt.label} LUT`);
+                          return;
+                        }
+                        if (applyScope === 'clip' && selectedSegment) {
+                          updateScopedSegments(selectedSegment.segment_id, { clip_filter: flt.id }, flt.label);
+                        } else {
+                          commitBlueprint({
+                            ...blueprint,
+                            profile: { ...blueprint.profile, color_lut: flt.id },
+                            timeline_segments: blueprint.timeline_segments.map(s => ({
+                              ...s,
+                              clip_filter: flt.id,
+                            })),
+                          });
+                          setEditActionHint(`✓✓ ${flt.label} filter applied to all clips`);
+                        }
+                      }}
+                      style={[styles.visualThumbCard, active && styles.visualThumbCardActive, locked && styles.lockedBtnOpacity]}
+                    >
+                      <View style={[styles.visualThumbBox, { borderColor: flt.swatch }]}>
+                        {sampleThumbUrl ? (
+                          <Image source={{ uri: sampleThumbUrl }} style={styles.visualThumbImg} />
+                        ) : (
+                          <View style={[StyleSheet.absoluteFill, { backgroundColor: `${flt.swatch}40` }]} />
+                        )}
+                        {flt.tint !== 'transparent' && (
+                          <View
+                            style={[
+                              StyleSheet.absoluteFill,
+                              { backgroundColor: flt.tint, opacity: filterIntensity },
+                            ]}
+                          />
+                        )}
+                        {locked && (
+                          <View style={styles.lockOverlayPill}>
+                            <Text style={styles.lockOverlayText}>CREATOR</Text>
+                          </View>
+                        )}
+                      </View>
+                      <Text numberOfLines={1} style={[styles.thumbCardLabel, active && styles.thumbCardLabelActive]}>
+                        {flt.label}
+                      </Text>
+                      <Text numberOfLines={1} style={styles.thumbCardSub}>
+                        {flt.desc}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+
+              <StudioProgressSlider
+                sliderTestID="filter-strength-slider"
+                decTestID="filter-strength-dec"
+                incTestID="filter-strength-inc"
+                label="Filter Mix"
+                valueText={`${Math.round(filterIntensity * 100)}%`}
+                fraction={filterIntensity}
+                defaultFraction={1.0}
+                styles={styles}
+                onChangeFraction={frac => setFilterIntensity(Number(frac.toFixed(2)))}
+                onDec={() => setFilterIntensity(v => Number(Math.max(0, v - 0.1).toFixed(2)))}
+                onInc={() => setFilterIntensity(v => Number(Math.min(1, v + 0.1).toFixed(2)))}
+              />
+            </>
+          )}
+
+          {filterFxView !== 'filters' && (
+            <>
+              <View style={styles.rowBetween}>
+                <Text style={styles.label}>Visual Effects Studio ({VIDEO_FX_OPTIONS.length})</Text>
+                <Pressable onPress={() => setActiveTool('adjust')} style={styles.actionPill}>
+                  <StudioIcon name="sliders" size={13} color={theme.primary} />
+                  <Text style={styles.actionPillText}>Pro Adjust</Text>
                 </Pressable>
-              );
-            })}
-          </ScrollView>
+              </View>
+
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
+                {VIDEO_FX_CATEGORIES.map(fxCat => (
+                  <Pressable
+                    key={fxCat}
+                    testID={`video-fx-cat-${fxCat.toLowerCase()}`}
+                    onPress={() => setVideoFxCat(fxCat)}
+                    style={[styles.miniPill, videoFxCat === fxCat && styles.miniPillActive]}
+                  >
+                    <Text style={[styles.miniPillText, videoFxCat === fxCat && styles.miniPillTextActive]}>
+                      {fxCat}
+                    </Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
+                {VIDEO_FX_OPTIONS.filter(
+                  fx => videoFxCat === 'All' || fx.id === 'none' || fx.category === videoFxCat,
+                ).map(fx => {
+                  const active = effectiveVideoFx === fx.id;
+                  const locked = fx.id !== 'none' && !hasPlanAccess(planId, 'visual_fx');
+                  return (
+                    <Pressable
+                      key={fx.id}
+                      testID={`video-fx-${fx.id}`}
+                      onPress={() => {
+                        if (locked) {
+                          onRequestUpgrade?.('visual_fx', `${fx.label} Visual Effect`);
+                          return;
+                        }
+                        if (applyScope === 'clip' && selectedSegment) {
+                          updateScopedSegments(selectedSegment.segment_id, { clip_video_fx: fx.id }, fx.label);
+                        } else {
+                          commitBlueprint({
+                            ...blueprint,
+                            profile: { ...blueprint.profile, video_fx: fx.id, fx_intensity: fxIntensity },
+                            timeline_segments: blueprint.timeline_segments.map(s => ({
+                              ...s,
+                              clip_video_fx: fx.id,
+                            })),
+                          });
+                          setEditActionHint(`✓✓ ${fx.label} FX applied to all clips`);
+                        }
+                      }}
+                      style={[
+                        styles.effectCard,
+                        { borderColor: active ? theme.primary : `${fx.accent}55` },
+                        active && styles.effectCardActive,
+                        locked && styles.lockedBtnOpacity,
+                      ]}
+                    >
+                      <View style={[styles.effectIconHalo, { backgroundColor: `${fx.accent}22`, borderColor: `${fx.accent}66` }]}>
+                        <Text style={styles.effectBadge}>{fx.badge}</Text>
+                      </View>
+                      <Text numberOfLines={1} style={[styles.effectTitle, active && styles.miniPillTextActive]}>
+                        {fx.label}{locked ? ' 🔒' : ''}
+                      </Text>
+                      <Text numberOfLines={1} style={styles.effectDesc}>
+                        {locked ? 'CREATOR' : fx.desc}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+
+              {effectiveVideoFx !== 'none' && (
+                <StudioProgressSlider
+                  sliderTestID="fx-intensity-slider"
+                  decTestID="fx-intensity-dec"
+                  incTestID="fx-intensity-inc"
+                  label="FX Strength"
+                  valueText={`${Math.round(fxIntensity * 100)}%`}
+                  fraction={fxIntensity}
+                  defaultFraction={0.8}
+                  styles={styles}
+                  onChangeFraction={frac => {
+                    const nextV = Number(Math.max(0.15, Math.min(1.0, frac)).toFixed(2));
+                    setFxIntensity(nextV);
+                    commitBlueprint({
+                      ...blueprint,
+                      profile: { ...blueprint.profile, fx_intensity: nextV },
+                    });
+                  }}
+                  onDec={() => {
+                    const nextV = Number(Math.max(0.15, fxIntensity - 0.1).toFixed(2));
+                    setFxIntensity(nextV);
+                    commitBlueprint({
+                      ...blueprint,
+                      profile: { ...blueprint.profile, fx_intensity: nextV },
+                    });
+                  }}
+                  onInc={() => {
+                    const nextV = Number(Math.min(1.0, fxIntensity + 0.1).toFixed(2));
+                    setFxIntensity(nextV);
+                    commitBlueprint({
+                      ...blueprint,
+                      profile: { ...blueprint.profile, fx_intensity: nextV },
+                    });
+                  }}
+                />
+              )}
+            </>
+          )}
         </View>
       )}
 
@@ -4538,6 +6304,22 @@ export function TimelineEditorView({
           <View style={styles.rowBetween}>
             <Text style={styles.cardTitle}>Pro Color Adjust</Text>
             <View style={styles.stageActions}>
+              <Pressable
+                testID="adjust-auto-enhance-btn"
+                onPress={() => {
+                  if (!hasPlanAccess(planId, 'ai_auto_master')) {
+                    onRequestUpgrade?.('ai_auto_master', 'AI Auto Master');
+                    return;
+                  }
+                  handleSmartAutoMaster();
+                }}
+                style={[styles.actionPill, styles.actionPillActive]}
+              >
+                <StudioIcon name="sparkles" size={12} color={theme.onPrimary} />
+                <Text style={[styles.actionPillText, styles.actionPillTextActive]}>
+                  Auto Master{!hasPlanAccess(planId, 'ai_auto_master') ? ' 🔒' : ''}
+                </Text>
+              </Pressable>
               <Pressable
                 onPress={() =>
                   commitBlueprint({
@@ -4558,14 +6340,35 @@ export function TimelineEditorView({
               >
                 <Text style={styles.actionPillText}>Reset</Text>
               </Pressable>
-              <Pressable
-                onPress={() => setActiveTool(null)}
-                style={styles.closeDrawerBtn}
-              >
-                <StudioIcon name="close" size={14} color={theme.textSecondary} />
-              </Pressable>
             </View>
           </View>
+
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
+            {ADJUST_LOOK_PRESETS.map(preset => (
+              <Pressable
+                key={preset.id}
+                testID={`adjust-preset-${preset.id}`}
+                onPress={() =>
+                  commitBlueprint({
+                    ...blueprint,
+                    profile: {
+                      ...blueprint.profile,
+                      brightness: preset.brightness,
+                      contrast: preset.contrast,
+                      saturation: preset.saturation,
+                      warmth: preset.warmth,
+                      vignette: preset.vignette,
+                      highlights: preset.highlights,
+                      fade_matte: preset.fade_matte,
+                    },
+                  })
+                }
+                style={styles.miniPill}
+              >
+                <Text style={styles.miniPillText}>{preset.label}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
 
           <StudioProgressSlider
             sliderTestID="adj-brightness-slider"
@@ -4766,138 +6569,135 @@ export function TimelineEditorView({
         </View>
       )}
 
-      {/* TOOL 5: INSHOT CROP FRAME RATIO, ZOOM PROGRESS BAR & ICON TRANSFORM */}
+      {/* TOOL 5: CROP FRAME RATIO, ZOOM & FRAME SIZE (NO DUPLICATE ROTATE) */}
       {activeTool === 'transform' && selectedSegment && (
         <View style={styles.card}>
-          <View style={styles.rowBetween}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-              {CROP_MODES.map(cm => {
-                const active = (selectedSegment.crop_mode ?? 'fill') === cm.id;
-                return (
-                  <Pressable
-                    key={cm.id}
-                    testID={`crop-mode-${cm.id}`}
-                    onPress={() => updateSegment(selectedSegment.segment_id, { crop_mode: cm.id })}
-                    style={[styles.miniPill, active && styles.miniPillActive]}
-                  >
-                    <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
-                      {cm.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-            <Pressable
-              onPress={() => setActiveTool(null)}
-              style={styles.closeDrawerBtn}
-            >
-              <StudioIcon name="close" size={14} color={theme.textSecondary} />
-            </Pressable>
-          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
+            {CROP_MODES.map(cm => {
+              const active = (selectedSegment.crop_mode ?? 'fill') === cm.id;
+              return (
+                <Pressable
+                  key={cm.id}
+                  testID={`crop-mode-${cm.id}`}
+                  onPress={() => updateScopedSegments(selectedSegment.segment_id, { crop_mode: cm.id }, `Crop ${cm.label}`)}
+                  style={[styles.miniPill, active && styles.miniPillActive]}
+                >
+                  <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
+                    {cm.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
 
           {/* Zoom Progress Bar Slider (1.0x – 3.0x) */}
           <StudioProgressSlider
             sliderTestID="crop-zoom-slider"
             decTestID="crop-zoom-dec"
             incTestID="crop-zoom-inc"
+            label="Zoom"
             valueText={`${segZoom.toFixed(1)}x`}
-            fraction={(segZoom - 1.0) / 2.0}
+            fraction={(segCropZoomBase - 1.0) / 2.0}
             defaultFraction={0}
             styles={styles}
             onChangeFraction={frac => {
               const nextScale = Number((1.0 + frac * 2.0).toFixed(2));
-              updateSegment(selectedSegment.segment_id, {
+              updateScopedSegments(selectedSegment.segment_id, {
                 zoom_keyframes: [{ at_sec: 0, scale: nextScale, easing: 'punch' }],
-              });
+              }, 'Zoom');
             }}
             onDec={() =>
-              updateSegment(selectedSegment.segment_id, {
-                zoom_keyframes: [{ at_sec: 0, scale: Number(Math.max(1.0, segZoom - 0.15).toFixed(2)), easing: 'punch' }],
-              })
+              updateScopedSegments(selectedSegment.segment_id, {
+                zoom_keyframes: [{ at_sec: 0, scale: Number(Math.max(1.0, segCropZoomBase - 0.15).toFixed(2)), easing: 'punch' }],
+              }, 'Zoom')
             }
             onInc={() =>
-              updateSegment(selectedSegment.segment_id, {
-                zoom_keyframes: [{ at_sec: 0, scale: Number(Math.min(3.0, segZoom + 0.15).toFixed(2)), easing: 'punch' }],
-              })
+              updateScopedSegments(selectedSegment.segment_id, {
+                zoom_keyframes: [{ at_sec: 0, scale: Number(Math.min(3.0, segCropZoomBase + 0.15).toFixed(2)), easing: 'punch' }],
+              }, 'Zoom')
             }
           />
 
-          {/* Pure Standard Transform Icons (No Label Clutter) */}
+          <Text style={styles.label}>Camera Keyframe Motion</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
+            {(
+              [
+                { id: 'static', label: 'Static 1x', kfs: [{ at_sec: 0, scale: 1.0, easing: 'none' }] },
+                { id: 'push', label: 'Push In → 1.3x', kfs: [{ at_sec: 0, scale: 1.0, easing: 'smooth' }, { at_sec: Math.max(0.5, Number((selectedSegment.timeline_end_sec - selectedSegment.timeline_start_sec).toFixed(2))), scale: 1.3, easing: 'smooth' }] },
+                { id: 'pull', label: 'Pull Out ← 1.3x', kfs: [{ at_sec: 0, scale: 1.3, easing: 'smooth' }, { at_sec: Math.max(0.5, Number((selectedSegment.timeline_end_sec - selectedSegment.timeline_start_sec).toFixed(2))), scale: 1.0, easing: 'smooth' }] },
+                { id: 'crash', label: 'Crash 1.45x', kfs: [{ at_sec: 0, scale: 1.0, easing: 'punch' }, { at_sec: Math.max(0.5, Number((selectedSegment.timeline_end_sec - selectedSegment.timeline_start_sec).toFixed(2))), scale: 1.45, easing: 'punch' }] },
+              ] as const
+            ).map(kfPreset => {
+              const curKfs = selectedSegment.zoom_keyframes ?? [];
+              const firstS = curKfs[0]?.scale ?? 1;
+              const lastS = curKfs[curKfs.length - 1]?.scale ?? firstS;
+              const isActive =
+                (kfPreset.id === 'static' && curKfs.length <= 1 && Math.abs(firstS - 1.0) < 0.05) ||
+                (kfPreset.id === 'push' && curKfs.length >= 2 && lastS > firstS && lastS <= 1.35) ||
+                (kfPreset.id === 'pull' && curKfs.length >= 2 && lastS < firstS) ||
+                (kfPreset.id === 'crash' && curKfs.length >= 2 && lastS >= 1.4);
+              return (
+                <Pressable
+                  key={kfPreset.id}
+                  testID={`crop-kf-${kfPreset.id}`}
+                  onPress={() => {
+                    if (kfPreset.id !== 'static' && !hasPlanAccess(planId, 'camera_keyframes')) {
+                      onRequestUpgrade?.('camera_keyframes', kfPreset.label);
+                      return;
+                    }
+                    updateScopedSegments(
+                      selectedSegment.segment_id,
+                      { zoom_keyframes: [...kfPreset.kfs] },
+                      kfPreset.label,
+                    );
+                  }}
+                  style={[
+                    styles.miniPill,
+                    isActive && styles.miniPillActive,
+                    kfPreset.id !== 'static' && !hasPlanAccess(planId, 'camera_keyframes') && styles.lockedBtnOpacity,
+                  ]}
+                >
+                  <Text style={[styles.miniPillText, isActive && styles.miniPillTextActive]}>
+                    {kfPreset.label}{kfPreset.id !== 'static' && !hasPlanAccess(planId, 'camera_keyframes') ? ' 🔒' : ''}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
           <View style={styles.iconActionStrip}>
-            <Pressable
-              testID="rotate-ccw-btn"
-              accessibilityLabel="Rotate counter-clockwise"
-              onPress={() =>
-                updateSegment(selectedSegment.segment_id, {
-                  rotation_deg: ((selectedSegment.rotation_deg ?? 0) + 270) % 360,
-                })
-              }
-              style={styles.iconActionBtn}
-            >
-              <StudioIcon name="rotateCcw" size={16} color={theme.primary} />
-            </Pressable>
-            <Pressable
-              testID="rotate-cw-btn"
-              accessibilityLabel="Rotate clockwise"
-              onPress={() =>
-                updateSegment(selectedSegment.segment_id, {
-                  rotation_deg: ((selectedSegment.rotation_deg ?? 0) + 90) % 360,
-                })
-              }
-              style={styles.iconActionBtn}
-            >
-              <StudioIcon name="rotateCw" size={16} color={theme.primary} />
-            </Pressable>
-            <Pressable
-              accessibilityLabel="Flip horizontal"
-              onPress={() => updateSegment(selectedSegment.segment_id, { flip_h: !selectedSegment.flip_h })}
-              style={[styles.iconActionBtn, selectedSegment.flip_h && styles.iconActionBtnActive]}
-            >
-              <StudioIcon
-                name="flipH"
-                size={16}
-                color={selectedSegment.flip_h ? theme.onPrimary : theme.primary}
-              />
-            </Pressable>
-            <Pressable
-              accessibilityLabel="Flip vertical"
-              onPress={() => updateSegment(selectedSegment.segment_id, { flip_v: !selectedSegment.flip_v })}
-              style={[styles.iconActionBtn, selectedSegment.flip_v && styles.iconActionBtnActive]}
-            >
-              <StudioIcon
-                name="flipV"
-                size={16}
-                color={selectedSegment.flip_v ? theme.onPrimary : theme.primary}
-              />
-            </Pressable>
             <Pressable
               testID="crop-minimize-btn"
               accessibilityLabel="Minimize crop frame"
               onPress={() =>
-                updateSegment(selectedSegment.segment_id, {
+                updateScopedSegments(selectedSegment.segment_id, {
                   zoom_keyframes: [{ at_sec: 0, scale: Number(Math.min(3.0, segZoom + 0.35).toFixed(2)), easing: 'punch' }],
-                })
+                }, 'Tighten Crop')
               }
-              style={styles.iconActionBtn}
+              style={styles.clipActionTile}
             >
               <StudioIcon name="minimize" size={16} color={theme.primary} />
+              <Text style={styles.clipActionLabel}>Zoom In</Text>
             </Pressable>
             <Pressable
               testID="crop-maximize-btn"
               accessibilityLabel="Maximize crop frame"
               onPress={() =>
-                updateSegment(selectedSegment.segment_id, {
+                updateScopedSegments(selectedSegment.segment_id, {
                   crop_focal_point: { x: 0.5, y: 0.5 },
                   zoom_keyframes: [{ at_sec: 0, scale: 1.0, easing: 'punch' }],
-                })
+                }, 'Full Frame')
               }
-              style={[styles.iconActionBtn, segZoom <= 1.02 && styles.iconActionBtnActive]}
+              style={[styles.clipActionTile, segZoom <= 1.02 && styles.iconActionBtnActive]}
             >
               <StudioIcon
                 name="maximize"
                 size={16}
                 color={segZoom <= 1.02 ? theme.onPrimary : theme.primary}
               />
+              <Text style={[styles.clipActionLabel, segZoom <= 1.02 && styles.clipActionLabelActive]}>
+                Full 1x
+              </Text>
             </Pressable>
           </View>
         </View>
@@ -4906,98 +6706,106 @@ export function TimelineEditorView({
       {/* TOOL 5A: DEDICATED ROTATE & STRAIGHTEN TOOL */}
       {activeTool === 'rotate' && selectedSegment && (
         <View testID="rotate-studio-panel" style={styles.card}>
-          <View style={styles.rowBetween}>
-            <Text style={styles.cardTitle}>
-              Rotate &amp; Straighten ({((selectedSegment.rotation_deg ?? 0) + (selectedSegment.fine_rotate_deg ?? 0)).toFixed(0)}°)
-            </Text>
-            <Pressable onPress={() => setActiveTool(null)} style={styles.closeDrawerBtn}>
-              <StudioIcon name="close" size={14} color={theme.textSecondary} />
-            </Pressable>
-          </View>
+          <Text style={styles.cardTitle}>
+            Rotate &amp; Straighten ({((selectedSegment.rotation_deg ?? 0) + (selectedSegment.fine_rotate_deg ?? 0)).toFixed(0)}°)
+          </Text>
           <View style={styles.iconActionStrip}>
             <Pressable
               testID="rotate-tool-ccw-btn"
               accessibilityLabel="Rotate 90 left"
               onPress={() =>
-                updateSegment(selectedSegment.segment_id, {
+                updateScopedSegments(selectedSegment.segment_id, {
                   rotation_deg: ((selectedSegment.rotation_deg ?? 0) + 270) % 360,
-                })
+                }, 'Rotate -90°')
               }
-              style={styles.iconActionBtn}
+              style={styles.clipActionTile}
             >
               <StudioIcon name="rotateCcw" size={16} color={theme.primary} />
+              <Text style={styles.clipActionLabel}>-90°</Text>
             </Pressable>
             <Pressable
               testID="rotate-tool-cw-btn"
               accessibilityLabel="Rotate 90 right"
               onPress={() =>
-                updateSegment(selectedSegment.segment_id, {
+                updateScopedSegments(selectedSegment.segment_id, {
                   rotation_deg: ((selectedSegment.rotation_deg ?? 0) + 90) % 360,
-                })
+                }, 'Rotate +90°')
               }
-              style={styles.iconActionBtn}
+              style={styles.clipActionTile}
             >
               <StudioIcon name="rotateCw" size={16} color={theme.primary} />
+              <Text style={styles.clipActionLabel}>+90°</Text>
             </Pressable>
             <Pressable
               testID="rotate-tool-180-btn"
               onPress={() =>
-                updateSegment(selectedSegment.segment_id, {
+                updateScopedSegments(selectedSegment.segment_id, {
                   rotation_deg: ((selectedSegment.rotation_deg ?? 0) + 180) % 360,
-                })
+                }, 'Rotate 180°')
               }
-              style={styles.miniPill}
+              style={styles.clipActionTile}
             >
               <Text style={styles.miniPillText}>180°</Text>
+              <Text style={styles.clipActionLabel}>Invert</Text>
             </Pressable>
             <Pressable
               testID="rotate-tool-fliph-btn"
-              onPress={() => updateSegment(selectedSegment.segment_id, { flip_h: !selectedSegment.flip_h })}
-              style={[styles.iconActionBtn, selectedSegment.flip_h && styles.iconActionBtnActive]}
+              onPress={() =>
+                updateScopedSegments(selectedSegment.segment_id, { flip_h: !selectedSegment.flip_h }, 'Flip H')
+              }
+              style={[styles.clipActionTile, selectedSegment.flip_h && styles.iconActionBtnActive]}
             >
               <StudioIcon name="flipH" size={16} color={selectedSegment.flip_h ? theme.onPrimary : theme.primary} />
+              <Text style={[styles.clipActionLabel, selectedSegment.flip_h && styles.clipActionLabelActive]}>
+                Flip H
+              </Text>
             </Pressable>
             <Pressable
               testID="rotate-tool-flipv-btn"
-              onPress={() => updateSegment(selectedSegment.segment_id, { flip_v: !selectedSegment.flip_v })}
-              style={[styles.iconActionBtn, selectedSegment.flip_v && styles.iconActionBtnActive]}
+              onPress={() =>
+                updateScopedSegments(selectedSegment.segment_id, { flip_v: !selectedSegment.flip_v }, 'Flip V')
+              }
+              style={[styles.clipActionTile, selectedSegment.flip_v && styles.iconActionBtnActive]}
             >
               <StudioIcon name="flipV" size={16} color={selectedSegment.flip_v ? theme.onPrimary : theme.primary} />
+              <Text style={[styles.clipActionLabel, selectedSegment.flip_v && styles.clipActionLabelActive]}>
+                Flip V
+              </Text>
             </Pressable>
             <Pressable
               testID="rotate-tool-reset-btn"
               onPress={() =>
-                updateSegment(selectedSegment.segment_id, {
+                updateScopedSegments(selectedSegment.segment_id, {
                   rotation_deg: 0,
                   fine_rotate_deg: 0,
                   flip_h: false,
                   flip_v: false,
-                })
+                }, 'Reset 0°')
               }
-              style={styles.miniPill}
+              style={styles.clipActionTile}
             >
-              <Text style={styles.miniPillText}>Reset 0°</Text>
+              <StudioIcon name="refresh" size={15} color={theme.textSecondary} />
+              <Text style={styles.clipActionLabel}>Reset</Text>
             </Pressable>
-            {blueprint.timeline_segments.length > 1 && (
-              <Pressable
-                testID="rotate-apply-all-btn"
-                onPress={() =>
-                  commitBlueprint({
-                    ...blueprint,
-                    timeline_segments: blueprint.timeline_segments.map(seg => ({
-                      ...seg,
-                      rotation_deg: selectedSegment.rotation_deg ?? 0,
-                      fine_rotate_deg: selectedSegment.fine_rotate_deg ?? 0,
-                      flip_h: selectedSegment.flip_h ?? false,
-                      flip_v: selectedSegment.flip_v ?? false,
-                    })),
-                  })
-                }
-                style={styles.actionPill}
-              >
-                <Text style={styles.actionPillText}>Apply All</Text>
-              </Pressable>
-            )}
+          </View>
+          <View style={styles.inspectorRow}>
+            {[-15, -5, 0, 5, 15].map(deg => {
+              const activeDeg = Math.abs((selectedSegment.fine_rotate_deg ?? 0) - deg) < 0.6;
+              return (
+                <Pressable
+                  key={`tilt_${deg}`}
+                  testID={`rotate-tilt-${deg}`}
+                  onPress={() =>
+                    updateScopedSegments(selectedSegment.segment_id, { fine_rotate_deg: deg }, `${deg}°`)
+                  }
+                  style={[styles.miniPill, activeDeg && styles.miniPillActive]}
+                >
+                  <Text style={[styles.miniPillText, activeDeg && styles.miniPillTextActive]}>
+                    {deg > 0 ? `+${deg}°` : `${deg}°`}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
           <StudioProgressSlider
             sliderTestID="rotate-angle-slider"
@@ -5009,19 +6817,19 @@ export function TimelineEditorView({
             defaultFraction={0.5}
             styles={styles}
             onChangeFraction={f =>
-              updateSegment(selectedSegment.segment_id, {
+              updateScopedSegments(selectedSegment.segment_id, {
                 fine_rotate_deg: Number((-45 + f * 90).toFixed(1)),
-              })
+              }, 'Tilt')
             }
             onDec={() =>
-              updateSegment(selectedSegment.segment_id, {
+              updateScopedSegments(selectedSegment.segment_id, {
                 fine_rotate_deg: Number(Math.max(-45, (selectedSegment.fine_rotate_deg ?? 0) - 5).toFixed(1)),
-              })
+              }, 'Tilt')
             }
             onInc={() =>
-              updateSegment(selectedSegment.segment_id, {
+              updateScopedSegments(selectedSegment.segment_id, {
                 fine_rotate_deg: Number(Math.min(45, (selectedSegment.fine_rotate_deg ?? 0) + 5).toFixed(1)),
-              })
+              }, 'Tilt')
             }
           />
         </View>
@@ -5036,9 +6844,9 @@ export function TimelineEditorView({
               <Pressable
                 testID="mask-invert-btn"
                 onPress={() =>
-                  updateSegment(selectedSegment.segment_id, {
+                  updateScopedSegments(selectedSegment.segment_id, {
                     mask_invert: !selectedSegment.mask_invert,
-                  })
+                  }, 'Mask Invert')
                 }
                 style={[styles.actionPill, selectedSegment.mask_invert && styles.actionPillActive]}
               >
@@ -5052,23 +6860,34 @@ export function TimelineEditorView({
                 </Text>
               </Pressable>
               <Pressable
+                testID="mask-center-btn"
+                onPress={() =>
+                  updateScopedSegments(selectedSegment.segment_id, {
+                    mask_x_pct: 50,
+                    mask_y_pct: 50,
+                    mask_rotation_deg: 0,
+                  }, 'Center Mask')
+                }
+                style={styles.miniPill}
+              >
+                <Text style={styles.miniPillText}>Center</Text>
+              </Pressable>
+              <Pressable
                 testID="mask-reset-btn"
                 onPress={() =>
-                  updateSegment(selectedSegment.segment_id, {
+                  updateScopedSegments(selectedSegment.segment_id, {
                     mask_shape: 'none',
                     mask_scale: 1.0,
                     mask_invert: false,
                     mask_feather: 0,
                     mask_x_pct: 50,
                     mask_y_pct: 50,
-                  })
+                    mask_rotation_deg: 0,
+                  }, 'Reset Mask')
                 }
                 style={styles.miniPill}
               >
                 <Text style={styles.miniPillText}>Reset</Text>
-              </Pressable>
-              <Pressable onPress={() => setActiveTool(null)} style={styles.closeDrawerBtn}>
-                <StudioIcon name="close" size={14} color={theme.textSecondary} />
               </Pressable>
             </View>
           </View>
@@ -5079,7 +6898,7 @@ export function TimelineEditorView({
                 <Pressable
                   key={mk.id}
                   testID={`clip-mask-${mk.id}`}
-                  onPress={() => updateSegment(selectedSegment.segment_id, { mask_shape: mk.id })}
+                  onPress={() => updateScopedSegments(selectedSegment.segment_id, { mask_shape: mk.id }, `Mask ${mk.label}`)}
                   style={[styles.miniPill, active && styles.miniPillActive]}
                 >
                   <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
@@ -5090,9 +6909,38 @@ export function TimelineEditorView({
             })}
           </ScrollView>
           {(selectedSegment.mask_shape ?? 'none') !== 'none' && (
-            <Text style={styles.helperNote}>
-              Drag mask cutout on stage to reposition · Invert flips inside/outside
-            </Text>
+            <>
+              <View style={styles.inspectorRow}>
+                {[
+                  { label: 'Sharp 0px', feather: 0 },
+                  { label: 'Smooth 8px', feather: 8 },
+                  { label: 'Halo 18px', feather: 18 },
+                ].map(fp => {
+                  const activeF = Math.abs((selectedSegment.mask_feather ?? 0) - fp.feather) <= 1.5;
+                  return (
+                    <Pressable
+                      key={fp.label}
+                      testID={`mask-feather-preset-${fp.feather}`}
+                      onPress={() =>
+                        updateScopedSegments(
+                          selectedSegment.segment_id,
+                          { mask_feather: fp.feather },
+                          fp.label,
+                        )
+                      }
+                      style={[styles.miniPill, activeF && styles.miniPillActive]}
+                    >
+                      <Text style={[styles.miniPillText, activeF && styles.miniPillTextActive]}>
+                        {fp.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <Text style={styles.helperNote}>
+                Drag cutout to move · Drag ⤡ handle on video to resize · Rotate angle below
+              </Text>
+            </>
           )}
           <StudioProgressSlider
             sliderTestID="mask-scale-slider"
@@ -5104,19 +6952,44 @@ export function TimelineEditorView({
             defaultFraction={1.0}
             styles={styles}
             onChangeFraction={f =>
-              updateSegment(selectedSegment.segment_id, {
+              updateScopedSegments(selectedSegment.segment_id, {
                 mask_scale: Number(Math.max(0.2, Math.min(1.0, 0.2 + f * 0.8)).toFixed(2)),
-              })
+              }, 'Mask Scale')
             }
             onDec={() =>
-              updateSegment(selectedSegment.segment_id, {
+              updateScopedSegments(selectedSegment.segment_id, {
                 mask_scale: Number(Math.max(0.2, (selectedSegment.mask_scale ?? 1.0) - 0.15).toFixed(2)),
-              })
+              }, 'Mask Scale')
             }
             onInc={() =>
-              updateSegment(selectedSegment.segment_id, {
+              updateScopedSegments(selectedSegment.segment_id, {
                 mask_scale: Number(Math.min(1.0, (selectedSegment.mask_scale ?? 1.0) + 0.15).toFixed(2)),
-              })
+              }, 'Mask Scale')
+            }
+          />
+          <StudioProgressSlider
+            sliderTestID="mask-rotate-slider"
+            decTestID="mask-rotate-dec"
+            incTestID="mask-rotate-inc"
+            label="Angle"
+            valueText={`${(selectedSegment.mask_rotation_deg ?? 0) >= 0 ? '+' : ''}${Math.round(selectedSegment.mask_rotation_deg ?? 0)}°`}
+            fraction={((selectedSegment.mask_rotation_deg ?? 0) + 45) / 90}
+            defaultFraction={0.5}
+            styles={styles}
+            onChangeFraction={f =>
+              updateScopedSegments(selectedSegment.segment_id, {
+                mask_rotation_deg: Number((-45 + f * 90).toFixed(0)),
+              }, 'Mask Angle')
+            }
+            onDec={() =>
+              updateScopedSegments(selectedSegment.segment_id, {
+                mask_rotation_deg: Math.max(-45, (selectedSegment.mask_rotation_deg ?? 0) - 5),
+              }, 'Mask Angle')
+            }
+            onInc={() =>
+              updateScopedSegments(selectedSegment.segment_id, {
+                mask_rotation_deg: Math.min(45, (selectedSegment.mask_rotation_deg ?? 0) + 5),
+              }, 'Mask Angle')
             }
           />
           <StudioProgressSlider
@@ -5129,19 +7002,19 @@ export function TimelineEditorView({
             defaultFraction={0}
             styles={styles}
             onChangeFraction={f =>
-              updateSegment(selectedSegment.segment_id, {
+              updateScopedSegments(selectedSegment.segment_id, {
                 mask_feather: Number(Math.max(0, Math.min(20, f * 20)).toFixed(1)),
-              })
+              }, 'Soft Edge')
             }
             onDec={() =>
-              updateSegment(selectedSegment.segment_id, {
+              updateScopedSegments(selectedSegment.segment_id, {
                 mask_feather: Number(Math.max(0, (selectedSegment.mask_feather ?? 0) - 4).toFixed(1)),
-              })
+              }, 'Soft Edge')
             }
             onInc={() =>
-              updateSegment(selectedSegment.segment_id, {
+              updateScopedSegments(selectedSegment.segment_id, {
                 mask_feather: Number(Math.min(20, (selectedSegment.mask_feather ?? 0) + 4).toFixed(1)),
-              })
+              }, 'Soft Edge')
             }
           />
           <StudioProgressSlider
@@ -5154,19 +7027,19 @@ export function TimelineEditorView({
             defaultFraction={1.0}
             styles={styles}
             onChangeFraction={f =>
-              updateSegment(selectedSegment.segment_id, {
+              updateScopedSegments(selectedSegment.segment_id, {
                 opacity: Number(Math.max(0.1, Math.min(1.0, 0.1 + f * 0.9)).toFixed(2)),
-              })
+              }, 'Opacity')
             }
             onDec={() =>
-              updateSegment(selectedSegment.segment_id, {
+              updateScopedSegments(selectedSegment.segment_id, {
                 opacity: Number(Math.max(0.1, (selectedSegment.opacity ?? 1.0) - 0.15).toFixed(2)),
-              })
+              }, 'Opacity')
             }
             onInc={() =>
-              updateSegment(selectedSegment.segment_id, {
+              updateScopedSegments(selectedSegment.segment_id, {
                 opacity: Number(Math.min(1.0, (selectedSegment.opacity ?? 1.0) + 0.15).toFixed(2)),
-              })
+              }, 'Opacity')
             }
           />
         </View>
@@ -5178,14 +7051,14 @@ export function TimelineEditorView({
           <View style={styles.rowBetween}>
             <Text style={styles.cardTitle}>PIP Studio ({pipOverlays.length})</Text>
             <View style={styles.stageActions}>
+              <Pressable testID="pip-import-media-btn" onPress={handleImportPipMedia} style={[styles.actionPill, styles.actionPillActive]}>
+                <Text style={styles.actionPillTextActive}>+ Media</Text>
+              </Pressable>
               <Pressable testID="pip-add-btn" onPress={() => handleAddPipOverlay('rounded')} style={styles.actionPill}>
                 <Text style={styles.actionPillText}>+ PIP Cam</Text>
               </Pressable>
               <Pressable testID="pip-add-pill-btn" onPress={() => handleAddPipOverlay('circle')} style={styles.actionPill}>
                 <Text style={styles.actionPillText}>+ Circle</Text>
-              </Pressable>
-              <Pressable onPress={() => setActiveTool(null)} style={styles.closeDrawerBtn}>
-                <StudioIcon name="close" size={14} color={theme.textSecondary} />
               </Pressable>
             </View>
           </View>
@@ -5195,6 +7068,7 @@ export function TimelineEditorView({
             {[
               { id: 'corner_cam', label: 'Corner Cam', shape: 'rounded' as const, x: 76, y: 18, scale: 1.0 },
               { id: 'circle_host', label: 'Circle Reaction', shape: 'circle' as const, x: 76, y: 22, scale: 1.05 },
+              { id: 'split_top', label: 'Split Top/Bot', shape: 'rect' as const, x: 50, y: 24, scale: 1.65 },
               { id: 'pill_badge', label: 'Pill Inset', shape: 'pill' as const, x: 28, y: 18, scale: 1.1 },
               { id: 'diamond_cut', label: 'Diamond Cut', shape: 'diamond' as const, x: 74, y: 24, scale: 1.15 },
               { id: 'heart_cut', label: 'Heart Frame', shape: 'heart' as const, x: 74, y: 24, scale: 1.15 },
@@ -5331,6 +7205,15 @@ export function TimelineEditorView({
                     </Text>
                   </Pressable>
                   <Pressable
+                    testID="pip-shadow-btn"
+                    onPress={() => handleUpdatePip(activePip.pip_id, { shadow: !(activePip.shadow ?? true) })}
+                    style={[styles.miniPill, (activePip.shadow ?? true) && styles.miniPillActive]}
+                  >
+                    <Text style={[styles.miniPillText, (activePip.shadow ?? true) && styles.miniPillTextActive]}>
+                      {(activePip.shadow ?? true) ? 'Shadow ON' : 'Shadow OFF'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
                     testID="pip-full-dur-btn"
                     onPress={() =>
                       handleUpdatePip(activePip.pip_id, {
@@ -5356,6 +7239,46 @@ export function TimelineEditorView({
                   >
                     <Text style={styles.removeChipText}>Remove</Text>
                   </Pressable>
+                </ScrollView>
+
+                {/* Quick Snap Align & Entrance Motion */}
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
+                  {[
+                    { id: 'tl', label: 'Top L', x: 24, y: 18 },
+                    { id: 'tr', label: 'Top R', x: 76, y: 18 },
+                    { id: 'c', label: 'Center', x: 50, y: 46 },
+                    { id: 'bl', label: 'Bot L', x: 24, y: 74 },
+                    { id: 'br', label: 'Bot R', x: 76, y: 74 },
+                  ].map(pos => {
+                    const activePos = Math.abs(activePip.x_pct - pos.x) <= 6 && Math.abs(activePip.y_pct - pos.y) <= 6;
+                    return (
+                      <Pressable
+                        key={pos.id}
+                        testID={`pip-snap-${pos.id}`}
+                        onPress={() => handleUpdatePip(activePip.pip_id, { x_pct: pos.x, y_pct: pos.y })}
+                        style={[styles.miniPill, activePos && styles.miniPillActive]}
+                      >
+                        <Text style={[styles.miniPillText, activePos && styles.miniPillTextActive]}>
+                          {pos.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                  {(['none', 'pop', 'slide_left', 'slide_up', 'fade'] as const).map(animId => {
+                    const activeA = (activePip.animation ?? 'none') === animId;
+                    return (
+                      <Pressable
+                        key={animId}
+                        testID={`pip-anim-${animId}`}
+                        onPress={() => handleUpdatePip(activePip.pip_id, { animation: animId })}
+                        style={[styles.miniPill, activeA && styles.miniPillActive]}
+                      >
+                        <Text style={[styles.miniPillText, activeA && styles.miniPillTextActive]}>
+                          FX: {animId.replace('_', ' ')}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
                 </ScrollView>
 
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
@@ -5465,35 +7388,37 @@ export function TimelineEditorView({
       {/* TOOL 6: STANDARD CLEAN TEXT SELECTION STUDIO */}
       {activeTool === 'text' && (
         <View style={styles.card}>
-          <View style={styles.rowBetween}>
-            <Text style={styles.cardTitle}>Text &amp; Captions Studio</Text>
-            <Pressable
-              onPress={() => setActiveTool(null)}
-              style={styles.closeDrawerBtn}
-            >
-              <StudioIcon name="close" size={14} color={theme.textSecondary} />
-            </Pressable>
-          </View>
+          <Text style={styles.cardTitle}>Text &amp; Captions Studio</Text>
 
-          {/* Clean Standard 3-Tab Sub-Switcher */}
+          {/* Clean Standard 4-Tab Sub-Switcher */}
           <View style={styles.textSubTabTrack}>
             {(
               [
                 { id: 'add', label: 'Add Text' },
-                { id: 'style', label: 'Text Styles' },
+                { id: 'style', label: 'Styles' },
+                { id: 'animate', label: 'Motion' },
                 { id: 'captions', label: 'Captions' },
               ] as Array<{ id: TextSubTab; label: string }>
             ).map(st => {
               const active = textSubTab === st.id;
+              const locked =
+                (st.id === 'style' || st.id === 'animate') &&
+                !hasPlanAccess(planId, 'text_styles_pro');
               return (
                 <Pressable
                   key={st.id}
                   testID={`text-subtab-${st.id}`}
-                  onPress={() => setTextSubTab(st.id)}
+                  onPress={() => {
+                    if (locked) {
+                      onRequestUpgrade?.('text_styles_pro', `Creative Text ${st.label}`);
+                      return;
+                    }
+                    setTextSubTab(st.id);
+                  }}
                   style={[styles.textSubTabBtn, active && styles.textSubTabBtnActive]}
                 >
                   <Text style={[styles.textSubTabText, active && styles.textSubTabTextActive]}>
-                    {st.label}
+                    {st.label}{locked ? ' 🔒' : ''}
                   </Text>
                 </Pressable>
               );
@@ -5532,6 +7457,19 @@ export function TimelineEditorView({
                 )}
               </View>
 
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
+                {['STEP 01', 'BEFORE ⇆ AFTER', 'WAIT FOR IT', 'LINK IN BIO', 'GRWM ✦', 'PART 02 »'].map(quickHook => (
+                  <Pressable
+                    key={quickHook}
+                    testID={`text-quick-hook-${quickHook.replace(/[^a-zA-Z0-9]/g, '').toLowerCase()}`}
+                    onPress={() => handleAddTextOverlay(quickHook)}
+                    style={styles.miniPill}
+                  >
+                    <Text style={styles.miniPillText}>+ {quickHook}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+
               {overlays.length > 0 && (
                 <View style={styles.inspectorRow}>
                   {overlays.map(ov => {
@@ -5561,6 +7499,14 @@ export function TimelineEditorView({
                           <Text style={styles.ovlFullText}>Full</Text>
                         </Pressable>
                         <Pressable
+                          testID={`dup-ovl-chip-${ov.overlay_id}`}
+                          accessibilityLabel={`Duplicate ${ov.text}`}
+                          onPress={() => handleDuplicateOverlay(ov)}
+                          style={styles.ovlFullBtn}
+                        >
+                          <Text style={styles.ovlFullText}>Dup</Text>
+                        </Pressable>
+                        <Pressable
                           testID={`remove-ovl-chip-${ov.overlay_id}`}
                           accessibilityLabel={`Delete ${ov.text}`}
                           hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
@@ -5577,109 +7523,339 @@ export function TimelineEditorView({
             </View>
           )}
 
-          {textSubTab === 'style' && (
-            <View style={styles.subTabBody}>
-              <Text style={styles.label}>Font Family Preview</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
-                {OVERLAY_FONT_OPTIONS.map(fn => {
-                  const active = overlayFontStyle === fn.id;
-                  return (
-                    <Pressable
-                      key={fn.id}
-                      onPress={() => {
-                        setOverlayFontStyle(fn.id);
-                        applyStyleToSelectedOverlay({ font_style: fn.id });
-                      }}
-                      style={[styles.aaFontCard, active && styles.aaFontCardActive]}
-                    >
-                      <Text
-                        style={[
-                          styles.aaGlyph,
-                          {
-                            fontStyle: fn.id === 'handwritten' ? 'italic' : 'normal',
-                            fontFamily: fn.id === 'mono_code' ? 'monospace' : fn.id === 'serif_classic' ? 'serif' : undefined,
-                          },
-                        ]}
+          {textSubTab === 'style' && (() => {
+            const activeOv = overlays.find(o => o.overlay_id === selectedOverlayId);
+            const curOpacity = activeOv?.opacity ?? 1.0;
+            const curSpacing = activeOv?.letter_spacing ?? 0;
+            const curAlign = activeOv?.align ?? 'center';
+            const curTilt = activeOv?.rotation_deg ?? overlayRotationDeg;
+            const curShadow = activeOv?.shadow ?? overlayShadow;
+            return (
+              <View style={styles.subTabBody}>
+                <Text style={styles.label}>Creator Style Templates ({TEXT_STYLE_COMBOS.length})</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
+                  {TEXT_STYLE_COMBOS.map(combo => {
+                    const active =
+                      overlayFontStyle === combo.fontStyle &&
+                      overlayBgStyle === combo.bgStyle &&
+                      overlayColor === combo.color;
+                    return (
+                      <Pressable
+                        key={combo.id}
+                        testID={`text-combo-${combo.id}`}
+                        onPress={() => {
+                          setOverlayFontStyle(combo.fontStyle);
+                          setOverlayBgStyle(combo.bgStyle);
+                          setOverlayColor(combo.color);
+                          setOverlayShadow(combo.shadow ?? true);
+                          applyStyleToSelectedOverlay({
+                            font_style: combo.fontStyle,
+                            bg_style: combo.bgStyle,
+                            style: combo.bgStyle,
+                            color_hex: combo.color,
+                            letter_spacing: combo.letterSpacing,
+                            shadow: combo.shadow ?? true,
+                            stroke_color: combo.strokeColor,
+                            pill_radius: combo.pillRadius,
+                          });
+                        }}
+                        style={[styles.textSpecimenCard, active && styles.textSpecimenCardActive]}
                       >
-                        Aa
-                      </Text>
-                      <Text style={[styles.aaFontName, active && styles.miniPillTextActive]}>
-                        {fn.label}
+                        <View
+                          style={[
+                            styles.textSpecimenBox,
+                            {
+                              backgroundColor: combo.previewBg,
+                              borderColor: combo.strokeColor || combo.color,
+                              borderRadius: combo.pillRadius ? Math.min(12, combo.pillRadius) : 6,
+                            },
+                          ]}
+                        >
+                          <Text
+                            numberOfLines={1}
+                            style={{
+                              color: combo.color,
+                              fontSize: 11,
+                              fontWeight: combo.fontStyle === 'serif_classic' ? '700' : '900',
+                              fontStyle: combo.fontStyle === 'handwritten' ? 'italic' : 'normal',
+                              fontFamily: combo.fontStyle === 'mono_code' ? 'monospace' : combo.fontStyle === 'serif_classic' ? 'serif' : undefined,
+                              letterSpacing: Math.min(1.2, combo.letterSpacing),
+                            }}
+                          >
+                            {combo.sample}
+                          </Text>
+                        </View>
+                        <Text numberOfLines={1} style={[styles.textSpecimenName, active && styles.miniPillTextActive]}>
+                          {combo.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+
+                <Text style={styles.label}>Font Family Preview ({OVERLAY_FONT_OPTIONS.length})</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
+                  {OVERLAY_FONT_OPTIONS.map(fn => {
+                    const active = overlayFontStyle === fn.id;
+                    return (
+                      <Pressable
+                        key={fn.id}
+                        testID={`text-font-${fn.id}`}
+                        onPress={() => {
+                          setOverlayFontStyle(fn.id);
+                          applyStyleToSelectedOverlay({ font_style: fn.id });
+                        }}
+                        style={[styles.aaFontCard, active && styles.aaFontCardActive]}
+                      >
+                        <Text
+                          style={[
+                            styles.aaGlyph,
+                            {
+                              fontWeight: fn.id === 'airy_light' ? '400' : fn.id === 'serif_classic' ? '700' : '900',
+                              fontStyle: fn.id === 'handwritten' ? 'italic' : 'normal',
+                              fontFamily: fn.id === 'mono_code' ? 'monospace' : fn.id === 'serif_classic' ? 'serif' : undefined,
+                              letterSpacing: fn.id === 'neon_tech' ? 1.5 : 0,
+                            },
+                          ]}
+                        >
+                          {fn.id === 'condensed_impact' ? 'AA' : 'Aa'}
+                        </Text>
+                        <Text numberOfLines={1} style={[styles.aaFontName, active && styles.miniPillTextActive]}>
+                          {fn.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+
+                <Text style={styles.label}>Color, Size, Align &amp; Shadow</Text>
+                <View style={styles.inspectorRow}>
+                  {OVERLAY_COLOR_SWATCHES.map(hex => (
+                    <Pressable
+                      key={hex}
+                      onPress={() => {
+                        setOverlayColor(hex);
+                        applyStyleToSelectedOverlay({ color_hex: hex });
+                      }}
+                      style={[
+                        styles.colorSwatchBtn,
+                        { backgroundColor: hex },
+                        overlayColor === hex && styles.colorSwatchActive,
+                      ]}
+                    />
+                  ))}
+                  {OVERLAY_SIZE_OPTIONS.map(sz => (
+                    <Pressable
+                      key={sz.id}
+                      onPress={() => {
+                        setOverlayFontSize(sz.size);
+                        applyStyleToSelectedOverlay({ font_size: sz.size });
+                      }}
+                      style={[styles.miniPill, overlayFontSize === sz.size && styles.miniPillActive]}
+                    >
+                      <Text style={[styles.miniPillText, overlayFontSize === sz.size && styles.miniPillTextActive]}>
+                        {sz.label}
                       </Text>
                     </Pressable>
-                  );
-                })}
-              </ScrollView>
+                  ))}
+                  {(['left', 'center', 'right'] as const).map(al => (
+                    <Pressable
+                      key={al}
+                      testID={`text-align-${al}`}
+                      onPress={() => applyStyleToSelectedOverlay({ align: al })}
+                      style={[styles.miniPill, curAlign === al && styles.miniPillActive]}
+                    >
+                      <Text style={[styles.miniPillText, curAlign === al && styles.miniPillTextActive]}>
+                        {al.charAt(0).toUpperCase() + al.slice(1)}
+                      </Text>
+                    </Pressable>
+                  ))}
+                  <Pressable
+                    testID="text-shadow-toggle"
+                    onPress={() => {
+                      const nextS = !curShadow;
+                      setOverlayShadow(nextS);
+                      applyStyleToSelectedOverlay({ shadow: nextS });
+                    }}
+                    style={[styles.miniPill, curShadow && styles.miniPillActive]}
+                  >
+                    <Text style={[styles.miniPillText, curShadow && styles.miniPillTextActive]}>
+                      Shadow
+                    </Text>
+                  </Pressable>
+                </View>
 
-              <Text style={styles.label}>Color &amp; Size</Text>
-              <View style={styles.inspectorRow}>
-                {OVERLAY_COLOR_SWATCHES.map(hex => (
-                  <Pressable
-                    key={hex}
-                    onPress={() => {
-                      setOverlayColor(hex);
-                      applyStyleToSelectedOverlay({ color_hex: hex });
-                    }}
-                    style={[
-                      styles.colorSwatchBtn,
-                      { backgroundColor: hex },
-                      overlayColor === hex && styles.colorSwatchActive,
-                    ]}
-                  />
-                ))}
-                {OVERLAY_SIZE_OPTIONS.map(sz => (
-                  <Pressable
-                    key={sz.id}
-                    onPress={() => {
-                      setOverlayFontSize(sz.size);
-                      applyStyleToSelectedOverlay({ font_size: sz.size });
-                    }}
-                    style={[styles.miniPill, overlayFontSize === sz.size && styles.miniPillActive]}
-                  >
-                    <Text style={[styles.miniPillText, overlayFontSize === sz.size && styles.miniPillTextActive]}>
-                      {sz.label}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
+                <StudioProgressSlider
+                  sliderTestID="text-opacity-slider"
+                  decTestID="text-opacity-dec"
+                  incTestID="text-opacity-inc"
+                  label="Opacity"
+                  valueText={`${Math.round(curOpacity * 100)}%`}
+                  fraction={(curOpacity - 0.2) / 0.8}
+                  defaultFraction={1.0}
+                  styles={styles}
+                  onChangeFraction={f =>
+                    applyStyleToSelectedOverlay({
+                      opacity: Number(Math.max(0.2, Math.min(1.0, 0.2 + f * 0.8)).toFixed(2)),
+                    })
+                  }
+                  onDec={() =>
+                    applyStyleToSelectedOverlay({
+                      opacity: Number(Math.max(0.2, curOpacity - 0.15).toFixed(2)),
+                    })
+                  }
+                  onInc={() =>
+                    applyStyleToSelectedOverlay({
+                      opacity: Number(Math.min(1.0, curOpacity + 0.15).toFixed(2)),
+                    })
+                  }
+                />
+                <StudioProgressSlider
+                  sliderTestID="text-spacing-slider"
+                  decTestID="text-spacing-dec"
+                  incTestID="text-spacing-inc"
+                  label="Spacing"
+                  valueText={`${curSpacing.toFixed(1)}`}
+                  fraction={curSpacing / 4.0}
+                  defaultFraction={0}
+                  styles={styles}
+                  onChangeFraction={f =>
+                    applyStyleToSelectedOverlay({
+                      letter_spacing: Number(Math.max(0, Math.min(4.0, f * 4.0)).toFixed(1)),
+                    })
+                  }
+                  onDec={() =>
+                    applyStyleToSelectedOverlay({
+                      letter_spacing: Number(Math.max(0, curSpacing - 0.5).toFixed(1)),
+                    })
+                  }
+                  onInc={() =>
+                    applyStyleToSelectedOverlay({
+                      letter_spacing: Number(Math.min(4.0, curSpacing + 0.5).toFixed(1)),
+                    })
+                  }
+                />
+                <StudioProgressSlider
+                  sliderTestID="text-tilt-slider"
+                  decTestID="text-tilt-dec"
+                  incTestID="text-tilt-inc"
+                  label="Text Tilt"
+                  valueText={`${curTilt > 0 ? `+${curTilt}` : curTilt}°`}
+                  fraction={(curTilt + 15) / 30}
+                  defaultFraction={0.5}
+                  styles={styles}
+                  onChangeFraction={f => {
+                    const deg = Math.round(Math.max(-15, Math.min(15, -15 + f * 30)));
+                    setOverlayRotationDeg(deg);
+                    applyStyleToSelectedOverlay({ rotation_deg: deg });
+                  }}
+                  onDec={() => {
+                    const deg = Math.max(-15, curTilt - 3);
+                    setOverlayRotationDeg(deg);
+                    applyStyleToSelectedOverlay({ rotation_deg: deg });
+                  }}
+                  onInc={() => {
+                    const deg = Math.min(15, curTilt + 3);
+                    setOverlayRotationDeg(deg);
+                    applyStyleToSelectedOverlay({ rotation_deg: deg });
+                  }}
+                />
 
-              <Text style={styles.label}>Box Style &amp; Position</Text>
-              <View style={styles.inspectorRow}>
-                {OVERLAY_BG_OPTIONS.map(bg => (
-                  <Pressable
-                    key={bg.id}
-                    onPress={() => {
-                      setOverlayBgStyle(bg.id);
-                      applyStyleToSelectedOverlay({ bg_style: bg.id, style: bg.id });
-                    }}
-                    style={[styles.miniPill, overlayBgStyle === bg.id && styles.miniPillActive]}
-                  >
-                    <Text style={[styles.miniPillText, overlayBgStyle === bg.id && styles.miniPillTextActive]}>
-                      {bg.label}
-                    </Text>
-                  </Pressable>
-                ))}
-                {[
-                  { label: 'Top', y: 14 },
-                  { label: 'Center', y: 48 },
-                  { label: 'Lower', y: 72 },
-                ].map(pos => (
-                  <Pressable
-                    key={pos.label}
-                    onPress={() => {
-                      setOverlayPosY(pos.y);
-                      applyStyleToSelectedOverlay({ y_pct: pos.y });
-                    }}
-                    style={[styles.miniPill, overlayPosY === pos.y && styles.miniPillActive]}
-                  >
-                    <Text style={[styles.miniPillText, overlayPosY === pos.y && styles.miniPillTextActive]}>
-                      {pos.label}
-                    </Text>
-                  </Pressable>
-                ))}
+                <Text style={styles.label}>Box Style &amp; Position</Text>
+                <View style={styles.inspectorRow}>
+                  {OVERLAY_BG_OPTIONS.map(bg => (
+                    <Pressable
+                      key={bg.id}
+                      testID={`text-bg-${bg.id}`}
+                      onPress={() => {
+                        setOverlayBgStyle(bg.id);
+                        applyStyleToSelectedOverlay({ bg_style: bg.id, style: bg.id });
+                      }}
+                      style={[styles.miniPill, overlayBgStyle === bg.id && styles.miniPillActive]}
+                    >
+                      <Text style={[styles.miniPillText, overlayBgStyle === bg.id && styles.miniPillTextActive]}>
+                        {bg.label}
+                      </Text>
+                    </Pressable>
+                  ))}
+                  {[
+                    { label: 'Top', y: 14 },
+                    { label: 'Center', y: 48 },
+                    { label: 'Lower', y: 72 },
+                  ].map(pos => (
+                    <Pressable
+                      key={pos.label}
+                      onPress={() => {
+                        setOverlayPosY(pos.y);
+                        applyStyleToSelectedOverlay({ y_pct: pos.y });
+                      }}
+                      style={[styles.miniPill, overlayPosY === pos.y && styles.miniPillActive]}
+                    >
+                      <Text style={[styles.miniPillText, overlayPosY === pos.y && styles.miniPillTextActive]}>
+                        {pos.label}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
               </View>
-            </View>
-          )}
+            );
+          })()}
+
+          {textSubTab === 'animate' && (() => {
+            const activeOv = overlays.find(o => o.overlay_id === selectedOverlayId) ?? overlays[0];
+            const curAnim = activeOv?.animation ?? 'none';
+            return (
+              <View style={styles.subTabBody}>
+                <Text style={styles.label}>
+                  Kinetic Text Motion {activeOv ? `(${activeOv.text})` : '(Select or add text)'}
+                </Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
+                  {TEXT_ANIM_OPTIONS.map(an => {
+                    const active = curAnim === an.id;
+                    return (
+                      <Pressable
+                        key={an.id}
+                        testID={`text-anim-${an.id}`}
+                        onPress={() => {
+                          if (activeOv) {
+                            handleUpdateOverlayTiming(activeOv.overlay_id, { animation: an.id });
+                          }
+                        }}
+                        style={[styles.effectCard, active && styles.effectCardActive]}
+                      >
+                        <Text style={styles.effectBadge}>{an.badge}</Text>
+                        <Text numberOfLines={1} style={[styles.effectTitle, active && styles.miniPillTextActive]}>
+                          {an.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+                {activeOv && (
+                  <View style={styles.inspectorRow}>
+                    <Pressable
+                      testID="text-anim-full-btn"
+                      onPress={() =>
+                        handleUpdateOverlayTiming(activeOv.overlay_id, {
+                          start_sec: 0,
+                          end_sec: Number(computedTotalDuration.toFixed(2)),
+                        })
+                      }
+                      style={styles.miniPill}
+                    >
+                      <Text style={styles.miniPillText}>Full Video</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => handleDuplicateOverlay(activeOv)}
+                      style={styles.miniPill}
+                    >
+                      <Text style={styles.miniPillText}>Duplicate Text</Text>
+                    </Pressable>
+                  </View>
+                )}
+              </View>
+            );
+          })()}
 
           {textSubTab === 'captions' && (
             <View style={styles.subTabBody}>
@@ -5782,15 +7958,7 @@ export function TimelineEditorView({
       {/* TOOL 7: 3-TAB STICKERS STUDIO (EMOJIS | STICKERS | GIF) */}
       {activeTool === 'stickers' && (
         <View style={styles.card}>
-          <View style={styles.rowBetween}>
-            <Text style={styles.cardTitle}>Stickers Studio (@ {currentTime.toFixed(1)}s)</Text>
-            <Pressable
-              onPress={() => setActiveTool(null)}
-              style={styles.closeDrawerBtn}
-            >
-              <StudioIcon name="close" size={14} color={theme.textSecondary} />
-            </Pressable>
-          </View>
+          <Text style={styles.cardTitle}>Stickers Studio (@ {currentTime.toFixed(1)}s)</Text>
 
           {/* Search Input for Emojis, Stickers & GIFs */}
           <View style={styles.stickerSearchBox}>
@@ -5813,6 +7981,36 @@ export function TimelineEditorView({
             )}
           </View>
 
+          {/* Recent Quick-Pick Strip */}
+          {recentStickerIds.length > 0 && stickerSearchQuery.trim().length === 0 && (
+            <ScrollView
+              testID="sticker-recent-strip"
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.trackStrip}
+            >
+              <View style={styles.miniPill}>
+                <Text style={styles.miniPillText}>Recent:</Text>
+              </View>
+              {recentStickerIds.map(rid => {
+                const preset = STICKER_PACK.find(s => s.id === rid);
+                if (!preset) return null;
+                return (
+                  <Pressable
+                    key={`rec_${rid}`}
+                    testID={`sticker-recent-${rid}`}
+                    onPress={() => handleAddSticker(preset)}
+                    style={[styles.miniPill, { borderColor: preset.accentHex }]}
+                  >
+                    <Text style={styles.miniPillText}>
+                      {preset.variant === 'emoji' ? preset.emoji : preset.badgeText}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          )}
+
           {/* 3-Tab Switcher: Emojis | Stickers | GIF */}
           <View style={styles.textSubTabTrack}>
             {(
@@ -5832,23 +8030,32 @@ export function TimelineEditorView({
               ] as Array<{ id: StickerTab; label: string }>
             ).map(tab => {
               const active = stickerSubTab === tab.id;
+              const locked =
+                (tab.id === 'stickers' || tab.id === 'gif') &&
+                !hasPlanAccess(planId, 'stickers_gif');
               return (
                 <Pressable
                   key={tab.id}
                   testID={`sticker-tab-${tab.id}`}
-                  onPress={() => setStickerSubTab(tab.id)}
+                  onPress={() => {
+                    if (locked) {
+                      onRequestUpgrade?.('stickers_gif', tab.id === 'gif' ? 'Animated GIFs' : 'Designer Stickers');
+                      return;
+                    }
+                    setStickerSubTab(tab.id);
+                  }}
                   style={[styles.textSubTabBtn, active && styles.textSubTabBtnActive]}
                 >
                   <Text style={[styles.textSubTabText, active && styles.textSubTabTextActive]}>
-                    {tab.label}
+                    {tab.label}{locked ? ' 🔒' : ''}
                   </Text>
                 </Pressable>
               );
             })}
           </View>
 
-          {/* Shared Position, Scale & Duration Bar (also live-updates selected sticker) */}
-          <View style={styles.inspectorRow}>
+          {/* Shared Position, Scale & Duration Single-Row Bar */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
             {[
               { label: 'Top', y: 14 },
               { label: 'Mid', y: 44 },
@@ -5902,16 +8109,44 @@ export function TimelineEditorView({
                 </Text>
               </Pressable>
             ))}
-          </View>
+          </ScrollView>
 
           {selectedStickerId && (() => {
             const selStk = stickers.find(s => s.sticker_id === selectedStickerId);
             if (!selStk) return null;
+            const curAlpha = selStk.opacity ?? 1.0;
             return (
               <View testID="selected-sticker-inspector" style={styles.selectedStickerBar}>
-                <Text numberOfLines={1} style={styles.selectedStickerLabel}>
-                  Active: {selStk.emoji || selStk.label}
-                </Text>
+                <View style={styles.rowBetween}>
+                  <Text numberOfLines={1} style={styles.selectedStickerLabel}>
+                    Active: {selStk.emoji || selStk.label}
+                  </Text>
+                  <View style={styles.stageActions}>
+                    <Pressable
+                      testID="sticker-flip-btn"
+                      onPress={() => handleUpdateSticker(selStk.sticker_id, { flip_h: !selStk.flip_h })}
+                      style={[styles.miniPill, selStk.flip_h && styles.miniPillActive]}
+                    >
+                      <Text style={[styles.miniPillText, selStk.flip_h && styles.miniPillTextActive]}>
+                        Flip H
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      testID="sticker-dup-btn"
+                      onPress={() => handleDuplicateSticker(selStk)}
+                      style={styles.miniPill}
+                    >
+                      <Text style={styles.miniPillText}>Duplicate</Text>
+                    </Pressable>
+                    <Pressable
+                      testID="sticker-full-btn"
+                      onPress={() => handleUpdateStickerTiming(selStk.sticker_id, 0, computedTotalDuration)}
+                      style={styles.miniPill}
+                    >
+                      <Text style={styles.miniPillText}>Full Clip</Text>
+                    </Pressable>
+                  </View>
+                </View>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
                   {(['pulse', 'bounce', 'float', 'flash', 'swing'] as const).map(mot => (
                     <Pressable
@@ -5926,45 +8161,91 @@ export function TimelineEditorView({
                     </Pressable>
                   ))}
                 </ScrollView>
+                <StudioProgressSlider
+                  sliderTestID="sticker-opacity-slider"
+                  decTestID="sticker-opacity-dec"
+                  incTestID="sticker-opacity-inc"
+                  label="Opacity"
+                  valueText={`${Math.round(curAlpha * 100)}%`}
+                  fraction={(curAlpha - 0.2) / 0.8}
+                  defaultFraction={1.0}
+                  styles={styles}
+                  onChangeFraction={f =>
+                    handleUpdateSticker(selStk.sticker_id, {
+                      opacity: Number(Math.max(0.2, Math.min(1.0, 0.2 + f * 0.8)).toFixed(2)),
+                    })
+                  }
+                  onDec={() =>
+                    handleUpdateSticker(selStk.sticker_id, {
+                      opacity: Number(Math.max(0.2, curAlpha - 0.15).toFixed(2)),
+                    })
+                  }
+                  onInc={() =>
+                    handleUpdateSticker(selStk.sticker_id, {
+                      opacity: Number(Math.min(1.0, curAlpha + 0.15).toFixed(2)),
+                    })
+                  }
+                />
               </View>
             );
           })()}
 
           {/* TAB 1: EMOJIS */}
           {stickerSubTab === 'emojis' && (() => {
+            const q = stickerSearchQuery.trim().toLowerCase();
             const matchedEmojis = STICKER_PACK.filter(s => {
               if (s.category !== 'Emojis') return false;
-              const q = stickerSearchQuery.trim().toLowerCase();
+              if (emojiGroupCat !== 'All' && s.emojiGroup !== emojiGroupCat) return false;
               if (!q) return true;
               return (
                 s.id.toLowerCase().includes(q) ||
                 s.emoji.toLowerCase().includes(q) ||
-                s.label.toLowerCase().includes(q)
+                s.label.toLowerCase().includes(q) ||
+                (s.emojiGroup ?? '').toLowerCase().includes(q) ||
+                (s.keywords ?? []).some(k => k.toLowerCase().includes(q))
               );
             });
-            return matchedEmojis.length > 0 ? (
-              <View style={styles.stickerGrid}>
-                {matchedEmojis.map(st => (
-                  <Pressable
-                    key={st.id}
-                    testID={`sticker-${st.id}`}
-                    onPress={() => handleAddSticker(st)}
-                    style={styles.emojiTileCard}
-                  >
-                    <Text style={styles.emojiTileText}>{st.emoji}</Text>
-                  </Pressable>
-                ))}
-              </View>
-            ) : (
-              <View testID="sticker-search-empty" style={styles.stickerEmptyBox}>
-                <Text style={styles.stickerEmptyText}>No matching emojis found</Text>
-                <Pressable
-                  testID="sticker-search-empty-clear-btn"
-                  onPress={() => setStickerSearchQuery('')}
-                  style={styles.actionPill}
-                >
-                  <Text style={styles.actionPillText}>Clear Search</Text>
-                </Pressable>
+            return (
+              <View style={styles.subTabBody}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
+                  {EMOJI_SUBGROUPS.map(eg => (
+                    <Pressable
+                      key={eg}
+                      testID={`emoji-cat-${eg.toLowerCase()}`}
+                      onPress={() => setEmojiGroupCat(eg)}
+                      style={[styles.miniPill, emojiGroupCat === eg && styles.miniPillActive]}
+                    >
+                      <Text style={[styles.miniPillText, emojiGroupCat === eg && styles.miniPillTextActive]}>
+                        {eg}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+                {matchedEmojis.length > 0 ? (
+                  <View style={styles.stickerGrid}>
+                    {matchedEmojis.map(st => (
+                      <Pressable
+                        key={st.id}
+                        testID={`sticker-${st.id}`}
+                        onPress={() => handleAddSticker(st)}
+                        style={styles.emojiTileCard}
+                      >
+                        <Text style={styles.emojiTileText}>{st.emoji}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                ) : (
+                  <View testID="sticker-search-empty" style={styles.stickerEmptyBox}>
+                    <Text style={styles.stickerEmptyText}>No matching emojis found</Text>
+                    <Pressable
+                      testID="sticker-search-empty-clear-btn"
+                      onPress={() => setStickerSearchQuery('')}
+                      style={styles.actionPill}
+                    >
+                      <Text style={styles.actionPillText}>Clear Search</Text>
+                    </Pressable>
+                  </View>
+                )}
               </View>
             );
           })()}
@@ -5980,7 +8261,9 @@ export function TimelineEditorView({
                 s.id.toLowerCase().includes(q) ||
                 s.label.toLowerCase().includes(q) ||
                 s.badgeText.toLowerCase().includes(q) ||
-                s.category.toLowerCase().includes(q)
+                s.category.toLowerCase().includes(q) ||
+                (s.subStyle ?? '').toLowerCase().includes(q) ||
+                (s.keywords ?? []).some(k => k.toLowerCase().includes(q))
               );
             });
             return (
@@ -6003,6 +8286,7 @@ export function TimelineEditorView({
                   <View style={styles.stickerGrid}>
                     {matchedStickers.map(st => {
                       const isComic = st.variant === 'comic';
+                      const isGlass = st.subStyle === 'glass';
                       return (
                         <Pressable
                           key={st.id}
@@ -6011,14 +8295,17 @@ export function TimelineEditorView({
                           style={[
                             styles.stickerBadgeCard,
                             {
-                              backgroundColor: st.bgHex,
-                              borderColor: st.accentHex,
-                              borderRadius: isComic ? 6 : RADII.md,
+                              backgroundColor: isGlass ? 'rgba(15, 23, 42, 0.72)' : st.bgHex,
+                              borderColor: isGlass ? 'rgba(255,255,255,0.34)' : st.accentHex,
+                              borderRadius: isComic || st.subStyle === 'studio' ? 6 : RADII.md,
                             },
                           ]}
                         >
                           <Text numberOfLines={1} style={[styles.stickerBadgeText, { color: st.accentHex }]}>
                             {st.badgeText}
+                          </Text>
+                          <Text numberOfLines={1} style={styles.stickerSubTag}>
+                            {(st.subStyle ?? st.category).toUpperCase()}
                           </Text>
                         </Pressable>
                       );
@@ -6051,7 +8338,8 @@ export function TimelineEditorView({
                 s.id.toLowerCase().includes(q) ||
                 s.label.toLowerCase().includes(q) ||
                 s.badgeText.toLowerCase().includes(q) ||
-                (s.subGroup ?? '').toLowerCase().includes(q)
+                (s.subGroup ?? '').toLowerCase().includes(q) ||
+                (s.keywords ?? []).some(k => k.toLowerCase().includes(q))
               );
             });
             return (
@@ -6142,358 +8430,34 @@ export function TimelineEditorView({
         </View>
       )}
 
-      {/* TOOL 8: AUDIO, SONGS & SFX */}
+      {/* TOOL 8: CUTFIT AUDIO STUDIO WORKSPACE & FULL SCREEN */}
       {activeTool === 'audio' && (
-        <View style={styles.card}>
-          <View style={styles.rowBetween}>
-            <Text style={styles.cardTitle}>Audio Mixer, Songs &amp; SFX</Text>
-            <Pressable
-              onPress={() => setActiveTool(null)}
-              style={styles.closeDrawerBtn}
-              testID="close-tool-panel-btn"
-            >
-              <StudioIcon name="close" size={14} color={theme.textSecondary} />
-            </Pressable>
-          </View>
-
-          <View style={styles.audioRow}>
-            <View style={styles.flexOne}>
-              <Text style={styles.audioTitle}>Voice Mastering &amp; Denoise</Text>
-              <Text style={styles.audioVal}>
-                {blueprint.audio_mix.vocal_chain.target_lufs} LUFS · {blueprint.audio_mix.vocal_chain.eq_preset}
-              </Text>
-            </View>
-            <Pressable
-              onPress={() =>
-                commitBlueprint({
-                  ...blueprint,
-                  audio_mix: {
-                    ...blueprint.audio_mix,
-                    vocal_chain: {
-                      ...blueprint.audio_mix.vocal_chain,
-                      mute: !blueprint.audio_mix.vocal_chain.mute,
-                    },
-                  },
-                })
-              }
-              style={styles.actionPill}
-            >
-              <Text style={styles.actionPillText}>
-                {blueprint.audio_mix.vocal_chain.mute ? 'Muted' : `${Math.round(voiceVol * 100)}%`}
-              </Text>
-            </Pressable>
-          </View>
-
-          <StudioProgressSlider
-            sliderTestID="voice-volume-slider"
-            decTestID="voice-volume-dec"
-            incTestID="voice-volume-inc"
-            label="Voice Vol"
-            valueText={`${Math.round(voiceVol * 100)}%`}
-            fraction={voiceVol / 2.0}
-            defaultFraction={0.5}
-            styles={styles}
-            onChangeFraction={f =>
-              commitBlueprint({
-                ...blueprint,
-                audio_mix: {
-                  ...blueprint.audio_mix,
-                  vocal_chain: {
-                    ...blueprint.audio_mix.vocal_chain,
-                    volume: Number((f * 2.0).toFixed(2)),
-                  },
-                },
-              })
-            }
-            onDec={() =>
-              commitBlueprint({
-                ...blueprint,
-                audio_mix: {
-                  ...blueprint.audio_mix,
-                  vocal_chain: {
-                    ...blueprint.audio_mix.vocal_chain,
-                    volume: Number(Math.max(0.0, voiceVol - 0.15).toFixed(2)),
-                  },
-                },
-              })
-            }
-            onInc={() =>
-              commitBlueprint({
-                ...blueprint,
-                audio_mix: {
-                  ...blueprint.audio_mix,
-                  vocal_chain: {
-                    ...blueprint.audio_mix.vocal_chain,
-                    volume: Number(Math.min(2.0, voiceVol + 0.15).toFixed(2)),
-                  },
-                },
-              })
-            }
-          />
-          <StudioProgressSlider
-            sliderTestID="music-volume-slider"
-            decTestID="music-volume-dec"
-            incTestID="music-volume-inc"
-            label="Music Vol"
-            valueText={`${Math.round(songVol * 100)}%`}
-            fraction={songVol}
-            defaultFraction={0.32}
-            styles={styles}
-            onChangeFraction={f =>
-              commitBlueprint({
-                ...blueprint,
-                audio_mix: {
-                  ...blueprint.audio_mix,
-                  bg_music: {
-                    ...blueprint.audio_mix.bg_music,
-                    base_volume: Number(f.toFixed(2)),
-                  },
-                },
-              })
-            }
-            onDec={() =>
-              commitBlueprint({
-                ...blueprint,
-                audio_mix: {
-                  ...blueprint.audio_mix,
-                  bg_music: {
-                    ...blueprint.audio_mix.bg_music,
-                    base_volume: Number(Math.max(0.0, songVol - 0.1).toFixed(2)),
-                  },
-                },
-              })
-            }
-            onInc={() =>
-              commitBlueprint({
-                ...blueprint,
-                audio_mix: {
-                  ...blueprint.audio_mix,
-                  bg_music: {
-                    ...blueprint.audio_mix.bg_music,
-                    base_volume: Number(Math.min(1.0, songVol + 0.1).toFixed(2)),
-                  },
-                },
-              })
-            }
-          />
-
-          <View style={styles.inspectorRow}>
-            <Pressable
-              onPress={() =>
-                commitBlueprint({
-                  ...blueprint,
-                  audio_mix: {
-                    ...blueprint.audio_mix,
-                    bg_music: {
-                      ...blueprint.audio_mix.bg_music,
-                      fade_in: !(blueprint.audio_mix.bg_music.fade_in ?? true),
-                    },
-                  },
-                })
-              }
-              style={[styles.miniPill, (blueprint.audio_mix.bg_music.fade_in ?? true) && styles.miniPillActive]}
-            >
-              <Text style={[styles.miniPillText, (blueprint.audio_mix.bg_music.fade_in ?? true) && styles.miniPillTextActive]}>
-                Fade In {(blueprint.audio_mix.bg_music.fade_in ?? true) ? 'ON' : 'OFF'}
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() =>
-                commitBlueprint({
-                  ...blueprint,
-                  audio_mix: {
-                    ...blueprint.audio_mix,
-                    bg_music: {
-                      ...blueprint.audio_mix.bg_music,
-                      fade_out: !(blueprint.audio_mix.bg_music.fade_out ?? true),
-                    },
-                  },
-                })
-              }
-              style={[styles.miniPill, (blueprint.audio_mix.bg_music.fade_out ?? true) && styles.miniPillActive]}
-            >
-              <Text style={[styles.miniPillText, (blueprint.audio_mix.bg_music.fade_out ?? true) && styles.miniPillTextActive]}>
-                Fade Out {(blueprint.audio_mix.bg_music.fade_out ?? true) ? 'ON' : 'OFF'}
-              </Text>
-            </Pressable>
-            <Pressable
-              testID="audio-visualizer-btn"
-              onPress={() =>
-                commitBlueprint({
-                  ...blueprint,
-                  profile: {
-                    ...blueprint.profile,
-                    visualizer_style: visualizerEnabled ? 'none' : 'bars',
-                  },
-                })
-              }
-              style={[styles.miniPill, visualizerEnabled && styles.miniPillActive]}
-            >
-              <Text style={[styles.miniPillText, visualizerEnabled && styles.miniPillTextActive]}>
-                {visualizerEnabled ? 'Beat Bars ON' : 'Beat Bars OFF'}
-              </Text>
-            </Pressable>
-          </View>
-
-          <View style={styles.inspectorRow}>
-            {VOICE_EQ_PRESETS.map(eq => {
-              const active = blueprint.audio_mix.vocal_chain.eq_preset === eq.id;
-              return (
-                <Pressable
-                  key={eq.id}
-                  onPress={() =>
-                    commitBlueprint({
-                      ...blueprint,
-                      audio_mix: {
-                        ...blueprint.audio_mix,
-                        vocal_chain: { ...blueprint.audio_mix.vocal_chain, eq_preset: eq.id },
-                      },
-                    })
-                  }
-                  style={[styles.miniPill, active && styles.miniPillActive]}
-                >
-                  <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
-                    {eq.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          <Text style={styles.label}>Voice Effects</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-            {VOICE_FX_OPTIONS.map(vfx => {
-              const active = (blueprint.audio_mix.vocal_chain.voice_fx ?? 'original') === vfx.id;
-              return (
-                <Pressable
-                  key={vfx.id}
-                  testID={`voice-fx-${vfx.id}`}
-                  onPress={() =>
-                    commitBlueprint({
-                      ...blueprint,
-                      audio_mix: {
-                        ...blueprint.audio_mix,
-                        vocal_chain: { ...blueprint.audio_mix.vocal_chain, voice_fx: vfx.id },
-                      },
-                    })
-                  }
-                  style={[styles.miniPill, active && styles.miniPillActive]}
-                >
-                  <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
-                    {vfx.badge} {vfx.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-
-          {blueprint.audio_mix.bg_music.genre !== 'None' && (
-            <View testID="music-timing-controls" style={styles.timingBox}>
-              <Text style={styles.timingMeta}>
-                &ldquo;{activeSongTitle}&rdquo; · Music {musicStartSec.toFixed(1)}s → {musicEndSec.toFixed(1)}s (or drag edges in MUSIC stream)
-              </Text>
-              <View style={styles.trimControlsRow}>
-                <Pressable
-                  testID="music-in-dec"
-                  onPress={() => handleUpdateMusicTiming(musicStartSec - 0.5, musicEndSec)}
-                  style={styles.trimBtn}
-                >
-                  <Text style={styles.trimBtnText}>In -0.5s</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => handleUpdateMusicTiming(currentTime, musicEndSec)}
-                  style={styles.trimBtn}
-                >
-                  <Text style={styles.trimBtnText}>In @ Play</Text>
-                </Pressable>
-                <Pressable
-                  testID="music-out-dec"
-                  onPress={() => handleUpdateMusicTiming(musicStartSec, musicEndSec - 0.5)}
-                  style={styles.trimBtn}
-                >
-                  <Text style={styles.trimBtnText}>Out -0.5s</Text>
-                </Pressable>
-                <Pressable
-                  testID="music-out-inc"
-                  onPress={() => handleUpdateMusicTiming(musicStartSec, musicEndSec + 0.5)}
-                  style={styles.trimBtn}
-                >
-                  <Text style={styles.trimBtnText}>Out +0.5s</Text>
-                </Pressable>
-              </View>
-            </View>
-          )}
-
-          <Text style={styles.label}>Studio Music Library ({SONG_LIBRARY.length} Tracks)</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-            {(['All', 'Lo-Fi', 'Hype', 'Cinema', 'Pop', 'Acoustic', 'Ambient'] as const).map(cat => (
-              <Pressable
-                key={cat}
-                onPress={() => setSongCat(cat)}
-                style={[styles.miniPill, songCat === cat && styles.miniPillActive]}
-              >
-                <Text style={[styles.miniPillText, songCat === cat && styles.miniPillTextActive]}>{cat}</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-          <View style={styles.songGrid}>
-            {SONG_LIBRARY.filter(song => songCat === 'All' || song.cat === songCat).map(song => {
-              const active =
-                (blueprint.audio_mix.bg_music.track_title ?? blueprint.audio_mix.bg_music.genre) ===
-                  song.title || blueprint.audio_mix.bg_music.genre === song.genre;
-              return (
-                <Pressable
-                  key={song.id}
-                  testID={`song-item-${song.id}`}
-                  onPress={() =>
-                    commitBlueprint({
-                      ...blueprint,
-                      audio_mix: {
-                        ...blueprint.audio_mix,
-                        bg_music: {
-                          ...blueprint.audio_mix.bg_music,
-                          track_title: song.title,
-                          genre: song.genre,
-                          bpm: song.bpm,
-                        },
-                      },
-                    })
-                  }
-                  style={[styles.songCard, active && styles.styleChipActive]}
-                >
-                  <Text numberOfLines={1} style={styles.styleChipTitle}>{song.title}</Text>
-                  <Text numberOfLines={1} style={styles.styleChipSub}>
-                    {song.bpm > 0 ? `${song.bpm} BPM · ${song.duration} · ` : ''}
-                    {song.tag}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          <Text style={styles.label}>Sound Effects ({SFX_OPTIONS.length})</Text>
-          <View style={styles.inspectorRow}>
-            {SFX_OPTIONS.map(sfx => {
-              const active = (selectedSegment?.sfx_cue ?? null) === sfx.id;
-              return (
-                <Pressable
-                  key={sfx.label}
-                  onPress={() => handleSelectSfx(sfx)}
-                  style={[styles.miniPill, active && styles.miniPillActive]}
-                >
-                  <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
-                    {sfx.icon} {sfx.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
+        <AudioStudioScreen
+          theme={theme}
+          apiBase={apiBase}
+          projectId={projectId}
+          blueprint={blueprint}
+          proxyVideoUrl={proxyVideoUrl}
+          currentTime={currentTime}
+          computedTotalDuration={computedTotalDuration}
+          paused={paused}
+          selectedSegment={selectedSegment}
+          applyScope={applyScope}
+          onToggleApplyScope={() => setApplyScope(prev => (prev === 'clip' ? 'all' : 'clip'))}
+          onTogglePlayPause={handleVideoStageTap}
+          onSeekTo={seekTo}
+          onCommitBlueprint={commitBlueprint}
+          onUpdateMusicTiming={handleUpdateMusicTiming}
+          onSelectSfx={handleSelectSfx}
+          showGuide={showEditGuide}
+          onToggleGuide={() => setShowEditGuide(prev => !prev)}
+          openModalRequest={openAudioModalReq}
+        />
       )}
       </ScrollView>
       )}
 
-      {/* ZONE 5: FIXED BOTTOM EDITING FEATURE PANEL (INSHOT-STANDARD TOOLS) */}
+      {/* ZONE 5: FIXED BOTTOM EDITING FEATURE PANEL */}
       {!fullscreenPreview && (
       <View style={styles.toolRailWrap}>
         <ScrollView
@@ -6540,12 +8504,19 @@ export function TimelineEditorView({
                   ]) as Array<{ id: EditorTool; icon: StudioIconName; label: string }>
           ).map(tool => {
             const active = activeTool === tool.id;
+            const req = getToolRequiredFeature(tool.id);
+            const locked = Boolean(req && !hasPlanAccess(planId, req));
             return (
               <Pressable
                 key={tool.id}
                 testID={`editor-tool-${tool.id}`}
                 onPress={() => toggleTool(tool.id)}
-                style={[styles.dockItem, active && styles.dockItemActive]}
+                style={[
+                  styles.dockItem,
+                  activeTool !== null && styles.dockItemCompact,
+                  active && styles.dockItemActive,
+                  locked && styles.lockedBtnOpacity,
+                ]}
               >
                 <StudioIcon
                   name={tool.icon}
@@ -6553,7 +8524,7 @@ export function TimelineEditorView({
                   color={active ? theme.primary : theme.textSecondary}
                 />
                 <Text style={[styles.dockLabel, active && styles.dockLabelActive]}>
-                  {tool.label}
+                  {tool.label}{locked ? ' 🔒' : ''}
                 </Text>
               </Pressable>
             );
@@ -6580,14 +8551,14 @@ const createStyles = (t: ThemePalette) =>
       ...CARD_ELEVATION,
     },
     stageExportPill: {
-      paddingHorizontal: 10,
-      height: 28,
+      paddingHorizontal: 7,
+      height: 25,
       borderRadius: RADII.pill,
       backgroundColor: t.primary,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    stageExportText: { color: t.onPrimary, fontSize: 10.5, fontWeight: '800' },
+    stageExportText: { color: t.onPrimary, fontSize: 9.5, fontWeight: '800' },
     stageHeader: {
       gap: 4,
     },
@@ -6630,20 +8601,21 @@ const createStyles = (t: ThemePalette) =>
       backgroundColor: t.surfaceSubtle,
     },
     lutMiniText: { color: t.textSecondary, fontSize: 9.5, fontWeight: '700' },
-    stageActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+    stageActions: { flexDirection: 'row', alignItems: 'center', gap: 3, flexShrink: 1 },
+    stageActionsScroll: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 2 },
     miniIconBtn: {
       backgroundColor: t.surfaceSubtle,
-      width: 28,
-      height: 28,
-      borderRadius: 14,
+      width: 24,
+      height: 24,
+      borderRadius: 12,
       borderWidth: 1,
       borderColor: t.border,
       alignItems: 'center',
       justifyContent: 'center',
     },
     comparePillBtn: {
-      paddingHorizontal: 9,
-      height: 28,
+      paddingHorizontal: 6,
+      height: 24,
       borderRadius: RADII.pill,
       backgroundColor: t.surfaceSubtle,
       borderWidth: 1,
@@ -6652,8 +8624,66 @@ const createStyles = (t: ThemePalette) =>
       justifyContent: 'center',
     },
     comparePillActive: { borderColor: '#f59e0b', backgroundColor: t.warningBg },
-    comparePillText: { color: t.textSecondary, fontSize: 10, fontWeight: '800' },
+    comparePillText: { color: t.textSecondary, fontSize: 9.5, fontWeight: '800' },
     comparePillTextActive: { color: '#f59e0b' },
+    snapGuideV: {
+      position: 'absolute',
+      top: 0,
+      bottom: 0,
+      left: '50%',
+      width: 1.5,
+      backgroundColor: '#22d3ee',
+      opacity: 0.9,
+      zIndex: 45,
+    },
+    snapGuideH: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      top: '50%',
+      height: 1.5,
+      backgroundColor: '#22d3ee',
+      opacity: 0.9,
+      zIndex: 45,
+    },
+    splitCurtainRawHalf: {
+      position: 'absolute',
+      top: 0,
+      bottom: 0,
+      left: 0,
+      width: '50%',
+      backgroundColor: 'rgba(15, 23, 42, 0.14)',
+      alignItems: 'flex-start',
+      justifyContent: 'flex-end',
+      padding: 6,
+    },
+    splitDividerLine: {
+      position: 'absolute',
+      top: 0,
+      bottom: 0,
+      left: '50%',
+      width: 1.5,
+      backgroundColor: '#f8fafc',
+    },
+    splitTagPill: {
+      backgroundColor: 'rgba(2, 6, 23, 0.82)',
+      paddingHorizontal: 5,
+      paddingVertical: 1.5,
+      borderRadius: 4,
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.22)',
+    },
+    splitTagRight: {
+      position: 'absolute',
+      bottom: 6,
+      right: 6,
+    },
+    splitTagText: {
+      color: '#f8fafc',
+      fontSize: 7.5,
+      fontWeight: '900',
+      letterSpacing: 0.6,
+    },
     disabledBtn: { opacity: 0.35 },
     safeToggleActive: {
       borderColor: '#f43f5e',
@@ -6675,7 +8705,29 @@ const createStyles = (t: ThemePalette) =>
       maxHeight: '100%',
     },
     videoFrameCompact: {
-      height: 244,
+      height: 152,
+    },
+    videoFrameMedium: {
+      height: 176,
+    },
+    videoFrameExpandedSheet: {
+      height: 116,
+    },
+    videoFrameCollapsed: {
+      height: 112,
+    },
+    videoViewGrabberBtn: {
+      width: '100%',
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingTop: 4,
+      paddingBottom: 1,
+    },
+    videoViewGrabberPill: {
+      width: 36,
+      height: 3.5,
+      borderRadius: 2,
+      backgroundColor: t.border,
     },
     videoTapCatcher: {
       position: 'absolute',
@@ -6686,6 +8738,19 @@ const createStyles = (t: ThemePalette) =>
       backgroundColor: 'rgba(0,0,0,0.001)',
       zIndex: 15,
     },
+    stageLiveSpeedHud: {
+      position: 'absolute',
+      top: 8,
+      left: 8,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: RADII.pill,
+      backgroundColor: 'rgba(15,23,42,0.78)',
+      borderWidth: 1,
+      borderColor: t.primary,
+      zIndex: 27,
+    },
+    stageLiveSpeedText: { color: t.primary, fontSize: 10, fontWeight: '900' },
     stageHairlineTrack: {
       position: 'absolute',
       left: 0,
@@ -6766,7 +8831,41 @@ const createStyles = (t: ThemePalette) =>
     iconActionStrip: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 8,
+      gap: 6,
+      paddingVertical: 2,
+    },
+    clipActionTile: {
+      minWidth: 54,
+      height: 48,
+      paddingHorizontal: 7,
+      paddingVertical: 5,
+      borderRadius: RADII.md,
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: t.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 3,
+    },
+    clipActionLabel: {
+      color: t.textSecondary,
+      fontSize: 9.5,
+      fontWeight: '800',
+    },
+    clipActionLabelActive: { color: t.onPrimary },
+    clipActionLabelWarn: { color: t.dangerText },
+    editGuideCard: {
+      backgroundColor: t.surfaceSubtle,
+      borderRadius: RADII.md,
+      borderWidth: 1,
+      borderColor: t.border,
+      padding: 9,
+    },
+    editGuideText: {
+      color: t.textSecondary,
+      fontSize: 10.5,
+      fontWeight: '600',
+      lineHeight: 16,
     },
     iconActionBtn: {
       width: 40,
@@ -7026,13 +9125,15 @@ const createStyles = (t: ThemePalette) =>
     timingMeta: { color: t.primary, fontSize: 11, fontWeight: '800' },
     stickerBadgeCard: {
       width: '31.5%',
-      paddingVertical: 10,
+      paddingVertical: 8,
       paddingHorizontal: 6,
-      borderWidth: 1.5,
+      borderWidth: 1.25,
       alignItems: 'center',
       justifyContent: 'center',
+      gap: 2,
     },
     stickerBadgeText: { fontSize: 10, fontWeight: '900', letterSpacing: 0.4, textAlign: 'center' },
+    stickerSubTag: { fontSize: 7.5, fontWeight: '800', color: 'rgba(226,232,240,0.68)', letterSpacing: 0.6 },
     emojiTileCard: {
       width: '15%',
       aspectRatio: 1,
@@ -7231,8 +9332,147 @@ const createStyles = (t: ThemePalette) =>
     },
     tracksShortcutText: { color: t.textSecondary, fontSize: 11, fontWeight: '800' },
     tracksShortcutTextActive: { color: t.primary },
-    workspacePane: { flex: 1 },
-    workspaceBody: { paddingBottom: 6, gap: 8 },
+    workspacePane: { flex: 1, minHeight: 175 },
+    workspacePaneSnug: { flexGrow: 0, maxHeight: 230 },
+    aiStripPane: { flexGrow: 0, maxHeight: 46 },
+    workspaceBody: { paddingBottom: 14, gap: 8 },
+    sheetHandleWrap: {
+      gap: 4,
+    },
+    sheetHandleBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: t.surface,
+      borderRadius: RADII.sm,
+      borderWidth: 1,
+      borderColor: t.border,
+      paddingHorizontal: 8,
+      paddingVertical: 5,
+      gap: 6,
+    },
+    sheetHandleTitle: {
+      color: t.textPrimary,
+      fontSize: 11,
+      fontWeight: '900',
+    },
+    scopeSegTrack: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: t.surfaceSubtle,
+      borderRadius: RADII.pill,
+      borderWidth: 1,
+      borderColor: t.border,
+      padding: 2,
+      gap: 2,
+    },
+    scopeSegBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      paddingHorizontal: 7,
+      paddingVertical: 3,
+      borderRadius: RADII.pill,
+    },
+    scopeSegBtnActive: {
+      backgroundColor: t.primary,
+    },
+    scopeSegText: {
+      color: t.textSecondary,
+      fontSize: 9.5,
+      fontWeight: '800',
+    },
+    scopeSegTextActive: {
+      color: t.onPrimary,
+    },
+    editFeedbackBar: {
+      backgroundColor: t.primarySoft,
+      borderRadius: RADII.sm,
+      borderWidth: 1,
+      borderColor: t.border,
+      paddingHorizontal: 9,
+      paddingVertical: 3,
+    },
+    editFeedbackText: {
+      color: t.primary,
+      fontSize: 10,
+      fontWeight: '800',
+    },
+    sheetGrabberPill: {
+      width: 34,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: t.border,
+    },
+    sheetHandleActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    sheetActionChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: RADII.pill,
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: t.border,
+    },
+    sheetActionChipActive: {
+      borderColor: t.primary,
+      backgroundColor: t.primarySoft,
+    },
+    sheetActionChipText: { color: t.textSecondary, fontSize: 10, fontWeight: '800' },
+    sheetActionChipTextActive: { color: t.primary },
+    sheetDonePill: {
+      paddingHorizontal: 9,
+      paddingVertical: 3.5,
+      borderRadius: RADII.pill,
+      backgroundColor: t.primary,
+    },
+    sheetDoneText: { color: t.onPrimary, fontSize: 10, fontWeight: '900' },
+    timelineCollapsedBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: t.surface,
+      borderRadius: RADII.sm,
+      borderWidth: 1,
+      borderColor: t.border,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      gap: 8,
+    },
+    timelineCollapsedPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: t.primarySoft,
+      borderRadius: RADII.pill,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderWidth: 1,
+      borderColor: t.border,
+    },
+    timelineCollapsedText: { color: t.primary, fontSize: 10, fontWeight: '800' },
+    timelineMiniScrubWrap: {
+      flex: 1,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: t.surfaceSubtle,
+      overflow: 'hidden',
+    },
+    timelineMiniScrubFill: {
+      height: '100%',
+      backgroundColor: t.primary,
+    },
+    timelineMiniTime: {
+      color: t.textMuted,
+      fontSize: 9.5,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
     miniActionLink: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -7268,6 +9508,10 @@ const createStyles = (t: ThemePalette) =>
       gap: 4,
       ...CARD_ELEVATION,
     },
+    timelineWindowCompact: {
+      paddingVertical: 5,
+      paddingHorizontal: 7,
+    },
     parallelTimelineGrid: {
       flexDirection: 'row',
       alignItems: 'flex-start',
@@ -7276,6 +9520,25 @@ const createStyles = (t: ThemePalette) =>
     parallelLabelCol: {
       width: 52,
       gap: 4,
+    },
+    parallelLabelColCompact: {
+      width: 56,
+      gap: 3,
+    },
+    timelineHeaderBtns: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+    },
+    timelineHideBtn: {
+      width: 18,
+      height: 18,
+      borderRadius: 9,
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: t.border,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     zoomToggleBtn: {
       height: 18,
@@ -7335,6 +9598,9 @@ const createStyles = (t: ThemePalette) =>
       zIndex: 22,
       elevation: 4,
     },
+    timelineAddClipBtnCompact: {
+      top: 5,
+    },
     canvasBgChip: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -7362,6 +9628,12 @@ const createStyles = (t: ThemePalette) =>
       position: 'relative',
       backgroundColor: t.surfaceSubtle,
       borderRadius: 6,
+    },
+    parallelVideoRowCompact: {
+      height: 34,
+    },
+    parallelLaneCompact: {
+      height: 22,
     },
     parallelTransNode: {
       position: 'absolute',
@@ -7491,6 +9763,12 @@ const createStyles = (t: ThemePalette) =>
       gap: 2,
       borderWidth: 1,
       borderColor: 'transparent',
+    },
+    dockItemCompact: {
+      minWidth: 48,
+      minHeight: 38,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
     },
     dockItemActive: { backgroundColor: t.primarySoft, borderColor: t.primary },
     dockLabel: { color: t.textSecondary, fontSize: 10, fontWeight: '800' },
@@ -7757,27 +10035,6 @@ const createStyles = (t: ThemePalette) =>
     wordText: { color: t.textPrimary, fontSize: 12, fontWeight: '600' },
     wordEmphasis: { color: t.warningBorder, fontWeight: '900' },
     wordDeleted: { color: t.dangerText, textDecorationLine: 'line-through' },
-    audioRow: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      backgroundColor: t.surfaceSubtle,
-      padding: 10,
-      borderRadius: RADII.md,
-      borderWidth: 1,
-      borderColor: t.border,
-    },
-    audioTitle: { color: t.textPrimary, fontSize: 12, fontWeight: '800' },
-    audioVal: { color: t.successText, fontSize: 11, fontWeight: '800' },
-    songGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-    songCard: {
-      width: '48%',
-      backgroundColor: t.surfaceSubtle,
-      padding: 9,
-      borderRadius: RADII.md,
-      borderWidth: 1.5,
-      borderColor: t.border,
-    },
     aiPolishStrip: { flexDirection: 'row', gap: 8, paddingVertical: 2 },
     aiPolishPill: {
       flexDirection: 'row',
@@ -7964,6 +10221,7 @@ const createStyles = (t: ThemePalette) =>
     sparklePos1: { top: '16%', left: '16%' },
     sparklePos2: { top: '26%', right: '18%' },
     sparklePos3: { bottom: '28%', left: '72%' },
+    sparklePos4: { top: '54%', left: '14%' },
     sunbeamOverlay: {
       position: 'absolute',
       top: 0,
@@ -7973,6 +10231,99 @@ const createStyles = (t: ThemePalette) =>
       backgroundColor: 'rgba(251,191,36,0.16)',
       borderTopWidth: 28,
       borderTopColor: 'rgba(254,240,138,0.22)',
+    },
+    lightLeakTop: {
+      position: 'absolute',
+      top: -12,
+      right: -12,
+      width: '58%',
+      height: '44%',
+      borderRadius: 90,
+      backgroundColor: 'rgba(249,115,22,0.26)',
+    },
+    lightLeakSide: {
+      position: 'absolute',
+      bottom: 10,
+      left: -14,
+      width: '42%',
+      height: '38%',
+      borderRadius: 90,
+      backgroundColor: 'rgba(236,72,153,0.18)',
+    },
+    halationOverlay: {
+      position: 'absolute',
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+      borderWidth: 10,
+      borderColor: 'rgba(254,243,199,0.24)',
+      backgroundColor: 'rgba(255,251,235,0.08)',
+    },
+    super8FrameOverlay: {
+      position: 'absolute',
+      top: 4,
+      right: 4,
+      bottom: 4,
+      left: 4,
+      borderRadius: 14,
+      borderWidth: 8,
+      borderColor: '#020617',
+    },
+    sepiaDustTint: {
+      position: 'absolute',
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+      backgroundColor: 'rgba(180,83,9,0.18)',
+    },
+    dustSpeck: { position: 'absolute', color: 'rgba(254,243,199,0.55)', fontSize: 18, fontWeight: '900' },
+    velocityBlurLeft: {
+      position: 'absolute',
+      top: 0,
+      bottom: 0,
+      left: 0,
+      width: 14,
+      backgroundColor: 'rgba(56,189,248,0.18)',
+    },
+    velocityBlurRight: {
+      position: 'absolute',
+      top: 0,
+      bottom: 0,
+      right: 0,
+      width: 14,
+      backgroundColor: 'rgba(56,189,248,0.18)',
+    },
+    camShakeFrame: {
+      position: 'absolute',
+      top: 2,
+      right: 2,
+      bottom: 2,
+      left: 2,
+      borderWidth: 2,
+      borderColor: 'rgba(244,63,94,0.45)',
+    },
+    crtScanOverlay: {
+      position: 'absolute',
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+      borderWidth: 2,
+      borderColor: 'rgba(52,211,153,0.45)',
+    },
+    crtLineTop: { position: 'absolute', top: '33%', left: 0, right: 0, height: 1, backgroundColor: 'rgba(52,211,153,0.35)' },
+    crtLineMid: { position: 'absolute', top: '66%', left: 0, right: 0, height: 1, backgroundColor: 'rgba(52,211,153,0.35)' },
+    blurHaloOverlay: {
+      position: 'absolute',
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+      borderWidth: 22,
+      borderColor: 'rgba(2,6,23,0.52)',
+      borderRadius: 36,
     },
     cinemaBarTop: {
       position: 'absolute',
@@ -8093,23 +10444,71 @@ const createStyles = (t: ThemePalette) =>
       opacity: 0.9,
     },
     effectCard: {
-      width: 78,
+      width: 82,
       paddingVertical: 8,
       paddingHorizontal: 6,
-      borderRadius: RADII.sm,
-      borderWidth: 1,
+      borderRadius: RADII.md,
+      borderWidth: 1.2,
       borderColor: t.border,
       backgroundColor: t.surfaceSubtle,
       alignItems: 'center',
-      gap: 2,
+      gap: 3,
     },
     effectCardActive: {
       borderColor: t.primary,
       backgroundColor: t.primarySoft,
     },
-    effectBadge: { fontSize: 16 },
+    effectIconHalo: {
+      width: 30,
+      height: 30,
+      borderRadius: 15,
+      borderWidth: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    effectBadge: { fontSize: 15 },
     effectTitle: { color: t.textPrimary, fontSize: 10, fontWeight: '800', textAlign: 'center' },
-    effectDesc: { color: t.textMuted, fontSize: 9, fontWeight: '600', textAlign: 'center' },
+    effectDesc: { color: t.textMuted, fontSize: 8.5, fontWeight: '600', textAlign: 'center' },
+    lockedBtnOpacity: { opacity: 0.65 },
+    lockOverlayPill: {
+      position: 'absolute',
+      top: 4,
+      right: 4,
+      backgroundColor: 'rgba(2, 6, 23, 0.86)',
+      paddingHorizontal: 4,
+      paddingVertical: 1.5,
+      borderRadius: 4,
+      borderWidth: 1,
+      borderColor: '#38bdf8',
+    },
+    lockOverlayText: { color: '#38bdf8', fontSize: 7, fontWeight: '900' },
+    textSpecimenCard: {
+      width: 80,
+      padding: 5,
+      borderRadius: RADII.md,
+      borderWidth: 1.2,
+      borderColor: t.border,
+      backgroundColor: t.surfaceSubtle,
+      alignItems: 'center',
+      gap: 4,
+    },
+    textSpecimenCardActive: {
+      borderColor: t.primary,
+      backgroundColor: t.primarySoft,
+    },
+    textSpecimenBox: {
+      width: '100%',
+      height: 34,
+      borderWidth: 1.2,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 4,
+    },
+    textSpecimenName: {
+      color: t.textSecondary,
+      fontSize: 9.5,
+      fontWeight: '800',
+    },
     maskCircleOverlay: {
       borderWidth: 28,
       borderColor: 'rgba(2,6,23,0.88)',
@@ -8224,4 +10623,5 @@ const createStyles = (t: ThemePalette) =>
       borderColor: t.border,
     },
     stickerEmptyText: { color: t.textMuted, fontSize: 11.5, fontWeight: '700' },
+    hiddenAudioPlayer: { position: 'absolute', width: 1, height: 1, opacity: 0 },
   });

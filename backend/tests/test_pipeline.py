@@ -172,6 +172,29 @@ def test_prompt_to_video_and_custom_fps_export(tmp_path: Path) -> None:
     assert job["fps"] == 60
     assert job["bitrate_tier"] == "master"
 
+    # Verify AI template-driven generation applies template LUT/FX/overlay and exact non-duplicated duration
+    tpl_res = client.post(
+        "/api/projects/prompt",
+        json={
+            "prompt": "Futuristic studio host breaks down 4K AI editing in three steps.",
+            "title": "AI Workflow Breakdown",
+            "template_id": "tech_host",
+            "duration_sec": 8.0,
+            "aspect_ratio": "16:9",
+            "category": "corporate_explainer",
+            "quality_preset": "1080p_60fps",
+            "target_platforms": ["youtube_long"],
+        },
+    )
+    assert tpl_res.status_code == 200
+    tpl_bp = tpl_res.json()["blueprint"]
+    assert abs(tpl_bp["analysis_metadata"]["edited_duration_sec"] - 8.0) <= 0.35
+    assert len(tpl_bp["timeline_segments"]) == 3
+    assert tpl_bp["profile"]["color_lut"] == "cyber_neon.cube"
+    assert tpl_bp["profile"]["video_fx"] == "neon_edge"
+    assert tpl_bp["captions"]["template_id"] == "neon_glow"
+    assert any(o["overlay_id"] == "ovl_tpl_01" for o in tpl_bp["overlays"])
+
 
 def test_multiclip_upload_stitching(tmp_path: Path) -> None:
     from app.media_pipeline import generate_demo_video, resolve_ffmpeg_binaries
@@ -202,6 +225,7 @@ def test_multiclip_upload_stitching(tmp_path: Path) -> None:
     assert res.status_code == 200
     body = res.json()
     assert len(body["project"]["raw_clips"]) == 2
+    assert all(c.get("proxy_uri") for c in body["project"]["raw_clips"])
     clip_ids = {s["clip_id"] for s in body["blueprint"]["timeline_segments"]}
     assert "clip_001" in clip_ids
     assert "clip_002" in clip_ids
@@ -249,10 +273,11 @@ def test_voice_fx_fade_matte_and_opacity_render(tmp_path: Path) -> None:
     bp["timeline_segments"][0]["opacity"] = 0.85
     bp["timeline_segments"][0]["fade_in_sec"] = 0.5
     bp["timeline_segments"][0]["fade_out_sec"] = 0.5
-    bp["timeline_segments"][0]["mask_shape"] = "diamond"
+    bp["timeline_segments"][0]["mask_shape"] = "linear"
     bp["timeline_segments"][0]["mask_scale"] = 0.8
     bp["timeline_segments"][0]["mask_invert"] = True
     bp["timeline_segments"][0]["mask_feather"] = 4.0
+    bp["timeline_segments"][0]["mask_rotation_deg"] = 12.0
     bp["timeline_segments"][0]["fine_rotate_deg"] = 4.5
     bp["timeline_segments"][0]["clip_filter"] = "leica_mono.cube"
     bp["timeline_segments"][0]["clip_video_fx"] = "glitch"
@@ -261,6 +286,7 @@ def test_voice_fx_fade_matte_and_opacity_render(tmp_path: Path) -> None:
             "pip_id": "pip_01",
             "label": "PIP 1",
             "shape": "heart",
+            "animation": "pop",
             "x_pct": 74.0,
             "y_pct": 22.0,
             "scale": 1.1,
@@ -290,3 +316,257 @@ def test_voice_fx_fade_matte_and_opacity_render(tmp_path: Path) -> None:
     )
     assert render_res.status_code == 200
     assert render_res.json()["jobs"][0]["status"] == "completed"
+
+
+def test_silent_video_and_extensionless_upload(tmp_path: Path) -> None:
+    import subprocess
+    from app.media_pipeline import resolve_ffmpeg_binaries
+
+    ffmpeg_bin, _ = resolve_ffmpeg_binaries()
+    silent_mp4 = tmp_path / "silent_screen.mp4"
+    subprocess.run(
+        [
+            ffmpeg_bin,
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=navy:s=720x1280:r=30:d=2.0",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            str(silent_mp4),
+        ],
+        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+
+    app = create_app(data_dir=tmp_path / "store")
+    client = TestClient(app)
+
+    with open(silent_mp4, "rb") as fh:
+        res = client.post(
+            "/api/projects",
+            files=[("files", ("rn_image_picker_lib_temp_9981.null", fh, "video/mp4"))],
+            data={
+                "title": "Silent Screen Clip",
+                "category": "mini_vlog",
+                "quality_preset": "1080p_30fps",
+                "target_platforms": "youtube_shorts",
+            },
+        )
+    assert res.status_code == 200
+    body = res.json()
+    raw_clip = body["project"]["raw_clips"][0]
+    assert raw_clip["filename"].endswith(".mp4")
+    assert raw_clip["duration_sec"] >= 1.5
+    assert raw_clip["proxy_uri"]
+    assert len(body["blueprint"]["timeline_segments"]) >= 1
+
+
+def test_live_audio_streams_local_upload_and_mix_render(tmp_path: Path) -> None:
+    from app.audio_synth import ensure_sfx_preview_wav
+
+    app = create_app(data_dir=tmp_path / "store")
+    client = TestClient(app)
+
+    # 1. Built-in synthesized live audio library & SFX streams return valid WAV audio
+    lib_res = client.get("/api/audio/library/lofi_indie_01.wav")
+    assert lib_res.status_code == 200
+    assert lib_res.content[:4] == b"RIFF"
+
+    sfx_res = client.get("/api/audio/sfx/whoosh.wav")
+    assert sfx_res.status_code == 200
+    assert sfx_res.content[:4] == b"RIFF"
+
+    afro_res = client.get("/api/audio/library/afro_lagos_24.wav")
+    assert afro_res.status_code == 200
+    assert afro_res.content[:4] == b"RIFF"
+
+    game_res = client.get("/api/audio/library/game_boss_27.wav")
+    assert game_res.status_code == 200
+    assert game_res.content[:4] == b"RIFF"
+
+    # 2. Demo project + uploaded local WAV track + SFX cue render cleanly via FFmpeg amix
+    demo = client.post("/api/projects/demo", json={"title": "Audio Mix Test"}).json()
+    project_id = demo["project"]["project_id"]
+    bp = demo["blueprint"]
+
+    local_wav = ensure_sfx_preview_wav(tmp_path / "local_gen", "bass_drop")
+    with open(local_wav, "rb") as fh:
+        up_res = client.post(
+            f"/api/projects/{project_id}/audio",
+            files={"file": ("my_local_beat.wav", fh, "audio/wav")},
+            data={"kind": "music"},
+        )
+    assert up_res.status_code == 200
+    up_body = up_res.json()
+    assert up_body["audio_url"].startswith(f"/api/projects/{project_id}/audio/")
+
+    get_aud = client.get(up_body["audio_url"])
+    assert get_aud.status_code == 200
+
+    bp["audio_mix"]["bg_music"]["audio_url"] = up_body["audio_url"]
+    bp["audio_mix"]["bg_music"]["is_local"] = True
+    bp["audio_mix"]["bg_music"]["track_title"] = "my_local_beat"
+    bp["audio_mix"]["bg_music"]["genre"] = "Local Audio"
+    bp["sfx_events"] = [
+        {"event_id": "sfx_t1", "sfx_id": "whoosh", "label": "Whoosh", "at_sec": 0.4, "volume": 0.9}
+    ]
+    assert client.put(f"/api/projects/{project_id}/blueprint", json=bp).status_code == 200
+
+    render_res = client.post(
+        f"/api/projects/{project_id}/render?sync=true",
+        json={
+            "platforms": ["youtube_shorts"],
+            "resolution_tier": "720p",
+            "fps": 30,
+            "codec": "h264",
+            "bitrate_tier": "standard",
+            "aspect_ratio": "9:16",
+        },
+    )
+    assert render_res.status_code == 200
+    assert render_res.json()["jobs"][0]["status"] == "completed"
+
+
+def test_visual_fx_intensity_and_creative_overlay_render(tmp_path: Path) -> None:
+    app = create_app(data_dir=tmp_path / "store")
+    client = TestClient(app)
+
+    demo = client.post("/api/projects/demo", json={"title": "Visual FX & Styled Text"}).json()
+    project_id = demo["project"]["project_id"]
+    bp = demo["blueprint"]
+
+    bp["profile"]["video_fx"] = "light_leak"
+    bp["profile"]["fx_intensity"] = 0.75
+    bp["profile"]["filter_intensity"] = 0.9
+    bp["stickers"] = [
+        {
+            "sticker_id": "stk_glass_01",
+            "emoji": "+",
+            "label": "+ FOLLOW",
+            "variant": "cta",
+            "sub_variant": "glass",
+            "bg_hex": "#312e81",
+            "accent_hex": "#e0e7ff",
+            "start_sec": 0.0,
+            "end_sec": 2.0,
+            "x_pct": 50.0,
+            "y_pct": 24.0,
+            "scale": 1.0,
+            "animation": "pop",
+        }
+    ]
+    bp["overlays"] = [
+        {
+            "overlay_id": "ovl_style_01",
+            "text": "GRWM STUDIO",
+            "style": "outline_stroke",
+            "font_style": "condensed_impact",
+            "bg_style": "outline_stroke",
+            "color_hex": "#f8fafc",
+            "rotation_deg": 4.0,
+            "shadow": True,
+            "stroke_color": "#22d3ee",
+            "pill_radius": 8.0,
+            "animation": "typewriter",
+            "start_sec": 0.0,
+            "end_sec": 2.0,
+            "x_pct": 50.0,
+            "y_pct": 18.0,
+            "scale": 1.0,
+        }
+    ]
+    if bp.get("timeline_segments"):
+        bp["timeline_segments"][0]["zoom_keyframes"] = [
+            {"at_sec": 0.0, "scale": 1.0, "easing": "smooth"},
+            {"at_sec": 1.5, "scale": 1.3, "easing": "smooth"},
+        ]
+    put_res = client.put(f"/api/projects/{project_id}/blueprint", json=bp)
+    assert put_res.status_code == 200
+    saved_bp = put_res.json().get("blueprint", put_res.json())
+    assert saved_bp["profile"]["video_fx"] == "light_leak"
+    assert saved_bp["profile"]["fx_intensity"] == 0.75
+    assert saved_bp["stickers"][0]["sub_variant"] == "glass"
+    assert saved_bp["overlays"][0]["rotation_deg"] == 4.0
+
+    render_res = client.post(
+        f"/api/projects/{project_id}/render?sync=true",
+        json={
+            "platforms": ["youtube_shorts"],
+            "resolution_tier": "720p",
+            "fps": 30,
+            "codec": "h264",
+            "bitrate_tier": "standard",
+            "aspect_ratio": "9:16",
+        },
+    )
+    assert render_res.status_code == 200
+    assert render_res.json()["jobs"][0]["status"] == "completed"
+
+
+def test_subscription_plan_catalog_switching_and_render_gating(tmp_path: Path) -> None:
+    app = create_app(data_dir=tmp_path / "store")
+    client = TestClient(app)
+
+    # 1. Default plan is Starter Free with 3 plan tiers returned
+    plans_res = client.get("/api/plans")
+    assert plans_res.status_code == 200
+    plans_body = plans_res.json()
+    assert plans_body["active_plan"] == "free"
+    assert len(plans_body["plans"]) == 3
+
+    demo = client.post("/api/projects/demo", json={"title": "Plan Gating Test"}).json()
+    project_id = demo["project"]["project_id"]
+
+    # 2. Enforced Free plan blocks 2K/4K/60fps/HEVC render with HTTP 403
+    blocked_res = client.post(
+        f"/api/projects/{project_id}/render?sync=true",
+        json={
+            "platforms": ["youtube_shorts"],
+            "resolution_tier": "4k",
+            "fps": 60,
+            "codec": "h265",
+            "bitrate_tier": "master",
+            "enforce_plan": True,
+        },
+    )
+    assert blocked_res.status_code == 403
+
+    # 3. Switching to Creator allows 2K 60fps but still blocks 4K
+    up_creator = client.put("/api/plan", json={"plan_id": "creator"})
+    assert up_creator.status_code == 200
+    assert up_creator.json()["active_plan"] == "creator"
+    blocked_4k = client.post(
+        f"/api/projects/{project_id}/render?sync=true",
+        json={
+            "platforms": ["youtube_shorts"],
+            "resolution_tier": "4k",
+            "fps": 60,
+            "enforce_plan": True,
+        },
+    )
+    assert blocked_4k.status_code == 403
+
+    # 4. Activating Studio Pro unlocks all tiers including 4K 60fps HEVC Master
+    up_pro = client.put("/api/plan", json={"plan_id": "pro_studio"})
+    assert up_pro.status_code == 200
+    assert up_pro.json()["active_plan"] == "pro_studio"
+    ok_pro = client.post(
+        f"/api/projects/{project_id}/render?sync=true",
+        json={
+            "platforms": ["youtube_shorts"],
+            "resolution_tier": "720p",
+            "fps": 60,
+            "codec": "h265",
+            "bitrate_tier": "master",
+            "enforce_plan": True,
+        },
+    )
+    assert ok_pro.status_code == 200
+    assert ok_pro.json()["jobs"][0]["status"] == "completed"

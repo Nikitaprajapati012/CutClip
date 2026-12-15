@@ -9,6 +9,13 @@ import {
   View,
 } from 'react-native';
 import {
+  getPlanDefinition,
+  getRequiredPlanBadge,
+  hasPlanAccess,
+  type PlanFeatureKey,
+  type PlanTierId,
+} from '../data/plans';
+import {
   ASPECT_OPTIONS,
   BITRATE_OPTIONS,
   CODEC_OPTIONS,
@@ -33,6 +40,8 @@ interface Props {
   theme: ThemePalette;
   apiBase: string;
   hasProject: boolean;
+  planId?: PlanTierId;
+  onRequestUpgrade?: (featureKey?: PlanFeatureKey, label?: string) => void;
   resolution: ResolutionTier;
   onChangeResolution: (r: ResolutionTier) => void;
   fps: ExportFps;
@@ -60,6 +69,8 @@ export function ExportSettingsView({
   theme,
   apiBase,
   hasProject,
+  planId = 'pro_studio',
+  onRequestUpgrade,
   resolution,
   onChangeResolution,
   fps,
@@ -84,6 +95,7 @@ export function ExportSettingsView({
 }: Props): React.JSX.Element {
   const styles = useMemo(() => createStyles(theme), [theme]);
 
+  const activePlan = getPlanDefinition(planId);
   const estMbps =
     (resolution === '4k' ? 42 : resolution === '2k' ? 24 : resolution === '1080p' ? 14 : 7) *
     (fps === 60 ? 1.35 : fps === 24 ? 0.85 : 1.0) *
@@ -93,6 +105,26 @@ export function ExportSettingsView({
 
   return (
     <View style={styles.container}>
+      {/* Plan Entitlement Ceiling Banner */}
+      <Pressable
+        testID="export-plan-banner"
+        onPress={() => onRequestUpgrade?.(undefined, 'Export Quality & Codecs')}
+        style={[styles.planCeilingBanner, { borderColor: activePlan.accentHex }]}
+      >
+        <View style={styles.planCeilingLeft}>
+          <Text style={[styles.planCeilingBadge, { color: activePlan.accentHex }]}>
+            {activePlan.shortBadge}
+          </Text>
+          <Text style={styles.planCeilingText}>
+            Max {activePlan.maxResolution.toUpperCase()} · {activePlan.maxFps} FPS
+            {activePlan.allowHevc ? ' · HEVC Master' : ' · Tap to unlock 2K/4K'}
+          </Text>
+        </View>
+        {planId !== 'pro_studio' && (
+          <Text style={[styles.planUpgradeCta, { color: activePlan.accentHex }]}>Upgrade →</Text>
+        )}
+      </Pressable>
+
       {/* Live Export Spec Summary Banner */}
       <View style={styles.specSummaryBar}>
         <View style={styles.specMetric}>
@@ -128,22 +160,36 @@ export function ExportSettingsView({
             codec: VideoCodec;
             tier: BitrateTier;
           }>
-        ).map(preset => (
-          <Pressable
-            key={preset.id}
-            testID={`export-preset-${preset.id}`}
-            onPress={() => {
-              onChangeResolution(preset.res);
-              onChangeFps(preset.fps);
-              onChangeAspectRatio(preset.ratio);
-              onChangeCodec(preset.codec);
-              onChangeBitrateTier(preset.tier);
-            }}
-            style={styles.quickPresetChip}
-          >
-            <Text style={styles.quickPresetText}>{preset.label}</Text>
-          </Pressable>
-        ))}
+        ).map(preset => {
+          const presetLocked =
+            (preset.res === '4k' && !hasPlanAccess(planId, 'export_4k')) ||
+            (preset.res === '2k' && !hasPlanAccess(planId, 'export_2k')) ||
+            (preset.fps === 60 && !hasPlanAccess(planId, 'export_60fps'));
+          const reqKey: PlanFeatureKey =
+            preset.res === '4k' ? 'export_4k' : preset.fps === 60 ? 'export_60fps' : 'export_2k';
+          return (
+            <Pressable
+              key={preset.id}
+              testID={`export-preset-${preset.id}`}
+              onPress={() => {
+                if (presetLocked && onRequestUpgrade) {
+                  onRequestUpgrade(reqKey, preset.label);
+                  return;
+                }
+                onChangeResolution(preset.res);
+                onChangeFps(preset.fps);
+                onChangeAspectRatio(preset.ratio);
+                onChangeCodec(preset.codec);
+                onChangeBitrateTier(preset.tier);
+              }}
+              style={[styles.quickPresetChip, presetLocked && styles.lockedCard]}
+            >
+              <Text style={styles.quickPresetText}>
+                {preset.label}{presetLocked ? ' 🔒' : ''}
+              </Text>
+            </Pressable>
+          );
+        })}
       </ScrollView>
 
       {/* Video Export Parameters */}
@@ -157,17 +203,26 @@ export function ExportSettingsView({
         <View style={styles.optionRow}>
           {RESOLUTION_OPTIONS.map(opt => {
             const active = resolution === opt.id;
+            const reqKey: PlanFeatureKey | null =
+              opt.id === '4k' ? 'export_4k' : opt.id === '2k' ? 'export_2k' : null;
+            const locked = Boolean(reqKey && !hasPlanAccess(planId, reqKey));
             return (
               <Pressable
                 key={opt.id}
                 testID={`export-res-${opt.id}`}
-                onPress={() => onChangeResolution(opt.id)}
-                style={[styles.optionCard, active && styles.optionCardActive]}
+                onPress={() => {
+                  if (locked && reqKey && onRequestUpgrade) {
+                    onRequestUpgrade(reqKey);
+                    return;
+                  }
+                  onChangeResolution(opt.id);
+                }}
+                style={[styles.optionCard, active && styles.optionCardActive, locked && styles.lockedCard]}
               >
                 <Text style={[styles.optTitle, active && styles.optTitleActive]}>
-                  {opt.label}
+                  {opt.label}{locked ? ' 🔒' : ''}
                 </Text>
-                <Text style={styles.optSub}>{opt.sub}</Text>
+                <Text style={styles.optSub}>{locked && reqKey ? getRequiredPlanBadge(reqKey) : opt.sub}</Text>
               </Pressable>
             );
           })}
@@ -177,17 +232,24 @@ export function ExportSettingsView({
         <View style={styles.optionRow}>
           {FPS_OPTIONS.map(opt => {
             const active = fps === opt.id;
+            const locked = opt.id === 60 && !hasPlanAccess(planId, 'export_60fps');
             return (
               <Pressable
                 key={opt.id}
                 testID={`export-fps-${opt.id}`}
-                onPress={() => onChangeFps(opt.id)}
-                style={[styles.optionCard, active && styles.optionCardActive]}
+                onPress={() => {
+                  if (locked && onRequestUpgrade) {
+                    onRequestUpgrade('export_60fps');
+                    return;
+                  }
+                  onChangeFps(opt.id);
+                }}
+                style={[styles.optionCard, active && styles.optionCardActive, locked && styles.lockedCard]}
               >
                 <Text style={[styles.optTitle, active && styles.optTitleActive]}>
-                  {opt.label}
+                  {opt.label}{locked ? ' 🔒' : ''}
                 </Text>
-                <Text style={styles.optSub}>{opt.sub}</Text>
+                <Text style={styles.optSub}>{locked ? 'CREATOR' : opt.sub}</Text>
               </Pressable>
             );
           })}
@@ -216,16 +278,24 @@ export function ExportSettingsView({
         <View style={styles.optionRow}>
           {BITRATE_OPTIONS.map(opt => {
             const active = bitrateTier === opt.id;
+            const locked = opt.id === 'master' && !hasPlanAccess(planId, 'export_master_bitrate');
             return (
               <Pressable
                 key={opt.id}
-                onPress={() => onChangeBitrateTier(opt.id)}
-                style={[styles.optionCard, active && styles.optionCardActive]}
+                testID={`export-bitrate-${opt.id}`}
+                onPress={() => {
+                  if (locked && onRequestUpgrade) {
+                    onRequestUpgrade('export_master_bitrate');
+                    return;
+                  }
+                  onChangeBitrateTier(opt.id);
+                }}
+                style={[styles.optionCard, active && styles.optionCardActive, locked && styles.lockedCard]}
               >
                 <Text style={[styles.optTitle, active && styles.optTitleActive]}>
-                  {opt.label}
+                  {opt.label}{locked ? ' 🔒' : ''}
                 </Text>
-                <Text style={styles.optSub}>{opt.sub}</Text>
+                <Text style={styles.optSub}>{locked ? 'PRO' : opt.sub}</Text>
               </Pressable>
             );
           })}
@@ -235,14 +305,22 @@ export function ExportSettingsView({
         <View style={styles.optionRow}>
           {CODEC_OPTIONS.map(opt => {
             const active = codec === opt.id;
+            const locked = opt.id === 'h265' && !hasPlanAccess(planId, 'export_hevc');
             return (
               <Pressable
                 key={opt.id}
-                onPress={() => onChangeCodec(opt.id)}
-                style={[styles.optionCard, active && styles.optionCardActive]}
+                testID={`export-codec-${opt.id}`}
+                onPress={() => {
+                  if (locked && onRequestUpgrade) {
+                    onRequestUpgrade('export_hevc');
+                    return;
+                  }
+                  onChangeCodec(opt.id);
+                }}
+                style={[styles.optionCard, active && styles.optionCardActive, locked && styles.lockedCard]}
               >
                 <Text style={[styles.optTitle, active && styles.optTitleActive]}>
-                  {opt.label}
+                  {opt.label}{locked ? ' 🔒 PRO' : ''}
                 </Text>
               </Pressable>
             );
@@ -401,6 +479,21 @@ export function ExportSettingsView({
 const createStyles = (t: ThemePalette) =>
   StyleSheet.create({
     container: { gap: SPACING.md },
+    planCeilingBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: t.surface,
+      borderRadius: RADII.md,
+      borderWidth: 1,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+    },
+    planCeilingLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 },
+    planCeilingBadge: { fontSize: 10, fontWeight: '900', letterSpacing: 0.8 },
+    planCeilingText: { color: t.textSecondary, fontSize: 11.5, fontWeight: '700', flex: 1 },
+    planUpgradeCta: { fontSize: 11, fontWeight: '900' },
+    lockedCard: { opacity: 0.65 },
     specSummaryBar: {
       flexDirection: 'row',
       alignItems: 'center',

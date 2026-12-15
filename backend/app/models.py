@@ -148,6 +148,8 @@ class BlueprintProfile(BaseModel):
     saturation: float = 1.0
     warmth: float = 0.0
     vignette: float = 0.0
+    filter_intensity: float = 1.0
+    fx_intensity: float = 0.8
     video_fx: str = "none"
     visualizer_style: str = "none"
     fade_matte: float = 0.0
@@ -205,6 +207,7 @@ class TimelineSegment(BaseModel):
     mask_feather: float = 0.0
     mask_x_pct: float = 50.0
     mask_y_pct: float = 50.0
+    mask_rotation_deg: float = 0.0
     opacity: float = 1.0
     fade_in_sec: float = 0.0
     fade_out_sec: float = 0.0
@@ -221,6 +224,8 @@ class PipOverlayItem(BaseModel):
     label: str = "PIP Cam"
     shape: str = "rounded"
     source_clip_id: Optional[str] = None
+    local_uri: Optional[str] = None
+    animation: str = "none"
     x_pct: float = 72.0
     y_pct: float = 24.0
     scale: float = 1.0
@@ -240,6 +245,12 @@ class StickerOverlay(BaseModel):
     sticker_id: str
     emoji: str
     label: str
+    variant: Optional[str] = None
+    sub_variant: Optional[str] = None
+    bg_hex: Optional[str] = None
+    accent_hex: Optional[str] = None
+    opacity: float = 1.0
+    flip_h: bool = False
     start_sec: float = 0.0
     end_sec: float = 4.0
     x_pct: float = 50.0
@@ -256,6 +267,15 @@ class TextOverlayItem(BaseModel):
     font_size: int = 16
     bg_style: str = "pill_dark"
     color_hex: str = "#FFFFFF"
+    opacity: float = 1.0
+    letter_spacing: float = 0.0
+    word_spacing: float = 0.0
+    rotation_deg: float = 0.0
+    shadow: bool = True
+    stroke_color: Optional[str] = None
+    pill_radius: Optional[float] = None
+    align: str = "center"
+    animation: str = "none"
     start_sec: float = 0.0
     end_sec: float = 4.0
     x_pct: float = 50.0
@@ -269,6 +289,9 @@ class SfxEvent(BaseModel):
     label: str
     at_sec: float = 0.0
     volume: float = 0.85
+    audio_url: Optional[str] = None
+    local_uri: Optional[str] = None
+    duration_sec: Optional[float] = None
 
 
 class CaptionWord(BaseModel):
@@ -294,11 +317,15 @@ class VocalChain(BaseModel):
     denoise_model: str = "deepfilternet3"
     eq_preset: str = "studio_warmth_presence"
     voice_fx: str = "original"
+    pitch_semitones: float = 0.0
     target_lufs: float = -14.0
     true_peak_db: float = -1.0
     gain_db: float = 0.0
     volume: float = 1.0
     mute: bool = False
+    solo: bool = False
+    noise_reduction_strength: float = 0.75
+    de_reverb: bool = True
 
 
 class BgMusicConfig(BaseModel):
@@ -308,17 +335,30 @@ class BgMusicConfig(BaseModel):
     bpm: Optional[float] = 104
     base_volume: float = 0.32
     ducked_volume: float = 0.10
+    duck_enabled: bool = True
     fade_in: bool = True
     fade_out: bool = True
+    fade_duration_sec: float = 0.8
+    fade_curve: str = "smooth"
+    beat_snap: bool = False
+    mute: bool = False
+    solo: bool = False
     start_sec: float = 0.0
     end_sec: Optional[float] = None
+    track_offset_sec: float = 0.0
+    loop_song: bool = True
     duck_attack_ms: int = 50
     duck_release_ms: int = 300
+    audio_url: Optional[str] = None
+    local_uri: Optional[str] = None
+    is_local: bool = False
 
 
 class AudioMix(BaseModel):
     vocal_chain: VocalChain = Field(default_factory=VocalChain)
     bg_music: BgMusicConfig = Field(default_factory=BgMusicConfig)
+    extracted_audio: bool = False
+    live_monitor: bool = True
 
 
 class CompositionBlueprint(BaseModel):
@@ -379,6 +419,7 @@ class CreateDemoProjectRequest(BaseModel):
 class PromptVideoRequest(BaseModel):
     prompt: str = Field(min_length=3, max_length=2000)
     title: Optional[str] = None
+    template_id: Optional[str] = None
     category: ContentCategory = ContentCategory.AUTO_DETECT
     duration_sec: float = Field(default=12.0, ge=6.0, le=60.0)
     aspect_ratio: str = "9:16"
@@ -394,6 +435,16 @@ class PromptVideoRequest(BaseModel):
     )
 
 
+class PlanTierId(str, Enum):
+    FREE = "free"
+    CREATOR = "creator"
+    PRO_STUDIO = "pro_studio"
+
+
+class PlanUpdateRequest(BaseModel):
+    plan_id: PlanTierId
+
+
 class RenderRequest(BaseModel):
     platforms: Optional[List[TargetPlatform]] = None
     quality_preset: Optional[QualityPreset] = None
@@ -402,3 +453,5 @@ class RenderRequest(BaseModel):
     codec: Optional[VideoCodec] = None
     bitrate_tier: Optional[BitrateTier] = None
     aspect_ratio: Optional[str] = None
+    plan_id: Optional[PlanTierId] = None
+    enforce_plan: bool = False

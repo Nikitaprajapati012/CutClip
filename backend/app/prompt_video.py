@@ -12,13 +12,14 @@ import subprocess
 import tempfile
 import wave
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import cv2  # type: ignore
 import numpy as np
 from moviepy import AudioFileClip, VideoClip  # type: ignore
 from PIL import Image, ImageDraw, ImageFont
 
+from .audio_synth import ensure_music_preview_wav
 from .director import NICHE_KEYWORDS
 from .media_pipeline import probe_video, run_cmd
 from .models import CaptionWord, ContentCategory
@@ -54,21 +55,184 @@ NICHE_EDGE_VOICES: Dict[str, str] = {
     ContentCategory.DAILY_ROUTINE.value: "en-US-AndrewNeural",
 }
 
+TEMPLATE_STYLE_PRESETS: Dict[str, Dict[str, Any]] = {
+    "chef_avatar": {
+        "character_style": "chef",
+        "role_badge": "CHEF LEO",
+        "palette": ((28, 15, 8), (249, 115, 22), (250, 204, 21)),
+        "color_lut": "crisp_truecolor_food.cube",
+        "video_fx": "none",
+        "caption_template": "hormozi_punch",
+        "frame_style": "none",
+        "visualizer_style": "bars",
+        "music_title": "Kitchen Bounce",
+        "music_genre": "Upbeat Lo-Fi",
+        "bpm": 106,
+        "banner_color": "#facc15",
+        "banner_bg": "pill_dark",
+    },
+    "tech_host": {
+        "character_style": "cyber_host",
+        "role_badge": "CYBER REVIEW",
+        "palette": ((6, 16, 40), (37, 99, 235), (34, 211, 238)),
+        "color_lut": "cyber_neon.cube",
+        "video_fx": "neon_edge",
+        "caption_template": "neon_glow",
+        "frame_style": "neon",
+        "visualizer_style": "bars",
+        "music_title": "Cyber Drive 2077",
+        "music_genre": "Synthwave",
+        "bpm": 122,
+        "banner_color": "#22d3ee",
+        "banner_bg": "neon_glow",
+    },
+    "travel_guide": {
+        "character_style": "explorer",
+        "role_badge": "3D EXPLORER",
+        "palette": ((6, 36, 56), (13, 148, 136), (251, 191, 36)),
+        "color_lut": "golden_hour.cube",
+        "video_fx": "sunbeam",
+        "caption_template": "aesthetic_minimal",
+        "frame_style": "none",
+        "visualizer_style": "none",
+        "music_title": "Tropical Horizon",
+        "music_genre": "Cinematic Acoustic",
+        "bpm": 110,
+        "banner_color": "#facc15",
+        "banner_bg": "glass",
+    },
+    "glow_coach": {
+        "character_style": "glam",
+        "role_badge": "GRWM STYLIST",
+        "palette": ((38, 14, 46), (236, 72, 153), (253, 186, 116)),
+        "color_lut": "pastel_peach.cube",
+        "video_fx": "sparkle_bokeh",
+        "caption_template": "aesthetic_minimal",
+        "frame_style": "rounded",
+        "visualizer_style": "none",
+        "music_title": "Vanilla Latte",
+        "music_genre": "Lo-Fi",
+        "bpm": 96,
+        "banner_color": "#f472b6",
+        "banner_bg": "glass",
+    },
+    "anime_coach": {
+        "character_style": "anime",
+        "role_badge": "ANIME COACH",
+        "palette": ((18, 10, 44), (139, 92, 246), (34, 211, 238)),
+        "color_lut": "vivid_stage_pop.cube",
+        "video_fx": "none",
+        "caption_template": "hormozi_punch",
+        "frame_style": "none",
+        "visualizer_style": "bars",
+        "music_title": "Focus Mode Phonk",
+        "music_genre": "Hype Trap",
+        "bpm": 134,
+        "banner_color": "#a78bfa",
+        "banner_bg": "comic_pop",
+    },
+    "studio_anchor": {
+        "character_style": "anchor",
+        "role_badge": "STUDIO ANCHOR",
+        "palette": ((10, 22, 36), (16, 185, 129), (56, 189, 248)),
+        "color_lut": "natural_skin.cube",
+        "video_fx": "rec_hud",
+        "caption_template": "corporate_clean",
+        "frame_style": "none",
+        "visualizer_style": "bars",
+        "music_title": "Midnight Coffee",
+        "music_genre": "Podcast Lo-Fi",
+        "bpm": 92,
+        "banner_color": "#34d399",
+        "banner_bg": "pill_dark",
+    },
+    "viral_chef": {
+        "character_style": "chef",
+        "role_badge": "VIRAL CHEF",
+        "palette": ((30, 14, 8), (234, 88, 12), (250, 204, 21)),
+        "color_lut": "crisp_truecolor_food.cube",
+        "video_fx": "none",
+        "caption_template": "hormozi_punch",
+        "frame_style": "none",
+        "visualizer_style": "bars",
+        "music_title": "Sizzle Street",
+        "music_genre": "Upbeat Lo-Fi",
+        "bpm": 108,
+        "banner_color": "#fb923c",
+        "banner_bg": "comic_pop",
+    },
+    "cinema_bali": {
+        "character_style": "explorer",
+        "role_badge": "CINEMA REEL",
+        "palette": ((4, 30, 46), (20, 184, 166), (251, 146, 60)),
+        "color_lut": "teal_orange_travel.cube",
+        "video_fx": "cinema_bars",
+        "caption_template": "aesthetic_minimal",
+        "frame_style": "cinema",
+        "visualizer_style": "none",
+        "music_title": "24p Coastal Drift",
+        "music_genre": "Cinematic Acoustic",
+        "bpm": 100,
+        "banner_color": "#2dd4bf",
+        "banner_bg": "gold_luxury",
+    },
+    "glam_grwm": {
+        "character_style": "glam",
+        "role_badge": "GLOW UP",
+        "palette": ((40, 12, 50), (244, 114, 182), (253, 224, 71)),
+        "color_lut": "pastel_peach.cube",
+        "video_fx": "sparkle_bokeh",
+        "caption_template": "aesthetic_minimal",
+        "frame_style": "rounded",
+        "visualizer_style": "none",
+        "music_title": "Peach Morning",
+        "music_genre": "Pop Chill",
+        "bpm": 104,
+        "banner_color": "#f472b6",
+        "banner_bg": "glass",
+    },
+    "creator_saas": {
+        "character_style": "cyber_host",
+        "role_badge": "PRO EXPLAINER",
+        "palette": ((8, 18, 42), (59, 130, 246), (56, 189, 248)),
+        "color_lut": "editorial_clean.cube",
+        "video_fx": "none",
+        "caption_template": "corporate_clean",
+        "frame_style": "none",
+        "visualizer_style": "bars",
+        "music_title": "Creator Studio Beat",
+        "music_genre": "Tech Chill",
+        "bpm": 112,
+        "banner_color": "#60a5fa",
+        "banner_bg": "pill_dark",
+    },
+}
+
+
+def get_template_preset(template_id: Optional[str]) -> Optional[Dict[str, Any]]:
+    if not template_id:
+        return None
+    return TEMPLATE_STYLE_PRESETS.get(template_id)
+
 
 def _load_font(size: int) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
     candidates = [
-        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-        "/System/Library/Fonts/SFNSRounded.ttf",
-        "/System/Library/Fonts/SFNS.ttf",
+        "/System/Library/Fonts/Avenir Next.ttc",
         "/System/Library/Fonts/HelveticaNeue.ttc",
+        "/System/Library/Fonts/SFCompact.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     ]
     for path in candidates:
         if Path(path).exists():
             try:
-                return ImageFont.truetype(path, size=size)
+                idx = 1 if path.endswith("Avenir Next.ttc") or path.endswith("HelveticaNeue.ttc") else 0
+                return ImageFont.truetype(path, size=size, index=idx)
             except Exception:
-                continue
+                try:
+                    return ImageFont.truetype(path, size=size)
+                except Exception:
+                    continue
     try:
         return ImageFont.load_default(size=size)
     except TypeError:
@@ -98,6 +262,42 @@ def _extract_prompt_themes(prompt: str) -> Set[str]:
     return {kw for kw in keywords if kw in lower}
 
 
+def _wrap_text_lines(
+    text: str,
+    font: ImageFont.ImageFont | ImageFont.FreeTypeFont,
+    max_width: int,
+    max_lines: int = 3,
+) -> List[str]:
+    words = [w for w in text.split() if w]
+    if not words:
+        return []
+    lines: List[str] = []
+    current = words[0]
+    for word in words[1:]:
+        trial = f"{current} {word}"
+        try:
+            bbox = font.getbbox(trial)
+            tw = bbox[2] - bbox[0]
+        except Exception:
+            tw = len(trial) * 14
+        if tw <= max_width:
+            current = trial
+        else:
+            lines.append(current)
+            current = word
+            if len(lines) >= max_lines - 1:
+                break
+    consumed = sum(len(l.split()) for l in lines)
+    rest = " ".join(words[consumed:]) if consumed < len(words) else ""
+    if rest:
+        if len(rest) > 42:
+            rest = rest[:39].rstrip() + "..."
+        lines.append(rest)
+    elif current and len(lines) < max_lines:
+        lines.append(current)
+    return lines[:max_lines]
+
+
 def build_prompt_scenes_and_words(
     prompt: str,
     niche: str,
@@ -106,20 +306,25 @@ def build_prompt_scenes_and_words(
     clean_prompt = re.sub(r"\s+", " ", prompt).strip()
     clauses = [c.strip(" ,.;:") for c in re.split(r"[.!?\n]+|,\s+", clean_prompt) if c.strip()]
     if not clauses:
-        clauses = ["Here is your AI generated story"]
+        clauses = ["Every detail shapes the final story"]
 
-    hook_line = clauses[0][:72]
+    topic_label = niche.replace("_", " ").title()
+    hook_line = clauses[0][:76]
     body_line = (
-        clauses[1][:88]
+        clauses[1][:96]
         if len(clauses) > 1
-        else f"3D animated character scene for {niche.replace('_', ' ')}"
+        else f"Step inside the {topic_label.lower()} breakdown — why every second and transition matters."
     )
-    payoff_line = clauses[2][:82] if len(clauses) > 2 else "Save this workflow and follow for more"
+    payoff_line = (
+        clauses[2][:88]
+        if len(clauses) > 2
+        else f"Clear execution wins attention. Save this {topic_label.lower()} story."
+    )
 
     scene_specs = [
-        ("HOOK", hook_line, 0.0, round(duration_sec * 0.30, 2)),
-        ("STORY", body_line, round(duration_sec * 0.30, 2), round(duration_sec * 0.72, 2)),
-        ("PAYOFF", payoff_line, round(duration_sec * 0.72, 2), round(duration_sec, 2)),
+        ("01 HOOK", hook_line, 0.0, round(duration_sec * 0.30, 2)),
+        ("02 STORY", body_line, round(duration_sec * 0.30, 2), round(duration_sec * 0.72, 2)),
+        ("03 PAYOFF", payoff_line, round(duration_sec * 0.72, 2), round(duration_sec, 2)),
     ]
 
     words: List[CaptionWord] = []
@@ -165,281 +370,245 @@ def _clamp_rgb(col: Tuple[int, int, int], factor: float) -> Tuple[int, int, int]
     )
 
 
-def _draw_3d_sphere(
-    draw: ImageDraw.ImageDraw,
-    cx: int,
-    cy: int,
-    r: int,
-    base_rgb: Tuple[int, int, int],
-    alpha: int = 255,
-) -> None:
-    """Draw a 3D-shaded sphere using multi-layer radial highlight & rim falloff."""
-    dark_rim = _clamp_rgb(base_rgb, 0.58)
-    mid = base_rgb
-    hi = (
-        min(255, int(base_rgb[0] + (255 - base_rgb[0]) * 0.45)),
-        min(255, int(base_rgb[1] + (255 - base_rgb[1]) * 0.45)),
-        min(255, int(base_rgb[2] + (255 - base_rgb[2]) * 0.45)),
-    )
-    draw.ellipse((cx - r + 5, cy - r + 8, cx + r + 5, cy + r + 8), fill=(2, 6, 23, int(alpha * 0.35)))
-    draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(*dark_rim, alpha))
-    lx, ly = cx - int(r * 0.12), cy - int(r * 0.12)
-    lr = int(r * 0.86)
-    draw.ellipse((lx - lr, ly - lr, lx + lr, ly + lr), fill=(*mid, alpha))
-    hx, hy = cx - int(r * 0.28), cy - int(r * 0.28)
-    hr = max(4, int(r * 0.44))
-    draw.ellipse((hx - hr, hy - hr, hx + hr, hy + hr), fill=(*hi, int(alpha * 0.72)))
-    sr = max(2, int(r * 0.16))
-    draw.ellipse((hx - sr, hy - sr, hx + sr, hy + sr), fill=(255, 255, 255, int(alpha * 0.88)))
-
-
-def _draw_3d_torso(
-    draw: ImageDraw.ImageDraw,
-    x0: int,
-    y0: int,
-    x1: int,
-    y1: int,
-    radius: int,
-    color_rgb: Tuple[int, int, int],
-) -> None:
-    """Draw a beveled 3D character torso capsule with top specular rim."""
-    shadow_col = _clamp_rgb(color_rgb, 0.55)
-    hi_col = (
-        min(255, color_rgb[0] + 55),
-        min(255, color_rgb[1] + 55),
-        min(255, color_rgb[2] + 55),
-    )
-    draw.rounded_rectangle((x0 + 6, y0 + 8, x1 + 6, y1 + 8), radius=radius, fill=(2, 6, 23, 95))
-    draw.rounded_rectangle((x0, y0, x1, y1), radius=radius, fill=(*shadow_col, 255))
-    draw.rounded_rectangle((x0 + 3, y0 + 2, x1 - 5, y1 - 6), radius=max(4, radius - 3), fill=(*color_rgb, 255))
-    draw.rounded_rectangle((x0 + 8, y0 + 5, x0 + (x1 - x0) // 2, y0 + 18), radius=6, fill=(*hi_col, 175))
-
-
-def _draw_3d_face(
-    draw: ImageDraw.ImageDraw,
-    cx: int,
-    cy: int,
-    r: int,
-    t: float,
-    skin: Tuple[int, int, int] = (255, 210, 172),
-    wink: bool = False,
-    sunglasses: bool = False,
-    speech_amp: Optional[float] = None,
-) -> None:
-    """Render an expressive 3D character head with eyes, rosy cheeks & lip-synced mouth."""
-    _draw_3d_sphere(draw, cx, cy, r, skin)
-    ch_r = max(5, int(r * 0.18))
-    ch_y = cy + int(r * 0.16)
-    draw.ellipse((cx - int(r * 0.55) - ch_r, ch_y - ch_r // 2, cx - int(r * 0.55) + ch_r, ch_y + ch_r // 2), fill=(244, 114, 182, 115))
-    draw.ellipse((cx + int(r * 0.55) - ch_r, ch_y - ch_r // 2, cx + int(r * 0.55) + ch_r, ch_y + ch_r // 2), fill=(244, 114, 182, 115))
-
-    blink = (t % 3.4) < 0.14
-    eye_y = cy - int(r * 0.10)
-    eye_dx = int(r * 0.34)
-    er = max(5, int(r * 0.13))
-
-    if sunglasses:
-        gw = int(r * 0.44)
-        gh = int(r * 0.30)
-        draw.rounded_rectangle((cx - eye_dx - gw // 2, eye_y - gh // 2, cx - eye_dx + gw // 2, eye_y + gh // 2), radius=7, fill=(15, 23, 42, 255), outline=(56, 189, 248, 255), width=2)
-        draw.rounded_rectangle((cx + eye_dx - gw // 2, eye_y - gh // 2, cx + eye_dx + gw // 2, eye_y + gh // 2), radius=7, fill=(15, 23, 42, 255), outline=(56, 189, 248, 255), width=2)
-        draw.line((cx - eye_dx + gw // 2, eye_y, cx + eye_dx - gw // 2, eye_y), fill=(56, 189, 248, 255), width=3)
-    else:
-        for side in (-1, 1):
-            ex = cx + side * eye_dx
-            if blink or (wink and side == 1):
-                draw.line((ex - er, eye_y, ex + er, eye_y), fill=(15, 23, 42, 255), width=4)
-            else:
-                draw.ellipse((ex - er, eye_y - er, ex + er, eye_y + er), fill=(255, 255, 255, 255))
-                pr = max(3, int(er * 0.65))
-                draw.ellipse((ex - pr, eye_y - pr, ex + pr, eye_y + pr), fill=(15, 23, 42, 255))
-                draw.ellipse((ex - pr + 1, eye_y - pr + 1, ex - pr + 5, eye_y - pr + 5), fill=(255, 255, 255, 255))
-
-    talk = max(0.0, min(1.0, speech_amp)) if speech_amp is not None else abs(math.sin(t * 7.5))
-    mw = int(r * 0.32)
-    mh = int(r * (0.09 + 0.19 * talk))
-    my = cy + int(r * 0.32)
-    if talk > 0.25:
-        draw.chord((cx - mw, my - mh, cx + mw, my + mh), start=0, end=180, fill=(140, 25, 45, 245), outline=(180, 45, 65, 255), width=2)
-    else:
-        draw.arc((cx - mw, my - mh, cx + mw, my + mh), start=0, end=180, fill=(160, 35, 55, 255), width=4)
-
-
-def _draw_3d_environment_bg(
+def _draw_story_motion_graphics(
     draw: ImageDraw.ImageDraw,
     w: int,
     h: int,
     t: float,
+    scene: dict,
     niche: str,
     themes: Set[str],
     accent_a: Tuple[int, int, int],
     accent_b: Tuple[int, int, int],
+    role_badge: str,
+    character_style: Optional[str],
+    frame_env: float,
+    font_headline: ImageFont.ImageFont | ImageFont.FreeTypeFont,
+    font_sub: ImageFont.ImageFont | ImageFont.FreeTypeFont,
+    font_small: ImageFont.ImageFont | ImageFont.FreeTypeFont,
 ) -> None:
-    """Draw a rich, depth-layered 3D stage background tailored to niche & prompt themes."""
-    floor_y = int(h * 0.56)
-    floor_end = int(h * 0.65)
+    """Render sleek Instagram-style animated motion-graphics storytelling frames (zero cartoon stick-figures)."""
+    s_idx = int(scene.get("index", 1))
+    s_start = float(scene.get("start", 0.0))
+    s_end = max(s_start + 0.5, float(scene.get("end", 4.0)))
+    local_t = max(0.0, t - s_start)
+    local_p = min(1.0, local_t / max(0.25, s_end - s_start))
+    enter = _ease_out_cubic(min(1.0, local_t / 0.48))
 
-    for bi in range(8):
-        bx = int((w * (0.12 + 0.11 * bi) + 18 * math.sin(t * 0.9 + bi)) % w)
-        by = int((floor_y * (0.18 + ((bi * 0.23) % 0.65)) - t * (16 + bi * 3)) % max(40, floor_y - 20))
-        br = 6 + (bi % 3) * 5
-        draw.ellipse((bx - br, by - br, bx + br, by + br), fill=(*accent_b, 55))
-
-    if niche == ContentCategory.COOKING_FOOD.value:
-        for tx in range(0, w, 56):
-            draw.line((tx, 0, tx, floor_y), fill=(255, 200, 150, 28), width=1)
-        for ty in range(0, floor_y, 38):
-            draw.line((0, ty, w, ty), fill=(255, 200, 150, 28), width=1)
-        draw.polygon([(w // 2, 0), (int(w * 0.12), floor_y), (int(w * 0.88), floor_y)], fill=(251, 191, 36, 38))
-        draw.rectangle((0, floor_y, w, floor_end), fill=(78, 52, 34, 240), outline=(251, 191, 36, 130), width=2)
-
-    elif niche == ContentCategory.GRWM_GURWM.value:
-        mx0, my0, mx1, my1 = int(w * 0.16), int(h * 0.10), int(w * 0.84), floor_y + 10
-        draw.rounded_rectangle((mx0, my0, mx1, my1), radius=140, fill=(58, 24, 78, 130), outline=(244, 114, 182, 220), width=5)
-        for bi in range(10):
-            ang = math.pi * (bi / 9.0)
-            bx = int(w * 0.5 - (mx1 - mx0) * 0.44 * math.cos(ang))
-            by = int(my0 + 145 - 120 * math.sin(ang))
-            pulse = int(175 + 80 * abs(math.sin(t * 4 + bi)))
-            draw.ellipse((bx - 6, by - 6, bx + 6, by + 6), fill=(255, 250, 210, pulse))
-        draw.rectangle((0, floor_y, w, floor_end), fill=(70, 32, 82, 235))
-
-    elif niche == ContentCategory.TRAVEL.value:
-        sun_cx, sun_cy = int(w * 0.76), int(h * 0.16 + 8 * math.sin(t * 1.2))
-        _draw_3d_sphere(draw, sun_cx, sun_cy, 42, (251, 191, 36), alpha=240)
-        draw.polygon([(0, floor_y), (int(w * 0.25), int(h * 0.28)), (int(w * 0.56), floor_y)], fill=(15, 76, 117, 195))
-        draw.polygon([(int(w * 0.35), floor_y), (int(w * 0.68), int(h * 0.24)), (w, floor_y)], fill=(17, 94, 135, 210))
-        px = int(((t * 130) % (w + 140)) - 70)
-        py = int(h * 0.13 + 8 * math.sin(t * 2.5))
-        draw.polygon([(px - 22, py), (px + 24, py), (px - 6, py - 12)], fill=(255, 255, 255, 240))
-        draw.rectangle((0, floor_y - 12, w, floor_end), fill=(13, 148, 136, 220))
-        for wi in range(0, w + 40, 48):
-            wy = floor_y - 16 + int(8 * math.sin(t * 4.0 + wi * 0.05))
-            draw.ellipse((wi - 28, wy, wi + 34, wy + 34), fill=(56, 189, 248, 175))
-
-    elif niche == ContentCategory.DANCING.value:
-        beat = math.sin(t * 6.0)
-        draw.polygon([(w // 4, 0), (w // 2 + int(80 * beat), floor_y), (w // 2 + int(170 * beat), floor_y)], fill=(168, 85, 247, 65))
-        draw.polygon([(3 * w // 4, 0), (w // 2 - int(170 * beat), floor_y), (w // 2 - int(80 * beat), floor_y)], fill=(244, 63, 94, 65))
-        draw.rectangle((0, floor_y, w, floor_end), fill=(24, 16, 48, 240))
-        for sx in (36, w - 76):
-            draw.rounded_rectangle((sx, floor_y - 125, sx + 40, floor_y), radius=8, fill=(30, 41, 59, 240), outline=accent_b, width=2)
-            _draw_3d_sphere(draw, sx + 20, floor_y - 45, 13 + int(3 * abs(beat)), accent_a)
-
-    elif niche == ContentCategory.CORPORATE_EXPLAINER.value:
-        draw.rectangle((int(w * 0.12), int(h * 0.11), int(w * 0.88), floor_y - 8), fill=(15, 23, 42, 165), outline=(56, 189, 248, 130), width=2)
-        draw.rectangle((0, floor_y, w, floor_end), fill=(15, 30, 62, 235))
-
-    else:
-        draw.rounded_rectangle((int(w * 0.10), int(h * 0.12), int(w * 0.90), floor_y - 8), radius=24, fill=(15, 23, 42, 120), outline=(*accent_b, 140), width=2)
-        draw.line((int(w * 0.14), int(h * 0.16), int(w * 0.86), int(h * 0.16)), fill=(*accent_a, 210), width=5)
-        draw.rectangle((0, floor_y, w, floor_end), fill=(20, 28, 52, 235))
-
-    if "coffee" in themes:
-        kx, ky = int(w * 0.82), floor_y - 24
-        draw.rounded_rectangle((kx - 16, ky - 22, kx + 16, ky + 12), radius=6, fill=(248, 250, 252, 245))
-        draw.ellipse((kx - 14, ky - 26, kx + 14, ky - 18), fill=(120, 53, 15, 255))
-    if "rain" in themes:
-        for ri in range(14):
-            rx = int((ri * 61 + t * 90) % w)
-            ry = int((t * 320 + ri * 45) % floor_y)
-            draw.line((rx, ry, rx - 5, ry + 14), fill=(125, 211, 252, 160), width=2)
-
-
-def _draw_3d_character(
-    draw: ImageDraw.ImageDraw,
-    w: int,
-    h: int,
-    t: float,
-    niche: str,
-    accent_a: Tuple[int, int, int],
-    accent_b: Tuple[int, int, int],
-    speech_amp: Optional[float] = None,
-) -> None:
-    """Render an expressive 3D-shaded character performing niche-specific animated actions."""
+    # Subtle architectural perspective lines + bokeh depth
+    hero_top = int(h * 0.14)
+    hero_bot = int(h * 0.49)
+    hero_cy = (hero_top + hero_bot) // 2
     cx = w // 2
-    floor_y = int(h * 0.56)
-    stage_y = int(h * 0.34)
-    bob = int(8 * math.sin(t * 3.8))
-    r_head = max(40, int(min(w, h) * 0.082))
 
-    draw.ellipse((cx - 88, floor_y - 12, cx + 88, floor_y + 14), fill=(2, 6, 23, 140))
+    for gi in range(6):
+        gx = int(w * (0.14 + gi * 0.145))
+        draw.line((gx, int(h * 0.10), gx, int(h * 0.84)), fill=(255, 255, 255, 10), width=1)
+    for gy in range(int(h * 0.14), int(h * 0.82), max(48, h // 15)):
+        draw.line((int(w * 0.08), gy, int(w * 0.92), gy), fill=(255, 255, 255, 10), width=1)
 
-    if niche == ContentCategory.COOKING_FOOD.value:
-        hx, hy = cx - int(w * 0.07), stage_y + bob
-        _draw_3d_sphere(draw, hx - 20, hy - int(r_head * 1.48), int(r_head * 0.65), (248, 250, 252))
-        _draw_3d_sphere(draw, hx + 20, hy - int(r_head * 1.48), int(r_head * 0.65), (248, 250, 252))
-        _draw_3d_sphere(draw, hx, hy - int(r_head * 1.62), int(r_head * 0.78), (255, 255, 255))
-        draw.rounded_rectangle((hx - int(r_head * 0.92), hy - int(r_head * 1.25), hx + int(r_head * 0.92), hy - int(r_head * 0.76)), radius=10, fill=(241, 245, 249, 255))
+    for bi in range(12):
+        bx = int((w * (0.08 + 0.082 * bi) + 22 * math.sin(t * 0.7 + bi * 1.1)) % w)
+        by = int((h * (0.12 + ((bi * 0.19) % 0.72)) - t * (18 + (bi % 4) * 5)) % int(h * 0.86))
+        br = 3 + (bi % 4) * 3
+        col = accent_a if bi % 2 == 0 else accent_b
+        draw.ellipse((bx - br, by - br, bx + br, by + br), fill=(*col, 42))
 
-        _draw_3d_torso(draw, hx - int(r_head * 1.15), hy + r_head - 6, hx + int(r_head * 1.15), floor_y + 2, 22, (249, 115, 22))
-        _draw_3d_face(draw, hx, hy, r_head, t, speech_amp=speech_amp)
-        draw.arc((hx - 24, hy + 4, hx, hy + 20), start=180, end=360, fill=(68, 42, 28, 255), width=5)
-        draw.arc((hx, hy + 4, hx + 24, hy + 20), start=180, end=360, fill=(68, 42, 28, 255), width=5)
+    # Theme classification for tailored vector motion illustrations
+    visual_theme = (
+        "travel"
+        if character_style == "explorer" or niche == ContentCategory.TRAVEL.value or themes & {"bali", "beach", "ocean", "sunset", "sunrise"}
+        else "tech"
+        if character_style in ("cyber_host", "anchor") or niche == ContentCategory.CORPORATE_EXPLAINER.value or themes & {"ai", "code"}
+        else "culinary"
+        if character_style == "chef" or niche == ContentCategory.COOKING_FOOD.value or themes & {"coffee", "pasta", "cook"}
+        else "fitness_beat"
+        if character_style in ("dancer", "anime") or niche == ContentCategory.DANCING.value or themes & {"gym", "workout", "dance", "music"}
+        else "editorial"
+    )
 
-        pan_x = cx + int(w * 0.16)
-        pan_y = stage_y + int(r_head * 1.08) + int(11 * math.sin(t * 5.2))
-        draw.line((hx + r_head - 4, hy + r_head + 16, pan_x - 32, pan_y + 10), fill=(255, 210, 172, 255), width=14)
-        _draw_3d_sphere(draw, pan_x - 34, pan_y + 10, 12, (255, 210, 172))
-        draw.line((pan_x - 68, pan_y + 10, pan_x - 10, pan_y + 10), fill=(51, 65, 85, 255), width=10)
-        draw.chord((pan_x - 42, pan_y - 12, pan_x + 74, pan_y + 38), start=0, end=180, fill=(30, 41, 59, 255), outline=(203, 213, 225, 255), width=3)
-        for i in range(4):
-            arc_p = abs(math.sin(t * 4.5 + i * 0.7))
-            px = pan_x - 6 + i * 20
-            py = pan_y - 14 - int(arc_p * 54)
-            _draw_3d_sphere(draw, px, py, 9, (250, 204, 21))
+    # Upper Hero Animated Illustration Canvas
+    slide_y = int((1.0 - enter) * 28)
+    stage_x0, stage_y0 = int(w * 0.09), hero_top + slide_y
+    stage_x1, stage_y1 = int(w * 0.91), hero_bot + slide_y
+    draw.rounded_rectangle(
+        (stage_x0, stage_y0, stage_x1, stage_y1),
+        radius=26,
+        fill=(9, 14, 28, int(195 * enter)),
+        outline=(*accent_b, int(115 * enter)),
+        width=2,
+    )
+    # Corner editorial reticles
+    ret = 16
+    for rx, ry, dx, dy in (
+        (stage_x0 + 14, stage_y0 + 14, 1, 1),
+        (stage_x1 - 14, stage_y0 + 14, -1, 1),
+        (stage_x0 + 14, stage_y1 - 14, 1, -1),
+        (stage_x1 - 14, stage_y1 - 14, -1, -1),
+    ):
+        draw.line((rx, ry, rx + dx * ret, ry), fill=(*accent_b, 185), width=2)
+        draw.line((rx, ry, rx, ry + dy * ret), fill=(*accent_b, 185), width=2)
 
-    elif niche == ContentCategory.GRWM_GURWM.value:
-        hx, hy = cx, stage_y + bob // 2
-        _draw_3d_sphere(draw, hx, hy - 4, r_head + 16, (91, 33, 182))
-        _draw_3d_torso(draw, hx - int(r_head * 0.98), hy + r_head - 4, hx + int(r_head * 0.98), floor_y + 2, 22, (236, 72, 153))
-        _draw_3d_face(draw, hx, hy, r_head, t, wink=(int(t * 2) % 4 == 1), speech_amp=speech_amp)
-        bx = hx + r_head + 30 + int(10 * math.sin(t * 4.8))
-        by = hy + 16 + int(12 * math.cos(t * 4.8))
-        draw.line((bx - 22, by + 36, bx + 6, by - 10), fill=(250, 204, 21, 255), width=7)
-        _draw_3d_sphere(draw, bx + 10, by - 14, 12, (244, 114, 182))
+    mid_x = (stage_x0 + stage_x1) // 2
+    mid_y = (stage_y0 + stage_y1) // 2
+    stage_w = stage_x1 - stage_x0
+    stage_h = stage_y1 - stage_y0
 
-    elif niche == ContentCategory.TRAVEL.value:
-        hx, hy = cx, stage_y + bob
-        _draw_3d_torso(draw, hx - int(r_head * 1.15), hy + r_head - 4, hx + int(r_head * 1.15), floor_y + 2, 22, (14, 165, 233))
-        _draw_3d_face(draw, hx, hy, r_head, t, sunglasses=True, speech_amp=speech_amp)
-        draw.rounded_rectangle((hx - int(r_head * 1.25), hy - int(r_head * 1.18), hx + int(r_head * 1.25), hy - int(r_head * 0.72)), radius=14, fill=(245, 158, 11, 255))
-        _draw_3d_sphere(draw, hx, hy - int(r_head * 1.15), int(r_head * 0.65), (251, 191, 36))
+    if visual_theme == "travel":
+        # Horizon sun + parallax mountain peaks + animated arc route with moving beacon
+        sun_r = max(24, int(min(stage_w, stage_h) * 0.13))
+        sun_x = stage_x0 + int(stage_w * 0.72)
+        sun_y = stage_y0 + int(stage_h * 0.34 - 10 * enter)
+        draw.ellipse((sun_x - sun_r * 2, sun_y - sun_r * 2, sun_x + sun_r * 2, sun_y + sun_r * 2), fill=(*accent_b, 32))
+        draw.ellipse((sun_x - sun_r, sun_y - sun_r, sun_x + sun_r, sun_y + sun_r), fill=(*accent_b, 225))
+        base_y = stage_y1 - 18
+        pan_shift = int(16 * local_p)
+        draw.polygon(
+            [(stage_x0 + 16, base_y), (stage_x0 + int(stage_w * 0.32) - pan_shift, mid_y - 12), (stage_x0 + int(stage_w * 0.64), base_y)],
+            fill=(*_clamp_rgb(accent_a, 0.55), 220),
+        )
+        draw.polygon(
+            [(stage_x0 + int(stage_w * 0.36), base_y), (stage_x0 + int(stage_w * 0.66) + pan_shift // 2, stage_y0 + int(stage_h * 0.28)), (stage_x1 - 16, base_y)],
+            fill=(*accent_a, 210),
+        )
+        # Animated flight route bezier dots
+        p0x, p0y = stage_x0 + int(stage_w * 0.16), mid_y + 18
+        p2x, p2y = stage_x1 - int(stage_w * 0.16), stage_y0 + int(stage_h * 0.34)
+        ctrl_x, ctrl_y = mid_x, stage_y0 + int(stage_h * 0.10)
+        steps = 22
+        drawn_steps = max(2, int(steps * min(1.0, local_p * 1.35 + 0.15)))
+        for di in range(drawn_steps):
+            u = di / steps
+            px = int((1 - u) ** 2 * p0x + 2 * (1 - u) * u * ctrl_x + u ** 2 * p2x)
+            py = int((1 - u) ** 2 * p0y + 2 * (1 - u) * u * ctrl_y + u ** 2 * p2y)
+            draw.ellipse((px - 3, py - 3, px + 3, py + 3), fill=(248, 250, 252, 220 if di == drawn_steps - 1 else 135))
+        draw.ellipse((p0x - 6, p0y - 6, p0x + 6, p0y + 6), fill=(*accent_b, 255))
 
-    elif niche == ContentCategory.DANCING.value:
-        beat = math.sin(t * 6.4)
-        lean = int(16 * beat)
-        hx, hy = cx + lean // 2, stage_y - 10 + abs(int(12 * beat))
-        _draw_3d_torso(draw, hx - 26, hy + r_head - 4, hx + 26, hy + int(r_head * 2.3), 16, (236, 72, 153))
-        l_hy = hy + r_head + int(24 * beat)
-        r_hy = hy + r_head - int(24 * beat)
-        draw.line((hx - 22, hy + r_head + 10, hx - 74, l_hy - 14), fill=(255, 210, 172, 255), width=13)
-        draw.line((hx + 22, hy + r_head + 10, hx + 74, r_hy - 14), fill=(255, 210, 172, 255), width=13)
-        _draw_3d_sphere(draw, hx - 74, l_hy - 14, 11, (255, 210, 172))
-        _draw_3d_sphere(draw, hx + 74, r_hy - 14, 11, (255, 210, 172))
-        _draw_3d_face(draw, hx, hy, r_head, t, speech_amp=speech_amp)
+    elif visual_theme == "tech":
+        # Sleek floating frosted telemetry cards + climbing smooth bezier trend curve
+        pad = 26
+        draw.line((stage_x0 + pad, stage_y1 - 44, stage_x1 - pad, stage_y1 - 44), fill=(148, 163, 184, 70), width=2)
+        pts: List[Tuple[int, int]] = []
+        n_pts = 18
+        active_pts = max(2, int(n_pts * min(1.0, local_p * 1.4 + 0.15)))
+        span_x = stage_w - pad * 2
+        for pi in range(active_pts):
+            frac = pi / (n_pts - 1)
+            px = stage_x0 + pad + int(span_x * frac)
+            py = stage_y1 - 52 - int((stage_h * 0.50) * (frac ** 1.15 + 0.12 * math.sin(frac * 8.0 + t * 2.2)))
+            pts.append((px, max(stage_y0 + 36, py)))
+        if len(pts) >= 2:
+            poly_fill = [(pts[0][0], stage_y1 - 44)] + pts + [(pts[-1][0], stage_y1 - 44)]
+            draw.polygon(poly_fill, fill=(*accent_a, 52))
+            draw.line(pts, fill=(*accent_b, 245), width=4)
+            hx, hy = pts[-1]
+            pulse_r = 9 + int(4 * abs(math.sin(t * 5.0)))
+            draw.ellipse((hx - pulse_r, hy - pulse_r, hx + pulse_r, hy + pulse_r), fill=(*accent_b, 85))
+            draw.ellipse((hx - 5, hy - 5, hx + 5, hy + 5), fill=(255, 255, 255, 255))
+        # Floating mini glass pill metric
+        m_w = max(96, int(stage_w * 0.28))
+        mx0 = stage_x0 + pad + 8
+        my0 = stage_y0 + 24
+        draw.rounded_rectangle((mx0, my0, mx0 + m_w, my0 + 34), radius=10, fill=(15, 23, 42, 230), outline=(*accent_b, 170), width=1)
+        pct_num = int(64 + 35 * min(1.0, local_p * 1.2))
+        draw.text((mx0 + m_w // 2, my0 + 17), f"IMPACT {pct_num}%", fill=(*accent_b, 255), font=font_small, anchor="mm")
 
-    elif niche == ContentCategory.CORPORATE_EXPLAINER.value:
-        hx, hy = cx - int(w * 0.14), stage_y + bob // 2
-        _draw_3d_torso(draw, hx - int(r_head * 1.05), hy + r_head - 4, hx + int(r_head * 1.05), floor_y + 2, 20, (30, 58, 138))
-        draw.polygon([(hx, hy + r_head), (hx - 10, hy + r_head + 44), (hx + 10, hy + r_head + 44)], fill=(34, 211, 238, 255))
-        _draw_3d_face(draw, hx, hy, r_head, t, speech_amp=speech_amp)
-        bx0, by0 = cx + int(w * 0.04), stage_y - 36
-        draw.rounded_rectangle((bx0, by0, bx0 + int(w * 0.34), by0 + int(r_head * 2.55)), radius=18, fill=(15, 23, 42, 225), outline=(56, 189, 248, 220), width=2)
-        for ci in range(4):
-            bar_prog = min(1.0, max(0.25, ((t * 0.8 + ci * 0.18) % 1.4)))
-            bh = int((28 + ci * 22) * bar_prog)
-            cx_bar = bx0 + 26 + ci * 46
-            cy_bot = by0 + int(r_head * 2.2)
-            _draw_3d_torso(draw, cx_bar, cy_bot - bh, cx_bar + 28, cy_bot, 6, accent_b)
+    elif visual_theme == "culinary":
+        # Warm glowing culinary spotlight + ceramic dish + rising animated steam waves + 3 step pills
+        plate_r = max(44, int(min(stage_w, stage_h) * 0.24))
+        py_c = mid_y + 18
+        draw.ellipse((mid_x - plate_r - 22, py_c - plate_r - 22, mid_x + plate_r + 22, py_c + plate_r + 22), fill=(*accent_a, 45))
+        draw.ellipse((mid_x - plate_r, py_c - plate_r, mid_x + plate_r, py_c + plate_r), fill=(241, 245, 249, 235), outline=(*accent_b, 200), width=3)
+        inner_r = int(plate_r * 0.68)
+        draw.ellipse((mid_x - inner_r, py_c - inner_r, mid_x + inner_r, py_c + inner_r), fill=(*accent_a, 195))
+        for si in range(-1, 2):
+            pts = []
+            for k in range(10):
+                yy = py_c - plate_r - 8 - k * 8
+                xx = mid_x + si * 28 + int(9 * math.sin(t * 3.8 + k * 0.55 + si))
+                pts.append((xx, yy))
+            draw.line(pts, fill=(255, 255, 255, 145), width=3)
+
+    elif visual_theme == "fitness_beat":
+        # Full-width kinetic symmetry waveform + pulsing BPM rings
+        ring_r = int(min(stage_w, stage_h) * (0.22 + 0.04 * frame_env))
+        draw.ellipse((mid_x - ring_r * 1.35, mid_y - ring_r * 1.35, mid_x + ring_r * 1.35, mid_y + ring_r * 1.35), outline=(*accent_a, 90), width=2)
+        draw.ellipse((mid_x - ring_r, mid_y - ring_r, mid_x + ring_r, mid_y + ring_r), outline=(*accent_b, 210), width=4)
+        n_bars = 20
+        span_x = stage_w - 56
+        step_x = span_x // n_bars
+        bar_w = max(5, step_x - 6)
+        for bi in range(n_bars):
+            dist_center = abs(bi - (n_bars - 1) / 2.0) / (n_bars / 2.0)
+            wave_v = (1.0 - 0.55 * dist_center) * (0.35 + 0.65 * frame_env) * abs(math.sin(t * 7.2 + bi * 0.45))
+            bh = max(12, int(wave_v * stage_h * 0.55))
+            bx = stage_x0 + 28 + bi * step_x
+            b_col = accent_a if bi % 2 == 0 else accent_b
+            draw.rounded_rectangle((bx, mid_y - bh // 2, bx + bar_w, mid_y + bh // 2), radius=max(2, bar_w // 2), fill=(*b_col, 230))
 
     else:
-        hx, hy = cx - int(w * 0.05), stage_y + bob
-        _draw_3d_torso(draw, hx - int(r_head * 1.05), hy + r_head - 4, hx + int(r_head * 1.05), floor_y + 2, 22, accent_a)
-        _draw_3d_face(draw, hx, hy, r_head, t, speech_amp=speech_amp)
-        px, py = hx + r_head + 28, hy + 18 + int(8 * math.cos(t * 3.2))
-        draw.rounded_rectangle((px - 22, py - 38, px + 22, py + 38), radius=9, fill=(15, 23, 42, 255), outline=(*accent_b, 255), width=3)
-        _draw_3d_sphere(draw, px, py - 14, 9, (239, 68, 68), alpha=int(140 + 115 * abs(math.sin(t * 5.0))))
+        # Clean Editorial Storyboard: progressive chapter cards + illuminated connecting timeline
+        card_gap = 12
+        card_w = (stage_w - 64 - card_gap * 2) // 3
+        card_h = int(stage_h * 0.54)
+        cy0 = mid_y - card_h // 2 + 8
+        for ci in range(3):
+            cx0 = stage_x0 + 32 + ci * (card_w + card_gap)
+            is_cur = (ci + 1) == s_idx
+            is_done = (ci + 1) < s_idx
+            lift = -10 if is_cur else 0
+            border_col = accent_b if is_cur else (accent_a if is_done else (100, 116, 139))
+            fill_col = (18, 28, 52, 240) if is_cur else (12, 19, 36, 190)
+            draw.rounded_rectangle(
+                (cx0, cy0 + lift, cx0 + card_w, cy0 + card_h + lift),
+                radius=14,
+                fill=fill_col,
+                outline=(*border_col, 235 if is_cur else 110),
+                width=3 if is_cur else 1,
+            )
+            num_label = f"0{ci + 1}"
+            draw.text((cx0 + card_w // 2, cy0 + lift + 26), num_label, fill=(*border_col, 255), font=font_headline, anchor="mm")
+            bar_w = int((card_w - 24) * (0.85 if is_cur else 0.55))
+            draw.rounded_rectangle((cx0 + 12, cy0 + lift + 52, cx0 + 12 + bar_w, cy0 + lift + 58), radius=3, fill=(*border_col, 200))
+            draw.rounded_rectangle((cx0 + 12, cy0 + lift + 66, cx0 + card_w - 18, cy0 + lift + 72), radius=3, fill=(148, 163, 184, 90))
+            if is_cur:
+                ring_p = int(4 + 4 * abs(math.sin(t * 4.2)))
+                draw.ellipse((cx0 + card_w - 16, cy0 + lift + 12, cx0 + card_w - 16 + ring_p, cy0 + lift + 12 + ring_p), fill=(*accent_b, 240))
+
+    # Central Crystal-Clear Story Narrative Card
+    card_x0, card_y0 = int(w * 0.08), int(h * 0.525) + slide_y // 2
+    card_x1, card_y1 = int(w * 0.92), int(h * 0.785) + slide_y // 2
+    draw.rounded_rectangle(
+        (card_x0, card_y0, card_x1, card_y1),
+        radius=24,
+        fill=(6, 10, 22, 228),
+        outline=(*accent_b, 145),
+        width=2,
+    )
+    # Chapter progress indicator dots at top of card
+    for ci in range(3):
+        dot_x = card_x0 + 28 + ci * 28
+        dot_y = card_y0 + 22
+        active = (ci + 1) == s_idx
+        passed = (ci + 1) < s_idx
+        dot_w = 18 if active else 8
+        dot_col = accent_b if active else (accent_a if passed else (71, 85, 105))
+        draw.rounded_rectangle((dot_x, dot_y, dot_x + dot_w, dot_y + 6), radius=3, fill=(*dot_col, 240))
+
+    tag_text = f"{scene['badge']}  ·  {role_badge}"
+    draw.text((card_x1 - 24, card_y0 + 25), tag_text, fill=(*accent_b, 245), font=font_small, anchor="rm")
+
+    # Word-wrapped Crisp Kinetic Headline inside Narrative Card
+    story_text = str(scene.get("text", "")).strip()
+    lines = _wrap_text_lines(story_text, font_headline, max_width=(card_x1 - card_x0 - 48), max_lines=3)
+    line_y = card_y0 + 62
+    for li, line in enumerate(lines):
+        col = (255, 255, 255, 250) if li == 0 else (226, 232, 240, 235)
+        draw.text((cx, line_y), line, fill=col, font=font_headline, anchor="ma")
+        line_y += max(30, int(h * 0.036))
+
+    sub_hint = "CLEAR STORYTELLING  ·  AUTO SYNCED" if s_idx == 1 else ("KEY INSIGHT" if s_idx == 2 else "TAKEAWAY & ACTION")
+    draw.text((cx, card_y1 - 24), sub_hint, fill=(148, 163, 184, 210), font=font_sub, anchor="mm")
 
 
 async def _run_edge_tts(script: str, voice: str, out_mp3: Path) -> List[CaptionWord]:
@@ -557,14 +726,17 @@ def _mix_soundtrack_wav(
     ffmpeg_bin: str,
     ffprobe_bin: Optional[str],
 ) -> float:
-    """Create mixed 48kHz WAV combining voiceover (if present) and harmonic ambient music."""
-    f1, f2, f3 = NICHE_AUDIO_CHORDS.get(niche, (261.63, 329.63, 392.00))
-    audio_expr = (
-        f"0.28*sin(2*PI*{f1}*t)*(0.7+0.3*sin(2*PI*1.5*t))"
-        f"+0.22*sin(2*PI*{f2}*t)"
-        f"+0.18*sin(2*PI*{f3}*t)"
-        f"+0.12*sin(2*PI*{f1 * 0.5}*t)"
-    )
+    """Create mixed 48kHz stereo WAV combining voiceover (if present) and musical studio groove."""
+    niche_song_map = {
+        ContentCategory.COOKING_FOOD.value: "lofi_indie_01",
+        ContentCategory.GRWM_GURWM.value: "pop_ukulele_05",
+        ContentCategory.TRAVEL.value: "afro_lagos_24",
+        ContentCategory.DANCING.value: "trap_hype_02",
+        ContentCategory.CORPORATE_EXPLAINER.value: "synth_neon_04",
+        ContentCategory.FASHION.value: "disco_funk_15",
+    }
+    song_id = niche_song_map.get(niche, "lofi_tokyo_09")
+    bed_wav = ensure_music_preview_wav(out_wav.parent / "bed_cache", song_id, duration_sec=max(4.0, duration_sec + 1.0))
 
     time_scale = 1.0
     if voice_path and voice_path.exists():
@@ -579,7 +751,7 @@ def _mix_soundtrack_wav(
             needed = min(1.75, max(1.0, vdur / max(0.8, duration_sec - 0.25)))
             time_scale = 1.0 / needed
             voice_filters.append(_build_atempo_chain(needed))
-        voice_filters.append("volume=1.15")
+        voice_filters.append("volume=1.18")
         voice_filters.append(f"apad=whole_dur={duration_sec:.2f}")
         v_chain = ",".join(voice_filters)
 
@@ -589,12 +761,12 @@ def _mix_soundtrack_wav(
                 "-y",
                 "-i",
                 str(voice_path),
-                "-f",
-                "lavfi",
+                "-stream_loop",
+                "-1",
                 "-i",
-                f"aevalsrc={audio_expr}:s=48000:d={duration_sec:.2f}",
+                str(bed_wav),
                 "-filter_complex",
-                f"[0:a]{v_chain}[vo];[1:a]lowpass=f=1300,volume=0.11[bg];[vo][bg]amix=inputs=2:duration=first:normalize=0[out]",
+                f"[0:a]{v_chain}[vo];[1:a]aformat=sample_rates=48000:channel_layouts=stereo,volume=0.18,atrim=0:{duration_sec:.2f}[bg];[vo][bg]amix=inputs=2:duration=first:normalize=0[out]",
                 "-map",
                 "[out]",
                 "-t",
@@ -612,12 +784,12 @@ def _mix_soundtrack_wav(
         [
             ffmpeg_bin,
             "-y",
-            "-f",
-            "lavfi",
+            "-stream_loop",
+            "-1",
             "-i",
-            f"aevalsrc={audio_expr}:s=48000:d={duration_sec:.2f}",
+            str(bed_wav),
             "-af",
-            "lowpass=f=1800,volume=0.22",
+            f"volume=0.35,atrim=0:{duration_sec:.2f}",
             "-t",
             f"{duration_sec:.2f}",
             "-ar",
@@ -704,6 +876,7 @@ def synthesize_prompt_video_mp4(
     aspect_ratio: str,
     output_path: Path,
     ffmpeg_bin: str,
+    template_id: Optional[str] = None,
 ) -> Tuple[List[CaptionWord], List[dict]]:
     """
     Generate an AI animated MP4 from a text prompt using 100% free open-source libraries:
@@ -713,6 +886,10 @@ def synthesize_prompt_video_mp4(
       - Optional Hugging Face `diffusers` (Apache-2.0) local neural video frames
     """
     os.environ.setdefault("IMAGEIO_FFMPEG_EXE", ffmpeg_bin)
+    tpl_preset = get_template_preset(template_id)
+    char_style = tpl_preset["character_style"] if tpl_preset else None
+    role_badge = tpl_preset["role_badge"] if tpl_preset else niche.replace("_", " ").upper()
+
     scenes, fallback_words = build_prompt_scenes_and_words(prompt, niche, duration_sec)
     themes = _extract_prompt_themes(prompt)
     w, h = (
@@ -725,15 +902,23 @@ def synthesize_prompt_video_mp4(
     fps = 24
     total_frames = max(24, int(round(duration_sec * fps)))
 
-    bg_dark, accent_a, accent_b = NICHE_PALETTES.get(niche, DEFAULT_PALETTE)
+    bg_dark, accent_a, accent_b = (
+        tpl_preset["palette"]
+        if tpl_preset
+        else NICHE_PALETTES.get(niche, DEFAULT_PALETTE)
+    )
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     y_norm = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]
     x_norm = np.linspace(0.0, 1.0, w, dtype=np.float32)[None, :]
     radial_field = (x_norm - 0.5) ** 2 + (y_norm - 0.28) ** 2
 
-    badge_size = max(16, int(min(w, h) * 0.025))
+    badge_size = max(15, int(min(w, h) * 0.022))
+    headline_size = max(24, int(min(w, h) * 0.040))
+    sub_size = max(13, int(min(w, h) * 0.019))
     font_badge = _load_font(badge_size)
+    font_headline = _load_font(headline_size)
+    font_sub = _load_font(sub_size)
 
     ffprobe_candidate = Path(ffmpeg_bin).with_name("ffprobe")
     ffprobe_bin = str(ffprobe_candidate) if ffprobe_candidate.exists() else None
@@ -774,23 +959,22 @@ def synthesize_prompt_video_mp4(
 
         def make_frame(t: float) -> np.ndarray:
             f_idx = min(total_frames - 1, max(0, int(round(t * fps))))
-            speech_amp = frame_envelopes[f_idx] if voice_path else None
             scene = next((s for s in scenes if s["start"] <= t <= s["end"]), scenes[-1])
             overall_progress = max(0.0, min(1.0, t / max(0.2, duration_sec)))
 
             if diffusers_frames is not None:
                 img = Image.fromarray(diffusers_frames[f_idx]).convert("RGBA")
             else:
-                wave_grid = 0.5 + 0.5 * np.sin(x_norm * 3.5 + y_norm * 2.4 + t * 2.0)
-                glow = np.exp(-radial_field * (3.4 + 1.0 * math.sin(t * 2.3)))
-                shimmer = np.exp(-((x_norm * 0.8 + y_norm * 0.5 - ((t * 0.35) % 1.6) + 0.2) ** 2) * 35.0)
+                wave_grid = 0.5 + 0.5 * np.sin(x_norm * 3.5 + y_norm * 2.4 + t * 1.4)
+                glow = np.exp(-radial_field * (3.2 + 0.8 * math.sin(t * 2.0)))
+                shimmer = np.exp(-((x_norm * 0.8 + y_norm * 0.5 - ((t * 0.28) % 1.6) + 0.2) ** 2) * 32.0)
 
                 base_arr = np.zeros((h, w, 3), dtype=np.float32)
                 for c in range(3):
                     base_arr[:, :, c] = (
                         bg_dark[c] * (0.85 + 0.25 * (1.0 - y_norm))
-                        + accent_a[c] * (0.28 * wave_grid + 0.34 * glow)
-                        + accent_b[c] * (0.20 * (1.0 - wave_grid) * y_norm + 0.20 * shimmer)
+                        + accent_a[c] * (0.24 * wave_grid + 0.30 * glow)
+                        + accent_b[c] * (0.18 * (1.0 - wave_grid) * y_norm + 0.18 * shimmer)
                     )
                 frame_rgb = np.clip(base_arr, 0, 255).astype(np.uint8)
                 img = Image.fromarray(frame_rgb).convert("RGBA")
@@ -799,22 +983,37 @@ def synthesize_prompt_video_mp4(
             odraw = ImageDraw.Draw(overlay)
 
             if diffusers_frames is None:
-                _draw_3d_environment_bg(odraw, w, h, t, niche, themes, accent_a, accent_b)
-                _draw_3d_character(odraw, w, h, t, niche, accent_a, accent_b, speech_amp=speech_amp)
+                _draw_story_motion_graphics(
+                    odraw,
+                    w,
+                    h,
+                    t,
+                    scene,
+                    niche,
+                    themes,
+                    accent_a,
+                    accent_b,
+                    role_badge=role_badge,
+                    character_style=char_style,
+                    frame_env=frame_envelopes[f_idx],
+                    font_headline=font_headline,
+                    font_sub=font_sub,
+                    font_small=font_badge,
+                )
 
-            pill_w = min(310, int(w * 0.54))
+            pill_w = min(330, int(w * 0.58))
             pill_x0 = (w - pill_w) // 2
-            pill_y0 = int(h * 0.078)
+            pill_y0 = int(h * 0.068)
             odraw.rounded_rectangle(
-                (pill_x0, pill_y0, pill_x0 + pill_w, pill_y0 + 34),
-                radius=17,
-                fill=(8, 14, 30, 195),
+                (pill_x0, pill_y0, pill_x0 + pill_w, pill_y0 + 32),
+                radius=16,
+                fill=(8, 14, 30, 205),
                 outline=(*accent_b, 210),
                 width=2,
             )
             odraw.text(
-                (w // 2, pill_y0 + 17),
-                f"{scene['badge']} · {niche.replace('_', ' ').upper()}",
+                (w // 2, pill_y0 + 16),
+                f"{scene['badge']} · {role_badge}",
                 fill=(248, 250, 252, 245),
                 font=font_badge,
                 anchor="mm",

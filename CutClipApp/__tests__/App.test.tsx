@@ -6,11 +6,18 @@ import React, { useState } from 'react';
 import { Platform } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import App from '../App';
+import { CreateHubView } from '../src/components/CreateHubView';
 import { ExportSettingsView } from '../src/components/ExportSettingsView';
 import { PlatformBifurcationCard } from '../src/components/PlatformBifurcationCard';
 import { ProjectStudioScreen } from '../src/components/ProjectStudioScreen';
+import { applyReadyTemplateToBlueprint } from '../src/components/ReadyTemplatesView';
 import { TimelineEditorView } from '../src/components/TimelineEditorView';
-import { getDefaultApiBase } from '../src/services/api';
+import { READY_VIDEO_TEMPLATES } from '../src/data/presets';
+import {
+  getDefaultApiBase,
+  normalizePickedClipForUpload,
+  probeReachableApiBase,
+} from '../src/services/api';
 import { saveVideoToCutFitGallery } from '../src/services/storage';
 import { DARK_PALETTE } from '../src/theme/tokens';
 import type { AppMode, AppThemeId, CompositionBlueprint } from '../src/types/cutclip';
@@ -132,10 +139,14 @@ test('App renders create hub with 3 bottom tabs, separate SettingsScreen with UI
     expect(settingsJson).toContain('Application Mode');
     expect(settingsJson).not.toContain('Server URL');
 
-    // Switch app theme to Warm Tungsten, then return to Home
+    // Switch app theme to Warm Tungsten & activate Studio Pro plan in Settings, then return to Home
     const goldThemeCard = tree.root.findByProps({ testID: 'theme-card-gold_prestige' });
     await ReactTestRenderer.act(() => {
       goldThemeCard.props.onPress();
+    });
+    const settingsProPlanBtn = tree.root.findByProps({ testID: 'settings-plan-pro_studio' });
+    await ReactTestRenderer.act(() => {
+      settingsProPlanBtn.props.onPress();
     });
     expect(JSON.stringify(tree.toJSON())).toContain('Warm Tungsten');
     const settingsBackBtn = tree.root.findByProps({ testID: 'settings-back-btn' });
@@ -153,7 +164,7 @@ test('App renders create hub with 3 bottom tabs, separate SettingsScreen with UI
     await ReactTestRenderer.act(() => {
       chefTpl.props.onPress();
     });
-    expect(JSON.stringify(tree.toJSON())).toContain('AI Character Video (3D)');
+    expect(JSON.stringify(tree.toJSON())).toContain('AI Storyteller Video (Motion Graphics)');
     expect(tree.root.findByProps({ testID: 'free-ai-engine-badge' })).toBeTruthy();
 
     const newProjBtn = tree.root.findByProps({ testID: 'new-project-btn' });
@@ -168,13 +179,15 @@ test('App renders create hub with 3 bottom tabs, separate SettingsScreen with UI
     await ReactTestRenderer.act(() => {
       aiModeBtn.props.onPress();
     });
-    expect(JSON.stringify(tree.toJSON())).toContain('AI Character Video (3D)');
+    expect(JSON.stringify(tree.toJSON())).toContain('AI Storyteller Video (Motion Graphics)');
     expect(tree.root.findByProps({ testID: 'ai-character-templates-strip' })).toBeTruthy();
     const techCharTpl = tree.root.findByProps({ testID: 'ai-char-tpl-tech_host' });
     await ReactTestRenderer.act(() => {
       techCharTpl.props.onPress();
     });
     expect(tree.root.findByProps({ testID: 'prompt-video-input' }).props.value).toContain('open-source AI pipeline');
+    expect(tree.root.findByProps({ testID: 'active-template-bar' })).toBeTruthy();
+    expect(tree.root.findByProps({ testID: 'generate-template-video-btn' })).toBeTruthy();
 
     const collapsePromptBtn = tree.root.findByProps({ testID: 'collapse-ai-prompt-btn' });
     await ReactTestRenderer.act(() => {
@@ -248,7 +261,7 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
     tree = ReactTestRenderer.create(<EditorHarness />);
   });
 
-  // InShot-style Parallel Multi-Stream Timeline renders Video, Text, and Music together (no separate Tracks drawer/button)
+  // CutFit Parallel Multi-Stream Timeline renders Video, Text, and Music together (no separate Tracks drawer/button)
   expect(tree.root.findByProps({ testID: 'parallel-timeline-studio' })).toBeTruthy();
   expect(tree.root.findByProps({ testID: 'parallel-timeline-scroll' }).props.scrollEnabled).toBe(true);
   expect(tree.root.findByProps({ testID: 'horizontal-video-stream' })).toBeTruthy();
@@ -310,18 +323,17 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   });
   expect(latestBp.timeline_segments.some(s => s.reversed === true)).toBe(true);
 
-  // Copy & Paste clip
-  const copyBtn = tree.root.findByProps({ testID: 'copy-segment-btn' });
-  const pasteBtn = tree.root.findByProps({ testID: 'paste-segment-btn' });
+  // Deduplicated Edit tab has usage guide & zero repeated Copy/Paste or Rotate controls
+  expect(tree.root.findByProps({ testID: 'edit-usage-guide' })).toBeTruthy();
+  expect(tree.root.findAllByProps({ testID: 'copy-segment-btn' })).toHaveLength(0);
+  expect(tree.root.findAllByProps({ testID: 'trim-rotate-cw-btn' })).toHaveLength(0);
   await ReactTestRenderer.act(() => {
-    copyBtn.props.onPress();
+    tree.root.findByProps({ testID: 'edit-guide-toggle-btn' }).props.onPress();
   });
-  await ReactTestRenderer.act(() => {
-    pasteBtn.props.onPress();
-  });
-  expect(latestBp.timeline_segments.length).toBe(5);
+  expect(tree.root.findByProps({ testID: 'edit-guide-card' })).toBeTruthy();
+  expect(latestBp.timeline_segments.length).toBe(4);
 
-  // Speed uses interactive progress bar slider instead of speed label chips
+  // Speed uses interactive progress bar slider & unified ✓ / ✓✓ apply scope
   const speedTab = tree.root.findByProps({ testID: 'editor-tool-speed' });
   await ReactTestRenderer.act(() => {
     speedTab.props.onPress();
@@ -344,13 +356,13 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
     speedResetBtn.props.onPress();
   });
   expect(latestBp.timeline_segments[latestBp.timeline_segments.length - 1]?.speed).toBe(1);
-  const speedApplyAllBtn = tree.root.findByProps({ testID: 'speed-apply-all-btn' });
+  const scopeAllSpeedBtn = tree.root.findByProps({ testID: 'apply-scope-all-btn' });
   await ReactTestRenderer.act(() => {
-    speedApplyAllBtn.props.onPress();
+    scopeAllSpeedBtn.props.onPress();
   });
   expect(latestBp.timeline_segments.every(s => s.speed === 1)).toBe(true);
 
-  // InShot-style Canvas & Background tool
+  // CutFit Canvas & Background tool
   const canvasTab = tree.root.findByProps({ testID: 'editor-tool-canvas' });
   await ReactTestRenderer.act(() => {
     canvasTab.props.onPress();
@@ -532,11 +544,8 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
     cropModeBtn.props.onPress();
   });
   expect(latestBp.timeline_segments.some(s => s.crop_mode === '1:1')).toBe(true);
-  const rotateBtn = tree.root.findByProps({ testID: 'rotate-cw-btn' });
-  await ReactTestRenderer.act(() => {
-    rotateBtn.props.onPress();
-  });
-  expect(latestBp.timeline_segments.some(s => s.rotation_deg === 90)).toBe(true);
+  // Rotate is no longer duplicated inside Crop (lives cleanly in dedicated Rotate tool)
+  expect(tree.root.findAllByProps({ testID: 'rotate-cw-btn' })).toHaveLength(0);
 
   // 3-Tab Stickers Studio (Emojis | Stickers | GIF) + Live Search
   const stickersTab = tree.root.findByProps({ testID: 'editor-tool-stickers' });
@@ -623,26 +632,22 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   expect(tree.root.findByProps({ testID: 'filter-strength-slider' })).toBeTruthy();
   const filterJson = JSON.stringify(tree.toJSON());
   expect(filterJson).toContain('Filters &');
-  const scopeClipBtn = tree.root.findByProps({ testID: 'filter-scope-clip' });
+  const scopeOneBtn = tree.root.findByProps({ testID: 'apply-scope-one-btn' });
   await ReactTestRenderer.act(() => {
-    scopeClipBtn.props.onPress();
+    scopeOneBtn.props.onPress();
   });
   const leicaFilter = tree.root.findByProps({ testID: 'filter-thumb-leica_mono.cube' });
   await ReactTestRenderer.act(() => {
     leicaFilter.props.onPress();
   });
   expect(latestBp.timeline_segments.some(s => s.clip_filter === 'leica_mono.cube')).toBe(true);
-  const filterApplyAllBtn = tree.root.findByProps({ testID: 'filter-apply-all-btn' });
+  const scopeAllFilterBtn = tree.root.findByProps({ testID: 'apply-scope-all-btn' });
   await ReactTestRenderer.act(() => {
-    filterApplyAllBtn.props.onPress();
+    scopeAllFilterBtn.props.onPress();
   });
   expect(latestBp.profile.color_lut).toBe('leica_mono.cube');
   expect(latestBp.timeline_segments.every(s => s.clip_filter === 'leica_mono.cube')).toBe(true);
 
-  const scopeAllBtn = tree.root.findByProps({ testID: 'filter-scope-all' });
-  await ReactTestRenderer.act(() => {
-    scopeAllBtn.props.onPress();
-  });
   const vhsFxBtn = tree.root.findByProps({ testID: 'video-fx-vhs_98' });
   await ReactTestRenderer.act(() => {
     vhsFxBtn.props.onPress();
@@ -779,18 +784,21 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
     rotateTab.props.onPress();
   });
   expect(tree.root.findByProps({ testID: 'rotate-studio-panel' })).toBeTruthy();
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'apply-scope-one-btn' }).props.onPress();
+  });
   const rotToolCw = tree.root.findByProps({ testID: 'rotate-tool-cw-btn' });
   await ReactTestRenderer.act(() => {
     rotToolCw.props.onPress();
   });
+  expect(latestBp.timeline_segments.some(s => s.rotation_deg === 90)).toBe(true);
   const rotAngleInc = tree.root.findByProps({ testID: 'rotate-angle-inc' });
   await ReactTestRenderer.act(() => {
     rotAngleInc.props.onPress();
   });
   expect(latestBp.timeline_segments.some(s => (s.fine_rotate_deg ?? 0) > 0)).toBe(true);
-  const rotApplyAll = tree.root.findByProps({ testID: 'rotate-apply-all-btn' });
   await ReactTestRenderer.act(() => {
-    rotApplyAll.props.onPress();
+    tree.root.findByProps({ testID: 'apply-scope-all-btn' }).props.onPress();
   });
   expect(latestBp.timeline_segments.every(s => (s.fine_rotate_deg ?? 0) > 0)).toBe(true);
 
@@ -912,4 +920,1381 @@ test('PlatformBifurcationCard renders YouTube, Instagram, and Facebook tabs', as
     fbTab.props.onPress();
   });
   expect(JSON.stringify(tree.toJSON())).toContain('Silent-First Mode');
+});
+
+test('real-device clip normalization, parallel API probe, and CreateHubView picker flow', async () => {
+  const normMissingExt = normalizePickedClipForUpload(
+    {
+      id: 'c_null',
+      uri: '/data/user/0/com.cutclipapp/cache/100001234',
+      fileName: 'rn_image_picker_lib_temp_9981.null',
+      type: 'video/*',
+    },
+    0,
+  );
+  expect(normMissingExt.uri).toBe('file:///data/user/0/com.cutclipapp/cache/100001234');
+  expect(normMissingExt.name).toBe('rn_image_picker_lib_temp_9981.mp4');
+  expect(normMissingExt.type).toBe('video/mp4');
+  expect(normMissingExt.cleanTitle).toBe('My New CutFit Reel');
+
+  const normCustom = normalizePickedClipForUpload(
+    {
+      id: 'c_mov',
+      uri: 'content://media/picker/0/com.android.providers.media.photopicker/media/42',
+      fileName: 'beach_sunset_trip.mov',
+      type: '',
+    },
+    0,
+  );
+  expect(normCustom.name).toBe('beach_sunset_trip.mov');
+  expect(normCustom.type).toBe('video/quicktime');
+  expect(normCustom.cleanTitle).toBe('beach sunset trip');
+
+  // Parallel API probe resolves quickly to reachable 127.0.0.1:8000 even if 10.0.2.2 stalls/fails
+  const prevFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = jest.fn(async (url: string) => {
+      if (url.startsWith('http://127.0.0.1:8000')) {
+        return { ok: true, json: async () => ({ projects: [] }), text: async () => '' } as Response;
+      }
+      throw new Error('Network request failed');
+    }) as typeof fetch;
+    const found = await probeReachableApiBase('http://10.0.2.2:8000');
+    expect(found).toBe('http://127.0.0.1:8000');
+
+    // When direct port 8000 is blocked on a real USB phone, falls back to Metro /__cutfit_api
+    const { NativeModules } = require('react-native');
+    const prevSourceCode = NativeModules.SourceCode;
+    NativeModules.SourceCode = { scriptURL: 'http://localhost:8081/index.bundle?platform=android' };
+    try {
+      globalThis.fetch = jest.fn(async (url: string) => {
+        if (url === 'http://localhost:8081/__cutfit_host') {
+          return {
+            ok: true,
+            json: async () => ({ candidates: ['http://192.168.1.50:8000'] }),
+            text: async () => '',
+          } as Response;
+        }
+        if (url === 'http://localhost:8081/__cutfit_api/api/projects') {
+          return { ok: true, json: async () => ({ projects: [] }), text: async () => '' } as Response;
+        }
+        throw new Error('Network request failed');
+      }) as typeof fetch;
+      const proxyFound = await probeReachableApiBase('http://10.0.2.2:8000');
+      expect(proxyFound).toBe('http://localhost:8081/__cutfit_api');
+    } finally {
+      NativeModules.SourceCode = prevSourceCode;
+    }
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+
+  // CreateHubView surfaces picker errorCode inside hero card and uploads normalized picked clip
+  const { launchImageLibrary } = require('react-native-image-picker');
+  const onError = jest.fn();
+  const onUploadAndEdit = jest.fn();
+  const onChangeClips = jest.fn();
+  const onStartNewProject = jest.fn();
+
+  launchImageLibrary.mockResolvedValueOnce({
+    errorCode: 'permission',
+  });
+
+  let tree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    tree = ReactTestRenderer.create(
+      <CreateHubView
+        theme={DARK_PALETTE}
+        title="Existing"
+        onChangeTitle={() => {}}
+        category="mini_vlog"
+        onChangeCategory={() => {}}
+        pickedClips={[]}
+        onChangeClips={onChangeClips}
+        promptText=""
+        onChangePrompt={() => {}}
+        promptDuration={12}
+        onChangePromptDuration={() => {}}
+        promptAspect="9:16"
+        onChangePromptAspect={() => {}}
+        recentProjects={[]}
+        loadingProjects={false}
+        onOpenProject={() => {}}
+        onDeleteProject={() => {}}
+        onRefreshProjects={() => {}}
+        onStartNewProject={onStartNewProject}
+        busy={false}
+        inlineError="Upload failed (http://127.0.0.1:8000)"
+        onUploadAndEdit={onUploadAndEdit}
+        onGenerateFromPrompt={() => {}}
+        onRunSampleDemo={() => {}}
+        onError={onError}
+      />,
+    );
+  });
+
+  expect(tree.root.findByProps({ testID: 'new-project-inline-error' })).toBeTruthy();
+
+  const newProjBtn = tree.root.findByProps({ testID: 'new-project-btn' });
+  await ReactTestRenderer.act(async () => {
+    await newProjBtn.props.onPress();
+  });
+  expect(onError).toHaveBeenLastCalledWith(expect.stringContaining('permission'));
+  expect(onStartNewProject).not.toHaveBeenCalled();
+
+  launchImageLibrary.mockResolvedValueOnce({
+    assets: [
+      {
+        uri: 'content://media/picker/1234',
+        fileName: 'camera_clip',
+        type: 'video/*',
+        duration: 6.5,
+      },
+    ],
+  });
+  await ReactTestRenderer.act(async () => {
+    await newProjBtn.props.onPress();
+  });
+  expect(onStartNewProject).toHaveBeenCalled();
+  expect(onUploadAndEdit).toHaveBeenCalledWith([
+    expect.objectContaining({
+      uri: 'content://media/picker/1234',
+      fileName: 'camera_clip.mp4',
+      type: 'video/mp4',
+    }),
+  ]);
+});
+
+test('TimelineEditorView uses collapsible timeline & scroll expand/collapse feature sheet', async () => {
+  const bpWithSeg: CompositionBlueprint = {
+    ...SAMPLE_BLUEPRINT,
+    timeline_segments: [
+      {
+        segment_id: 'seg_studio_1',
+        clip_id: 'c1',
+        is_hook: true,
+        source_start_sec: 0,
+        source_end_sec: 4.5,
+        timeline_start_sec: 0,
+        timeline_end_sec: 4.5,
+        speed: 1.0,
+        crop_focal_point: { x: 0.5, y: 0.35 },
+        zoom_keyframes: [{ at_sec: 0, scale: 1.15, easing: 'punch' }],
+        transition_in: 'none',
+        sfx_cue: null,
+        excluded_by_user: false,
+      },
+    ],
+    overlays: [],
+    stickers: [],
+    pip_overlays: [],
+  };
+
+  let tree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    tree = ReactTestRenderer.create(
+      <TimelineEditorView
+        theme={DARK_PALETTE}
+        blueprint={bpWithSeg}
+        proxyVideoUrl=""
+        onUpdateBlueprint={() => {}}
+        onNextSocial={() => {}}
+      />,
+    );
+  });
+
+  // 1. Clicking Canvas auto-collapses the multi-track timeline (spacious Canvas panel)
+  const canvasBtn = tree.root.findByProps({ testID: 'editor-tool-canvas' });
+  await ReactTestRenderer.act(() => {
+    canvasBtn.props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'canvas-studio-panel' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'timeline-collapsed-bar' })).toBeTruthy();
+  expect(tree.root.findAllByProps({ testID: 'parallel-timeline-studio' })).toHaveLength(0);
+
+  // User can expand timeline tracks manually anytime while Canvas stays open
+  const timelineToggle = tree.root.findByProps({ testID: 'timeline-collapse-toggle' });
+  await ReactTestRenderer.act(() => {
+    timelineToggle.props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'parallel-timeline-studio' })).toBeTruthy();
+
+  // 2. Switching to Text keeps compact timeline + supports scroll-down expand & scroll-up collapse
+  const textBtn = tree.root.findByProps({ testID: 'editor-tool-text' });
+  await ReactTestRenderer.act(() => {
+    textBtn.props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'parallel-timeline-studio' })).toBeTruthy();
+  const scrollView = tree.root.findByProps({ testID: 'editor-workspace-scroll' });
+
+  await ReactTestRenderer.act(() => {
+    scrollView.props.onScrollBeginDrag();
+    scrollView.props.onScroll({ nativeEvent: { contentOffset: { y: 42 } } });
+  });
+  expect(tree.root.findByProps({ testID: 'timeline-collapsed-bar' })).toBeTruthy();
+  expect(
+    tree.root.findByProps({ testID: 'panel-expand-collapse-btn' }).props.accessibilityLabel,
+  ).toBe('Collapse feature panel');
+
+  // Scroll back up to top collapses expanded sheet & restores timeline
+  const realNow = Date.now;
+  let fakeNow = realNow() + 1000;
+  Date.now = () => fakeNow;
+  try {
+    await ReactTestRenderer.act(() => {
+      scrollView.props.onScroll({ nativeEvent: { contentOffset: { y: 0 } } });
+    });
+  } finally {
+    Date.now = realNow;
+  }
+  expect(tree.root.findByProps({ testID: 'parallel-timeline-studio' })).toBeTruthy();
+  expect(
+    tree.root.findByProps({ testID: 'panel-expand-collapse-btn' }).props.accessibilityLabel,
+  ).toBe('Expand feature panel');
+
+  // Toggle button expands & collapses, and Done button closes feature sheet
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'panel-expand-collapse-btn' }).props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'timeline-collapsed-bar' })).toBeTruthy();
+
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'panel-done-btn' }).props.onPress();
+  });
+  expect(tree.root.findAllByProps({ testID: 'panel-sheet-handle' })).toHaveLength(0);
+  expect(tree.root.findByProps({ testID: 'parallel-timeline-studio' })).toBeTruthy();
+
+  // 3. Finger scroll down on Video View expands to Fullscreen preview; finger scroll up collapses back
+  const swipeVertical = async (
+    node: ReactTestRenderer.ReactTestInstance,
+    deltaY: number,
+  ) => {
+    const sign = deltaY >= 0 ? 1 : -1;
+    const captureTouch = {
+      touchActive: true,
+      startPageX: 120,
+      startPageY: 200,
+      startTimeStamp: 100,
+      currentPageX: 120,
+      currentPageY: 200 + sign * 16,
+      currentTimeStamp: 130,
+      previousPageX: 120,
+      previousPageY: 200,
+      previousTimeStamp: 100,
+    };
+    const finalTouch = {
+      ...captureTouch,
+      currentPageY: 200 + deltaY,
+      currentTimeStamp: 200,
+      previousPageY: 200 + sign * 16,
+      previousTimeStamp: 130,
+    };
+    const captureEvt = {
+      nativeEvent: { touches: [captureTouch] },
+      touchHistory: {
+        touchBank: [captureTouch],
+        numberActiveTouches: 1,
+        indexOfSingleActiveTouch: 0,
+        mostRecentTimeStamp: 130,
+      },
+    };
+    const moveEvt = {
+      nativeEvent: { touches: [finalTouch] },
+      touchHistory: {
+        touchBank: [finalTouch],
+        numberActiveTouches: 1,
+        indexOfSingleActiveTouch: 0,
+        mostRecentTimeStamp: 200,
+      },
+    };
+    await ReactTestRenderer.act(() => {
+      node.props.onStartShouldSetResponderCapture({
+        nativeEvent: { touches: [{ ...captureTouch, currentPageY: 200 }] },
+        touchHistory: {
+          touchBank: [{ ...captureTouch, currentPageY: 200 }],
+          numberActiveTouches: 1,
+          indexOfSingleActiveTouch: 0,
+          mostRecentTimeStamp: 100,
+        },
+      });
+      expect(node.props.onMoveShouldSetResponderCapture(captureEvt)).toBe(true);
+      node.props.onResponderGrant(captureEvt);
+      node.props.onResponderMove(moveEvt);
+      node.props.onResponderRelease(moveEvt);
+    });
+  };
+
+  const videoSurface = tree.root.findByProps({ testID: 'video-stage-gesture-surface' });
+  await swipeVertical(videoSurface, 60);
+  expect(tree.root.findAllByProps({ testID: 'parallel-timeline-studio' })).toHaveLength(0);
+
+  await swipeVertical(videoSurface, -60);
+  expect(tree.root.findByProps({ testID: 'parallel-timeline-studio' })).toBeTruthy();
+
+  // Another finger scroll up collapses video view to compact mode (grabber reflects collapsed state)
+  await swipeVertical(videoSurface, -60);
+  expect(
+    tree.root.findByProps({ testID: 'video-view-handle' }).props.accessibilityLabel,
+  ).toBe('Expand video view');
+
+  // Finger scroll down expands collapsed video view back to normal
+  await swipeVertical(videoSurface, 60);
+  expect(
+    tree.root.findByProps({ testID: 'video-view-handle' }).props.accessibilityLabel,
+  ).toBe('Resize video view');
+});
+
+test('Speed tool, source-to-timeline progress mapping, high-speed stepped mode, and play/pause work cleanly with Video view', async () => {
+  const Harness = () => {
+    const [bp, setBp] = useState<CompositionBlueprint>({
+      ...SAMPLE_BLUEPRINT,
+      timeline_segments: [
+        {
+          segment_id: 'seg_spd_1',
+          clip_id: 'c1',
+          is_hook: true,
+          source_start_sec: 0,
+          source_end_sec: 4.0,
+          timeline_start_sec: 0,
+          timeline_end_sec: 4.0,
+          speed: 1.0,
+          volume: 0.6,
+          crop_focal_point: { x: 0.5, y: 0.35 },
+          zoom_keyframes: [{ at_sec: 0, scale: 1.0, easing: 'none' }],
+          transition_in: 'none',
+          sfx_cue: null,
+          excluded_by_user: false,
+        },
+        {
+          segment_id: 'seg_spd_2',
+          clip_id: 'c1',
+          is_hook: false,
+          source_start_sec: 4.0,
+          source_end_sec: 10.0,
+          timeline_start_sec: 4.0,
+          timeline_end_sec: 10.0,
+          speed: 1.0,
+          volume: 1.0,
+          crop_focal_point: { x: 0.5, y: 0.35 },
+          zoom_keyframes: [{ at_sec: 0, scale: 1.0, easing: 'none' }],
+          transition_in: 'none',
+          sfx_cue: null,
+          excluded_by_user: false,
+        },
+      ],
+    });
+    return (
+      <TimelineEditorView
+        theme={DARK_PALETTE}
+        blueprint={bp}
+        proxyVideoUrl="http://127.0.0.1:8000/proxy.mp4"
+        onUpdateBlueprint={setBp}
+        onNextSocial={() => {}}
+      />
+    );
+  };
+
+  let tree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    tree = ReactTestRenderer.create(<Harness />);
+  });
+
+  // 1. Open Speed tool and raise seg_spd_1 speed to 2x (4.0s source -> 2.0s timeline)
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'editor-tool-speed' }).props.onPress();
+  });
+  const incBtn = tree.root.findByProps({ testID: 'speed-inc-btn' });
+  for (let i = 0; i < 4; i++) {
+    await ReactTestRenderer.act(() => {
+      incBtn.props.onPress();
+    });
+  }
+  const videoNode = () => tree.root.findByProps({ testID: 'mock-video-player' });
+  expect(videoNode().props.rate).toBe(2.0);
+  expect(videoNode().props.paused).toBe(false);
+  expect(videoNode().props.volume).toBeCloseTo(0.6, 2);
+
+  // Raw source progress of 2.0s at 2x speed maps to 1.0s timeline time (NOT 2.0s!)
+  await ReactTestRenderer.act(() => {
+    videoNode().props.onProgress({ currentTime: 2.0 });
+  });
+  const timeText = tree.root.findByProps({ testID: 'stage-timecode' }).props.children.join('');
+  expect(timeText).toBe('1.0s / 8.0s');
+
+  // Play / Pause button pauses cleanly and resumes at 2x without resetting playhead
+  const playPauseBtn = tree.root.findByProps({ testID: 'stage-play-pause-btn' });
+  await ReactTestRenderer.act(() => {
+    playPauseBtn.props.onPress();
+  });
+  expect(videoNode().props.paused).toBe(true);
+  await ReactTestRenderer.act(() => {
+    playPauseBtn.props.onPress();
+  });
+  expect(videoNode().props.paused).toBe(false);
+  expect(videoNode().props.rate).toBe(2.0);
+
+  // 2. High speed (>4x, e.g. 20x) engages stepped fast-forward HUD and parks hardware ExoPlayer safely
+  const speedSlider = tree.root.findByProps({ testID: 'speed-progress-slider' });
+  await ReactTestRenderer.act(() => {
+    speedSlider.props.onPress({ nativeEvent: { locationX: 200 } });
+  });
+  expect(tree.root.findByProps({ testID: 'stage-live-speed-pill' })).toBeTruthy();
+  expect(videoNode().props.paused).toBe(true);
+  expect(videoNode().props.muted).toBe(true);
+});
+
+test('CutFit Audio Studio Screen supports multi-track waveform, music search, SFX cues, voiceover recording, and ducking', async () => {
+  const initialAudioBp: CompositionBlueprint = {
+    ...SAMPLE_BLUEPRINT,
+    timeline_segments: [
+      {
+        segment_id: 'seg_aud_1',
+        clip_id: 'c1',
+        is_hook: true,
+        source_start_sec: 0,
+        source_end_sec: 4.0,
+        timeline_start_sec: 0,
+        timeline_end_sec: 4.0,
+        speed: 1.0,
+        volume: 1.0,
+        crop_focal_point: { x: 0.5, y: 0.35 },
+        zoom_keyframes: [{ at_sec: 0, scale: 1.0, easing: 'none' }],
+        transition_in: 'none',
+        sfx_cue: null,
+        excluded_by_user: false,
+      },
+      {
+        segment_id: 'seg_aud_2',
+        clip_id: 'c1',
+        is_hook: false,
+        source_start_sec: 4.0,
+        source_end_sec: 8.0,
+        timeline_start_sec: 4.0,
+        timeline_end_sec: 8.0,
+        speed: 1.0,
+        volume: 1.0,
+        crop_focal_point: { x: 0.5, y: 0.35 },
+        zoom_keyframes: [{ at_sec: 0, scale: 1.0, easing: 'none' }],
+        transition_in: 'none',
+        sfx_cue: null,
+        excluded_by_user: false,
+      },
+    ],
+  };
+  let latestBp: CompositionBlueprint = initialAudioBp;
+  const Harness = () => {
+    const [bp, setBp] = useState<CompositionBlueprint>(initialAudioBp);
+    return (
+      <TimelineEditorView
+        theme={DARK_PALETTE}
+        blueprint={bp}
+        proxyVideoUrl="http://127.0.0.1:8000/proxy.mp4"
+        onUpdateBlueprint={updated => {
+          latestBp = updated;
+          setBp(updated);
+        }}
+        onNextSocial={() => {}}
+      />
+    );
+  };
+
+  let tree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    tree = ReactTestRenderer.create(<Harness />);
+  });
+
+  // 1. Open Audio tool -> shows multi-track waveform + Audio Studio action tiles
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'editor-tool-audio' }).props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'audio-multitrack-strip' })).toBeTruthy();
+
+  // 2. Open Dedicated Fullscreen CutFit Audio Studio Screen via Music tile
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'audio-tile-music' }).props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'audio-studio-screen-modal' })).toBeTruthy();
+
+  // Search filters Music Library cleanly
+  const searchInput = tree.root.findByProps({ testID: 'music-search-input' });
+  await ReactTestRenderer.act(() => {
+    searchInput.props.onChangeText('Stadium');
+  });
+  expect(tree.root.findByProps({ testID: 'song-item-club_hype_07' })).toBeTruthy();
+  expect(() => tree.root.findByProps({ testID: 'song-item-lofi_vinyl_08' })).toThrow();
+
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'song-item-club_hype_07' }).props.onPress();
+  });
+  expect(latestBp.audio_mix.bg_music.track_title).toBe('Stadium Drop');
+
+  // 3. Switch to Mixer & Duck tab inside Full Screen Modal
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'audio-modal-tab-mixer' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'mix-preset-podcast_clean' }).props.onPress();
+  });
+  expect(latestBp.audio_mix.vocal_chain.eq_preset).toBe('podcast_crisp');
+  expect(latestBp.audio_mix.bg_music.base_volume).toBe(0.14);
+
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'audio-ducking-toggle' }).props.onPress();
+  });
+  expect(latestBp.audio_mix.bg_music.duck_enabled).toBe(false);
+
+  // Extract / Mute Clip Audio respects unified 1 Clip / All scope toggle
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'extract-mute-clip-btn' }).props.onPress();
+  });
+  expect(latestBp.timeline_segments[0].volume).toBe(0);
+
+  // 4. Switch to Effects tab, place SFX cue, and delete it
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'audio-modal-tab-effects' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'sfx-option-whoosh' }).props.onPress();
+  });
+  expect(latestBp.sfx_events?.some(e => e.sfx_id === 'whoosh')).toBe(true);
+  const placedEventId = latestBp.sfx_events![0].event_id;
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: `remove-sfx-${placedEventId}` }).props.onPress();
+  });
+  expect(latestBp.sfx_events?.some(e => e.event_id === placedEventId)).toBe(false);
+
+  // 5. Switch to Record tab and record + save Voiceover take onto timeline
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'audio-modal-tab-record' }).props.onPress();
+  });
+  await ReactTestRenderer.act(async () => {
+    await tree.root.findByProps({ testID: 'voiceover-record-btn' }).props.onPress();
+  });
+  await ReactTestRenderer.act(async () => {
+    await tree.root.findByProps({ testID: 'voiceover-record-btn' }).props.onPress();
+  });
+  expect(latestBp.sfx_events?.some(e => e.sfx_id === 'voiceover_rec')).toBe(true);
+
+  // 6. Close CutFit Audio Studio Screen back to inline Audio view
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'close-audio-screen-btn' }).props.onPress();
+  });
+  expect(() => tree.root.findByProps({ testID: 'audio-studio-screen-modal' })).toThrow();
+});
+
+test('Live & local audio import, Extract Audio, and Ready-Made Video Templates flow work end-to-end', async () => {
+  const { NativeModules } = require('react-native');
+  NativeModules.CutFitAudio = {
+    pickLocalAudio: jest.fn(async () => ({
+      uri: 'file:///storage/emulated/0/Music/sunset_groove.mp3',
+      name: 'sunset_groove.mp3',
+      durationSec: 18.4,
+    })),
+    startLiveRecording: jest.fn(async () => ({
+      uri: 'file:///cache/voiceover_live.m4a',
+      name: 'voiceover_live.m4a',
+    })),
+    stopLiveRecording: jest.fn(async () => ({
+      uri: 'file:///cache/voiceover_live.m4a',
+      name: 'voiceover_live.m4a',
+      durationSec: 2.3,
+    })),
+    getRecordingAmplitude: jest.fn(async () => 0.65),
+    playSoundUri: jest.fn(async () => true),
+    stopPreviewSound: jest.fn(async () => true),
+  };
+
+  let latestBp: CompositionBlueprint = SAMPLE_BLUEPRINT;
+  const EditorHarness = () => {
+    const [bp, setBp] = useState<CompositionBlueprint>(SAMPLE_BLUEPRINT);
+    return (
+      <TimelineEditorView
+        theme={DARK_PALETTE}
+        apiBase="http://127.0.0.1:8000"
+        projectId="proj_audio_test"
+        blueprint={bp}
+        proxyVideoUrl="http://127.0.0.1:8000/proxy.mp4"
+        onUpdateBlueprint={updated => {
+          latestBp = updated;
+          setBp(updated);
+        }}
+        onNextSocial={() => {}}
+      />
+    );
+  };
+
+  let tree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    tree = ReactTestRenderer.create(<EditorHarness />);
+  });
+
+  // 1. Live background audio player mounts synced with apiBase
+  expect(tree.root.findByProps({ testID: 'live-bg-music-player' })).toBeTruthy();
+
+  // 2. Open Audio -> Music -> Import Local Audio
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'editor-tool-audio' }).props.onPress();
+  });
+  await ReactTestRenderer.act(async () => {
+    await tree.root.findByProps({ testID: 'import-local-audio-btn' }).props.onPress();
+  });
+  expect(latestBp.audio_mix.bg_music.is_local).toBe(true);
+  expect(latestBp.audio_mix.bg_music.track_title).toBe('sunset_groove');
+  expect(latestBp.audio_mix.bg_music.local_uri).toBe('file:///storage/emulated/0/Music/sunset_groove.mp3');
+
+  // 3. Extract Audio + Live Audio toggle work cleanly
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'extract-audio-btn' }).props.onPress();
+  });
+  expect(latestBp.audio_mix.extracted_audio).toBe(true);
+
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'live-audio-monitor-toggle' }).props.onPress();
+  });
+  expect(latestBp.audio_mix.live_monitor).toBe(false);
+
+  // Track Solo/Mute, 5-Band EQ Spectrum, Voice Pitch, and Fade Curve work cleanly
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'voice-lane-solo-btn' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'music-lane-mute-btn' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'voice-pitch-inc' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'fade-curve-punch' }).props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'audio-5band-eq-viz' })).toBeTruthy();
+  expect(latestBp.audio_mix.vocal_chain.solo).toBe(true);
+  expect(latestBp.audio_mix.bg_music.mute).toBe(true);
+  expect(latestBp.audio_mix.vocal_chain.pitch_semitones).toBe(1);
+  expect(latestBp.audio_mix.bg_music.fade_curve).toBe('punch');
+
+  // Draggable audio bar, loop toggle, track offset, favorites, and Afro/Gaming songs work cleanly
+  expect(tree.root.findByProps({ testID: 'audio-studio-music-drag-bar' })).toBeTruthy();
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'music-loop-toggle' }).props.onPress();
+  });
+  expect(latestBp.audio_mix.bg_music.loop_song).toBe(false);
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'music-offset-slider' }).props.onPress({ nativeEvent: { locationX: 100 } });
+  });
+  expect((latestBp.audio_mix.bg_music.track_offset_sec ?? 0)).toBeGreaterThan(0);
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'song-item-afro_lagos_24' }).props.onPress();
+  });
+  expect(latestBp.audio_mix.bg_music.track_title).toBe('Lagos Sunlight');
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'song-fav-afro_lagos_24' }).props.onPress();
+    tree.root.findByProps({ testID: 'song-saved-filter' }).props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'song-item-afro_lagos_24' })).toBeTruthy();
+
+  // 4. Ready-Made Video Templates on Home screen support featured strip, customizer + template creation
+  const createdCalls: Array<{ tplId: string; hookText: string; aspect: string; clips?: number }> = [];
+  let hubTree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    hubTree = ReactTestRenderer.create(
+      <CreateHubView
+        theme={DARK_PALETTE}
+        title=""
+        onChangeTitle={() => {}}
+        category="auto_detect"
+        onChangeCategory={() => {}}
+        pickedClips={[]}
+        onChangeClips={() => {}}
+        promptText=""
+        onChangePrompt={() => {}}
+        promptDuration={12}
+        onChangePromptDuration={() => {}}
+        promptAspect="9:16"
+        onChangePromptAspect={() => {}}
+        recentProjects={[]}
+        loadingProjects={false}
+        onOpenProject={() => {}}
+        onDeleteProject={() => {}}
+        onRefreshProjects={() => {}}
+        onStartNewProject={() => {}}
+        busy={false}
+        onUploadAndEdit={() => {}}
+        onGenerateFromPrompt={() => {}}
+        onRunSampleDemo={() => {}}
+        onCreateFromReadyTemplate={(tpl, clips) =>
+          createdCalls.push({
+            tplId: tpl.id,
+            hookText: tpl.hookText,
+            aspect: tpl.aspect,
+            clips: clips?.length,
+          })
+        }
+        onError={() => {}}
+      />,
+    );
+  });
+
+  await ReactTestRenderer.act(() => {
+    hubTree.root.findByProps({ testID: 'open-ready-templates-btn' }).props.onPress();
+  });
+  expect(hubTree.root.findByProps({ testID: 'ready-templates-modal' })).toBeTruthy();
+  expect(hubTree.root.findByProps({ testID: 'ready-tpl-howto-box' })).toBeTruthy();
+  expect(hubTree.root.findByProps({ testID: 'ready-tpl-featured-strip' })).toBeTruthy();
+  expect(hubTree.root.findByProps({ testID: 'ready-tpl-card-tpl_magazine_cover' })).toBeTruthy();
+  expect(hubTree.root.findByProps({ testID: 'ready-tpl-audition-tpl_travel_beat' })).toBeTruthy();
+
+  // Verify smart auto-slicing splits a single 9s clip across all 3 slots of tpl_travel_beat
+  const travelTpl = READY_VIDEO_TEMPLATES.find(t => t.id === 'tpl_travel_beat')!;
+  const singleSegBp: CompositionBlueprint = {
+    ...SAMPLE_BLUEPRINT,
+    timeline_segments: [
+      {
+        ...SAMPLE_BLUEPRINT.timeline_segments[0],
+        source_start_sec: 0,
+        source_end_sec: 9.0,
+        timeline_start_sec: 0,
+        timeline_end_sec: 9.0,
+      },
+    ],
+  };
+  const autoSlicedBp = applyReadyTemplateToBlueprint(singleSegBp, travelTpl);
+  expect(autoSlicedBp.timeline_segments).toHaveLength(3);
+  expect(autoSlicedBp.timeline_segments[1].speed).toBe(1.5);
+  expect(autoSlicedBp.profile.color_lut).toBe('teal_orange_travel.cube');
+
+  await ReactTestRenderer.act(() => {
+    hubTree.root.findByProps({ testID: 'ready-tpl-customize-tpl_travel_beat' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    hubTree.root
+      .findByProps({ testID: 'ready-tpl-hook-input-tpl_travel_beat' })
+      .props.onChangeText('MY CUSTOM TRAVEL HOOK');
+    hubTree.root
+      .findByProps({ testID: 'ready-tpl-ratio-tpl_travel_beat-16:9' })
+      .props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    hubTree.root.findByProps({ testID: 'ready-tpl-instant-tpl_travel_beat' }).props.onPress();
+  });
+  expect(createdCalls).toEqual([
+    {
+      tplId: 'tpl_travel_beat',
+      hookText: 'MY CUSTOM TRAVEL HOOK',
+      aspect: '16:9',
+      clips: undefined,
+    },
+  ]);
+});
+
+test('New Project loading displays meaningful percentage, stage label, and progress bar', async () => {
+  let tree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    tree = ReactTestRenderer.create(
+      <CreateHubView
+        theme={DARK_PALETTE}
+        appMode="pro"
+        title="Loading Test"
+        onChangeTitle={() => {}}
+        category="cooking_food"
+        onChangeCategory={() => {}}
+        pickedClips={[]}
+        onChangeClips={() => {}}
+        promptText=""
+        onChangePrompt={() => {}}
+        promptDuration={12}
+        onChangePromptDuration={() => {}}
+        promptAspect="9:16"
+        onChangePromptAspect={() => {}}
+        recentProjects={[]}
+        loadingProjects={false}
+        onOpenProject={() => {}}
+        onDeleteProject={() => {}}
+        onRefreshProjects={() => {}}
+        onStartNewProject={() => {}}
+        busy
+        creationProgress={{
+          percent: 64,
+          stage: 'Extracting audio & proxy...',
+          detail: '12.4 MB / 20.0 MB',
+        }}
+        onUploadAndEdit={() => {}}
+        onGenerateFromPrompt={() => {}}
+        onRunSampleDemo={() => {}}
+        onError={() => {}}
+      />,
+    );
+  });
+
+  const circlePct = tree.root.findByProps({ testID: 'new-project-circle-pct' });
+  expect(circlePct.props.children.join('')).toBe('64%');
+
+  const progressCard = tree.root.findByProps({ testID: 'new-project-progress-card' });
+  expect(progressCard.props.accessibilityValue).toEqual({ min: 0, max: 100, now: 64 });
+
+  const pctBadge = tree.root.findByProps({ testID: 'new-project-progress-pct' });
+  expect(pctBadge.props.children.join('')).toBe('64%');
+
+  const json = JSON.stringify(tree.toJSON());
+  expect(json).toContain('Extracting audio & proxy...');
+  expect(json).toContain('12.4 MB / 20.0 MB');
+  expect(json).toContain('Creating Project...');
+});
+
+test('Timeline plays continuously across ordered clips without looping only the first or selected clip', async () => {
+  const multiClipBp: CompositionBlueprint = {
+    ...SAMPLE_BLUEPRINT,
+    timeline_segments: [
+      {
+        segment_id: 'seg_hook',
+        clip_id: 'c1',
+        is_hook: true,
+        source_start_sec: 0,
+        source_end_sec: 3.0,
+        timeline_start_sec: 0,
+        timeline_end_sec: 3.0,
+        speed: 1.0,
+        volume: 1.0,
+        crop_focal_point: { x: 0.5, y: 0.35 },
+        zoom_keyframes: [{ at_sec: 0, scale: 1.0, easing: 'none' }],
+        transition_in: 'none',
+        sfx_cue: null,
+        excluded_by_user: false,
+      },
+      {
+        segment_id: 'seg_2',
+        clip_id: 'c1',
+        is_hook: false,
+        source_start_sec: 0,
+        source_end_sec: 5.0,
+        timeline_start_sec: 3.0,
+        timeline_end_sec: 8.0,
+        speed: 1.0,
+        volume: 1.0,
+        crop_focal_point: { x: 0.5, y: 0.35 },
+        zoom_keyframes: [{ at_sec: 0, scale: 1.0, easing: 'none' }],
+        transition_in: 'none',
+        sfx_cue: null,
+        excluded_by_user: false,
+      },
+      {
+        segment_id: 'seg_3',
+        clip_id: 'c2',
+        is_hook: false,
+        source_start_sec: 2.0,
+        source_end_sec: 6.0,
+        timeline_start_sec: 8.0,
+        timeline_end_sec: 12.0,
+        speed: 1.0,
+        volume: 1.0,
+        crop_focal_point: { x: 0.5, y: 0.35 },
+        zoom_keyframes: [{ at_sec: 0, scale: 1.0, easing: 'none' }],
+        transition_in: 'none',
+        sfx_cue: null,
+        excluded_by_user: false,
+      },
+    ],
+  };
+
+  let tree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    tree = ReactTestRenderer.create(
+      <TimelineEditorView
+        theme={DARK_PALETTE}
+        apiBase="http://127.0.0.1:8000"
+        projectId="proj-multi"
+        firstClipId="c1"
+        blueprint={multiClipBp}
+        proxyVideoUrl="http://127.0.0.1:8000/api/projects/proj-multi/media/proxy/c1"
+        onUpdateBlueprint={() => {}}
+        onNextSocial={() => {}}
+      />,
+    );
+  });
+
+  const videoNode = () => tree.root.findByProps({ testID: 'mock-video-player' });
+  const timecode = () => tree.root.findByProps({ testID: 'stage-timecode' }).props.children.join('');
+
+  expect(videoNode().props.repeat).toBe(false);
+  expect(videoNode().props.source.uri).toContain('/proxy/c1');
+
+  // Segment 0 finishes at 2.95s -> advances to seg_2 at timeline 3.0s (not stuck on seg_hook!)
+  await ReactTestRenderer.act(() => {
+    videoNode().props.onProgress({ currentTime: 2.95 });
+  });
+  expect(timecode()).toBe('3.0s / 12.0s');
+
+  // Stale native tick (2.96s) while seek to 0.0s is in flight must be ignored
+  await ReactTestRenderer.act(() => {
+    videoNode().props.onProgress({ currentTime: 2.96 });
+  });
+  expect(timecode()).toBe('3.0s / 12.0s');
+
+  // Once native seek settles near 0.0s, seg_2 plays forward
+  await ReactTestRenderer.act(() => {
+    videoNode().props.onProgress({ currentTime: 0.1 });
+  });
+  expect(timecode()).toBe('3.1s / 12.0s');
+
+  // Segment 1 finishes at 4.95s -> advances to seg_3 at timeline 8.0s and switches proxy source to c2
+  await ReactTestRenderer.act(() => {
+    videoNode().props.onProgress({ currentTime: 4.95 });
+  });
+  expect(timecode()).toBe('8.0s / 12.0s');
+  expect(videoNode().props.source.uri).toContain('/proxy/c2');
+
+  // Once c2 loads & reaches 5.95s (end of final segment), timeline loops back to 0.0s (c1)
+  await ReactTestRenderer.act(() => {
+    videoNode().props.onLoad();
+    videoNode().props.onProgress({ currentTime: 2.1 });
+  });
+  expect(timecode()).toBe('8.1s / 12.0s');
+
+  await ReactTestRenderer.act(() => {
+    videoNode().props.onProgress({ currentTime: 5.95 });
+  });
+  expect(timecode()).toBe('0.0s / 12.0s');
+  expect(videoNode().props.source.uri).toContain('/proxy/c1');
+});
+
+test('Enhanced Mask, PIP, Text, Stickers, Audio, Speed, Adjust, and Rotate tabs work cleanly', async () => {
+  const richBp: CompositionBlueprint = {
+    ...SAMPLE_BLUEPRINT,
+    timeline_segments: [
+      {
+        segment_id: 'seg_enh_1',
+        clip_id: 'c1',
+        is_hook: true,
+        source_start_sec: 0,
+        source_end_sec: 8.0,
+        timeline_start_sec: 0,
+        timeline_end_sec: 8.0,
+        speed: 1.0,
+        volume: 1.0,
+        crop_focal_point: { x: 0.5, y: 0.35 },
+        zoom_keyframes: [{ at_sec: 0, scale: 1.0, easing: 'none' }],
+        transition_in: 'none',
+        sfx_cue: null,
+        excluded_by_user: false,
+      },
+    ],
+  };
+  let latestBp: CompositionBlueprint = richBp;
+  const Harness = () => {
+    const [bp, setBp] = useState<CompositionBlueprint>(richBp);
+    return (
+      <TimelineEditorView
+        theme={DARK_PALETTE}
+        blueprint={bp}
+        proxyVideoUrl="http://127.0.0.1:8000/proxy.mp4"
+        onUpdateBlueprint={updated => {
+          latestBp = updated;
+          setBp(updated);
+        }}
+        onNextSocial={() => {}}
+      />
+    );
+  };
+
+  let tree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    tree = ReactTestRenderer.create(<Harness />);
+  });
+
+  // 1. Mask tab: Linear / Filmstrip, Angle slider, Feather presets & stage resize handle
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'editor-tool-mask' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'clip-mask-linear' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'mask-feather-preset-8' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'mask-rotate-inc' }).props.onPress();
+  });
+  expect(latestBp.timeline_segments[0].mask_shape).toBe('linear');
+  expect(latestBp.timeline_segments[0].mask_feather).toBe(8);
+  expect(latestBp.timeline_segments[0].mask_rotation_deg).toBe(5);
+  expect(tree.root.findByProps({ testID: 'stage-mask-resize-handle' })).toBeTruthy();
+
+  // 2. PIP tab: Import Media button, Snap Align, Shadow toggle & Motion FX
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'editor-tool-pip' }).props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'pip-import-media-btn' })).toBeTruthy();
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'pip-add-btn' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'pip-snap-tl' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'pip-shadow-btn' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'pip-anim-slide_left' }).props.onPress();
+  });
+  expect(latestBp.pip_overlays?.[0].x_pct).toBe(24);
+  expect(latestBp.pip_overlays?.[0].shadow).toBe(false);
+  expect(latestBp.pip_overlays?.[0].animation).toBe('slide_left');
+
+  // 3. Text tab: Quick Hook, Style Combos, Spacing/Opacity & Motion sub-tab
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'editor-tool-text' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'text-quick-hook-step01' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'text-subtab-style' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'text-combo-editorial_serif' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'text-align-left' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'text-subtab-animate' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'text-anim-slide_up' }).props.onPress();
+  });
+  const addedOvl = latestBp.overlays?.find(o => o.text === 'STEP 01');
+  expect(addedOvl?.bg_style).toBe('gold_luxury');
+  expect(addedOvl?.align).toBe('left');
+  expect(addedOvl?.animation).toBe('slide_up');
+
+  // 4. Stickers tab: Recent strip, Latest badges, Flip H, Duplicate & Opacity
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'editor-tool-stickers' }).props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'sticker-recent-strip' })).toBeTruthy();
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'sticker-tab-stickers' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'sticker-now_playing' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'sticker-flip-btn' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'sticker-opacity-dec' }).props.onPress();
+  });
+  const stk = latestBp.stickers?.find(s => s.label.includes('NOW PLAYING'));
+  expect(stk?.flip_h).toBe(true);
+  expect(stk?.opacity).toBeLessThan(1.0);
+
+  // 5. Audio Quick Strip, Speed numeric pills, Adjust Look Preset & Rotate Tilt
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'editor-tool-audio' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'audio-quick-duck-btn' }).props.onPress();
+  });
+  expect(latestBp.audio_mix.bg_music.duck_enabled).toBe(false);
+
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'editor-tool-speed' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'speed-preset-5' }).props.onPress();
+  });
+  expect(latestBp.timeline_segments[0].speed).toBe(5);
+
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'editor-tool-adjust' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'adjust-preset-golden_skin' }).props.onPress();
+  });
+  expect(latestBp.profile.warmth).toBe(0.2);
+
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'editor-tool-rotate' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'rotate-tilt-15' }).props.onPress();
+  });
+  expect(latestBp.timeline_segments[0].fine_rotate_deg).toBe(15);
+});
+
+test('Upgraded Stickers keyword search, Creative Text Styles/Tilt/Typewriter, and Categorized Visual FX work cleanly', async () => {
+  let latestBp: CompositionBlueprint = SAMPLE_BLUEPRINT;
+  const Harness = () => {
+    const [bp, setBp] = useState<CompositionBlueprint>(SAMPLE_BLUEPRINT);
+    return (
+      <TimelineEditorView
+        theme={DARK_PALETTE}
+        blueprint={bp}
+        proxyVideoUrl="http://127.0.0.1:8000/proxy.mp4"
+        onUpdateBlueprint={updated => {
+          latestBp = updated;
+          setBp(updated);
+        }}
+        onNextSocial={() => {}}
+      />
+    );
+  };
+  let tree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    tree = ReactTestRenderer.create(<Harness />);
+  });
+
+  // 1. Stickers: Emoji subgroup filters + semantic keyword search ('happy', 'money') + glass/editorial sub-variant
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'editor-tool-stickers' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'emoji-cat-faces' }).props.onPress();
+  });
+  const stkSearch = tree.root.findByProps({ testID: 'sticker-search-input' });
+  await ReactTestRenderer.act(() => {
+    stkSearch.props.onChangeText('happy');
+  });
+  expect(tree.root.findByProps({ testID: 'sticker-em_party' })).toBeTruthy();
+
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'emoji-cat-creator' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    stkSearch.props.onChangeText('money');
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'sticker-em_money' }).props.onPress();
+  });
+  expect(latestBp.stickers?.[0].emoji).toBe('💸');
+
+  await ReactTestRenderer.act(() => {
+    stkSearch.props.onChangeText('');
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'sticker-tab-stickers' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'sticker-follow' }).props.onPress();
+  });
+  expect(latestBp.stickers?.[1].sub_variant).toBe('glass');
+
+  // 2. Text: Visual style combos (hollow_outline / block_punch), Tilt, Shadow & Typewriter Motion
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'editor-tool-text' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'text-quick-hook-grwm' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'text-subtab-style' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'text-combo-hollow_outline' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'text-tilt-inc' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'text-shadow-toggle' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'text-subtab-animate' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'text-anim-typewriter' }).props.onPress();
+  });
+  const styledOv = latestBp.overlays?.find(o => o.text === 'GRWM ✦');
+  expect(styledOv?.bg_style).toBe('outline_stroke');
+  expect(styledOv?.rotation_deg).toBe(3);
+  expect(styledOv?.animation).toBe('typewriter');
+  const stageJson = JSON.stringify(tree.toJSON());
+  expect(stageJson).toContain('GRWM ✦ ▏');
+
+  // 3. Categorized Visual FX Studio: Light category -> Prism Leak (light_leak) + FX Strength slider
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'editor-tool-filter' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'filter-view-fx' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'video-fx-cat-light' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'video-fx-light_leak' }).props.onPress();
+  });
+  expect(latestBp.profile.video_fx).toBe('light_leak');
+  expect(tree.root.findByProps({ testID: 'stage-fx-light_leak' })).toBeTruthy();
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'fx-intensity-dec' }).props.onPress();
+  });
+  expect(latestBp.profile.fx_intensity).toBe(0.7);
+});
+
+test('Smooth & Pro upgrades: 4x timeline zoom, frame step, split curtain, Auto Master, and dynamic camera keyframes', async () => {
+  const proBp: CompositionBlueprint = {
+    ...SAMPLE_BLUEPRINT,
+    timeline_segments: [
+      {
+        segment_id: 'seg_pro_1',
+        clip_id: 'c1',
+        is_hook: true,
+        source_start_sec: 0,
+        source_end_sec: 8.0,
+        timeline_start_sec: 0,
+        timeline_end_sec: 8.0,
+        speed: 1.0,
+        volume: 1.0,
+        crop_focal_point: { x: 0.5, y: 0.35 },
+        zoom_keyframes: [{ at_sec: 0, scale: 1.0, easing: 'none' }],
+        transition_in: 'none',
+        sfx_cue: null,
+        excluded_by_user: false,
+      },
+    ],
+  };
+  let latestBp: CompositionBlueprint = proBp;
+  const Harness = () => {
+    const [bp, setBp] = useState<CompositionBlueprint>(proBp);
+    return (
+      <TimelineEditorView
+        theme={DARK_PALETTE}
+        blueprint={bp}
+        proxyVideoUrl="http://127.0.0.1:8000/proxy.mp4"
+        onUpdateBlueprint={updated => {
+          latestBp = updated;
+          setBp(updated);
+        }}
+        onNextSocial={() => {}}
+      />
+    );
+  };
+  let tree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    tree = ReactTestRenderer.create(<Harness />);
+  });
+
+  // 1. 3-step timeline precision zoom (1x -> 2x -> 4x -> 1x)
+  const zoomBtn = () => tree.root.findByProps({ testID: 'timeline-zoom-toggle' });
+  await ReactTestRenderer.act(() => {
+    zoomBtn().props.onPress();
+  });
+  expect(zoomBtn().find(n => String(n.type) === 'Text').props.children.join('')).toBe('2x');
+  await ReactTestRenderer.act(() => {
+    zoomBtn().props.onPress();
+  });
+  expect(zoomBtn().find(n => String(n.type) === 'Text').props.children.join('')).toBe('4x');
+
+  // 2. Frame Step +0.1s / -0.1s & Split Compare Curtain
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'stage-step-fwd-btn' }).props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'stage-timecode' }).props.children.join('')).toContain('0.1');
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'stage-step-back-btn' }).props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'stage-timecode' }).props.children.join('')).toContain('0.0');
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'compare-split-btn' }).props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'stage-split-compare-curtain' })).toBeTruthy();
+
+  // 3. Adjust 1-Tap AI Auto Master & Crop Camera Motion Keyframes (Push In)
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'editor-tool-adjust' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'adjust-auto-enhance-btn' }).props.onPress();
+  });
+  expect(latestBp.profile.contrast).toBe(1.1);
+  expect(latestBp.profile.saturation).toBe(1.14);
+  expect(latestBp.audio_mix.vocal_chain.eq_preset).toBe('studio_warmth_presence');
+
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'editor-tool-transform' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'crop-kf-push' }).props.onPress();
+  });
+  expect(latestBp.timeline_segments[0].zoom_keyframes?.length).toBe(2);
+  expect(latestBp.timeline_segments[0].zoom_keyframes?.[1]?.scale).toBe(1.3);
+});
+
+test('Plan bifurcation (Starter Free -> Creator Plus -> Studio Pro) gates and unlocks features dynamically', async () => {
+  let tree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    tree = ReactTestRenderer.create(<StatefulStudioHarness />);
+  });
+
+  // 1. Starts on Starter Free plan: clicking locked AI Character opens PlanUpgradeModal
+  expect(tree.root.findByProps({ testID: 'plan-header-pill' })).toBeTruthy();
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'create-mode-prompt' }).props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'plan-upgrade-modal' })).toBeTruthy();
+  expect(JSON.stringify(tree.toJSON())).toContain('AI Storyteller Video');
+
+  // 2. Activating Creator Plus unlocks Creator tools while keeping Studio Pro tools gated
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'activate-plan-creator' }).props.onPress();
+  });
+  expect(tree.root.findAllByProps({ testID: 'plan-upgrade-modal' })).toHaveLength(0);
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'app-mode-ai' }).props.onPress();
+  });
+  // AI Mode still requires Studio Pro, so modal opens cleanly on tap
+  expect(tree.root.findByProps({ testID: 'plan-upgrade-modal' })).toBeTruthy();
+
+  // 3. Activating Studio Pro unlocks AI Mode directly
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'activate-plan-pro_studio' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'app-mode-ai' }).props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'ai-character-templates-strip' })).toBeTruthy();
+
+  // 4. Verify Editor & Export feature gates directly across plans
+  const onReq = jest.fn();
+  let expTree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    expTree = ReactTestRenderer.create(
+      <ExportSettingsView
+        theme={DARK_PALETTE}
+        apiBase="http://127.0.0.1:8000"
+        hasProject={true}
+        planId="free"
+        onRequestUpgrade={onReq}
+        resolution="1080p"
+        onChangeResolution={jest.fn()}
+        fps={30}
+        onChangeFps={jest.fn()}
+        aspectRatio="9:16"
+        onChangeAspectRatio={jest.fn()}
+        codec="h264"
+        onChangeCodec={jest.fn()}
+        bitrateTier="high"
+        onChangeBitrateTier={jest.fn()}
+        selectedPlatforms={['youtube_shorts']}
+        onTogglePlatform={jest.fn()}
+        autoSaveGallery={true}
+        onToggleAutoSaveGallery={jest.fn()}
+        savingJobId={null}
+        savedPaths={{}}
+        rendering={false}
+        jobs={[]}
+        onRender={jest.fn()}
+        onRefreshJobs={jest.fn()}
+        onSaveJobToGallery={jest.fn()}
+      />,
+    );
+  });
+  await ReactTestRenderer.act(() => {
+    expTree.root.findByProps({ testID: 'export-res-4k' }).props.onPress();
+  });
+  expect(onReq).toHaveBeenCalledWith('export_4k');
+  await ReactTestRenderer.act(() => {
+    expTree.root.findByProps({ testID: 'export-fps-60' }).props.onPress();
+  });
+  expect(onReq).toHaveBeenCalledWith('export_60fps');
 });

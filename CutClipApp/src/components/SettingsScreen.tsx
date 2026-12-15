@@ -6,12 +6,15 @@ import {
   Text,
   View,
 } from 'react-native';
+import { PLAN_CATALOG, getPlanDefinition, hasPlanAccess } from '../data/plans';
 import { APP_THEME_LIST, CARD_ELEVATION, RADII, SPACING, type ThemePalette } from '../theme/tokens';
 import type {
   AppMode,
   AppThemeId,
   AspectRatioOption,
   ExportFps,
+  PlanFeatureKey,
+  PlanTierId,
   ResolutionTier,
 } from '../types/cutclip';
 import { StudioIcon, type StudioIconName } from './StudioIcon';
@@ -20,6 +23,9 @@ interface Props {
   theme: ThemePalette;
   themeId: AppThemeId;
   onChangeThemeId: (id: AppThemeId) => void;
+  planId?: PlanTierId;
+  onChangePlanId?: (id: PlanTierId) => void;
+  onRequestUpgrade?: (featureKey?: PlanFeatureKey, label?: string) => void;
   appMode: AppMode;
   onChangeAppMode: (mode: AppMode) => void;
   resolution: ResolutionTier;
@@ -50,6 +56,9 @@ export function SettingsScreen({
   theme,
   themeId,
   onChangeThemeId,
+  planId = 'pro_studio',
+  onChangePlanId,
+  onRequestUpgrade,
   appMode,
   onChangeAppMode,
   resolution,
@@ -99,6 +108,47 @@ export function SettingsScreen({
         contentContainerStyle={styles.scrollBody}
         showsVerticalScrollIndicator={false}
       >
+        {/* SECTION 0: CUTFIT SUBSCRIPTION PLANS & FEATURE UNLOCKS */}
+        <View testID="settings-plans-card" style={styles.sectionCard}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.sectionTitle}>Studio Plans &amp; Unlocks</Text>
+            <Text style={styles.activeBadge}>{getPlanDefinition(planId).shortBadge}</Text>
+          </View>
+          <Text style={styles.sectionSub}>
+            Select a plan tier to unlock 2K/4K export, Visual FX, Masks, PIP, Speed 20x &amp; AI Story Reels
+          </Text>
+          <View style={styles.planTierList}>
+            {PLAN_CATALOG.map(pl => {
+              const selected = planId === pl.id;
+              return (
+                <Pressable
+                  key={pl.id}
+                  testID={`settings-plan-${pl.id}`}
+                  onPress={() => onChangePlanId?.(pl.id)}
+                  style={[
+                    styles.planTierCard,
+                    { borderColor: selected ? pl.accentHex : theme.border },
+                    selected && { backgroundColor: `${pl.accentHex}16` },
+                  ]}
+                >
+                  <View style={styles.rowBetween}>
+                    <View style={styles.planTierTitleRow}>
+                      <Text style={[styles.planTierBadge, { color: pl.accentHex }]}>
+                        {pl.shortBadge}
+                      </Text>
+                      <Text style={styles.planTierName}>{pl.name}</Text>
+                    </View>
+                    <Text style={[styles.planTierPrice, { color: pl.accentHex }]}>
+                      {selected ? '✓ Active' : pl.priceLabel}
+                    </Text>
+                  </View>
+                  <Text style={styles.planTierTagline}>{pl.tagline}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
         {/* SECTION 1: APP UI / UX THEMES (10 LUXURY STUDIO SKINS) */}
         <View style={styles.sectionCard}>
           <View style={styles.rowBetween}>
@@ -155,12 +205,19 @@ export function SettingsScreen({
           <View style={styles.modeGrid}>
             {MODE_CARDS.map(m => {
               const active = appMode === m.id;
+              const aiLocked = m.id === 'ai' && !hasPlanAccess(planId, 'ai_story_video');
               return (
                 <Pressable
                   key={m.id}
                   testID={`settings-mode-${m.id}`}
-                  onPress={() => onChangeAppMode(m.id)}
-                  style={[styles.modeCard, active && styles.modeCardActive]}
+                  onPress={() => {
+                    if (aiLocked && onRequestUpgrade) {
+                      onRequestUpgrade('ai_story_video', 'AI Storyteller Mode');
+                      return;
+                    }
+                    onChangeAppMode(m.id);
+                  }}
+                  style={[styles.modeCard, active && styles.modeCardActive, aiLocked && styles.lockedOpacity]}
                 >
                   <StudioIcon
                     name={m.icon}
@@ -168,7 +225,7 @@ export function SettingsScreen({
                     color={active ? theme.primary : theme.textMuted}
                   />
                   <Text style={[styles.modeTitle, active && styles.modeTitleActive]}>
-                    {m.title}
+                    {m.title}{aiLocked ? ' 🔒' : ''}
                   </Text>
                   <Text style={styles.modeDesc}>{m.desc}</Text>
                 </Pressable>
@@ -181,28 +238,48 @@ export function SettingsScreen({
         <View style={styles.sectionCard}>
           <Text style={styles.sectionTitle}>Default Export Quality</Text>
           <View style={styles.pillsRow}>
-            {(['1080p', '2k', '4k'] as ResolutionTier[]).map(resTier => (
-              <Pressable
-                key={resTier}
-                onPress={() => onChangeResolution(resTier)}
-                style={[styles.chip, resolution === resTier && styles.chipActive]}
-              >
-                <Text style={[styles.chipText, resolution === resTier && styles.chipTextActive]}>
-                  {resTier.toUpperCase()}
-                </Text>
-              </Pressable>
-            ))}
-            {([24, 30, 60] as ExportFps[]).map(f => (
-              <Pressable
-                key={f}
-                onPress={() => onChangeFps(f)}
-                style={[styles.chip, fps === f && styles.chipActive]}
-              >
-                <Text style={[styles.chipText, fps === f && styles.chipTextActive]}>
-                  {f} FPS
-                </Text>
-              </Pressable>
-            ))}
+            {(['1080p', '2k', '4k'] as ResolutionTier[]).map(resTier => {
+              const reqKey: PlanFeatureKey | null =
+                resTier === '4k' ? 'export_4k' : resTier === '2k' ? 'export_2k' : null;
+              const locked = Boolean(reqKey && !hasPlanAccess(planId, reqKey));
+              return (
+                <Pressable
+                  key={resTier}
+                  onPress={() => {
+                    if (locked && reqKey && onRequestUpgrade) {
+                      onRequestUpgrade(reqKey);
+                      return;
+                    }
+                    onChangeResolution(resTier);
+                  }}
+                  style={[styles.chip, resolution === resTier && styles.chipActive, locked && styles.lockedOpacity]}
+                >
+                  <Text style={[styles.chipText, resolution === resTier && styles.chipTextActive]}>
+                    {resTier.toUpperCase()}{locked ? ' 🔒' : ''}
+                  </Text>
+                </Pressable>
+              );
+            })}
+            {([24, 30, 60] as ExportFps[]).map(f => {
+              const locked = f === 60 && !hasPlanAccess(planId, 'export_60fps');
+              return (
+                <Pressable
+                  key={f}
+                  onPress={() => {
+                    if (locked && onRequestUpgrade) {
+                      onRequestUpgrade('export_60fps');
+                      return;
+                    }
+                    onChangeFps(f);
+                  }}
+                  style={[styles.chip, fps === f && styles.chipActive, locked && styles.lockedOpacity]}
+                >
+                  <Text style={[styles.chipText, fps === f && styles.chipTextActive]}>
+                    {f} FPS{locked ? ' 🔒' : ''}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
 
           <Text style={styles.subLabel}>Default Canvas Aspect Ratio</Text>
@@ -272,6 +349,20 @@ export function SettingsScreen({
               </View>
             </Pressable>
           ))}
+        </View>
+
+        {/* SECTION 4: ORIGINAL ASSETS & PLATFORM COMPLIANCE */}
+        <View testID="settings-compliance-card" style={styles.sectionCard}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.sectionTitle}>Copyright-Free Studio Assets</Text>
+            <Text style={styles.activeBadge}>Original</Text>
+          </View>
+          <Text style={styles.sectionSub}>
+            • All built-in CutFit music loops, SFX cues, vector icons &amp; color LUT grades are 100% original and royalty-free for commercial creator publishing.
+          </Text>
+          <Text style={styles.sectionSub}>
+            • System Photo Picker &amp; Scoped MediaStore protect private gallery files without broad media storage permissions; supports Android 15/16 16 KB memory page devices.
+          </Text>
         </View>
       </ScrollView>
     </View>
@@ -416,5 +507,19 @@ const createStyles = (t: ThemePalette) =>
     switchPillOn: { backgroundColor: t.primarySoft, borderColor: t.primary },
     switchText: { color: t.textMuted, fontSize: 10, fontWeight: '900' },
     switchTextOn: { color: t.primary },
+    lockedOpacity: { opacity: 0.68 },
+    planTierList: { gap: 8 },
+    planTierCard: {
+      backgroundColor: t.surfaceSubtle,
+      borderRadius: RADII.md,
+      borderWidth: 1.5,
+      padding: 10,
+      gap: 3,
+    },
+    planTierTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    planTierBadge: { fontSize: 10, fontWeight: '900', letterSpacing: 0.7 },
+    planTierName: { color: t.textPrimary, fontSize: 13, fontWeight: '900' },
+    planTierPrice: { fontSize: 11.5, fontWeight: '900' },
+    planTierTagline: { color: t.textMuted, fontSize: 11 },
     pressed: { opacity: 0.78 },
   });

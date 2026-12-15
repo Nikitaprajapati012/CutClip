@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 import cv2  # type: ignore
 
+from .audio_synth import ensure_music_preview_wav, ensure_sfx_preview_wav
 from .director import (
     NICHE_PROFILES,
     build_blueprint,
@@ -37,6 +38,8 @@ from .models import (
     ContentCategory,
     CreateDemoProjectRequest,
     CutClipProject,
+    PlanTierId,
+    PlanUpdateRequest,
     ProjectStatus,
     PromptVideoRequest,
     QualityPreset,
@@ -45,15 +48,116 @@ from .models import (
     RenderRequest,
     ResolutionTier,
     TargetPlatform,
+    TextOverlayItem,
     TimelineSegment,
     VideoCodec,
     ZoomKeyframe,
 )
-from .prompt_video import detect_niche_from_prompt, synthesize_prompt_video_mp4
+from .prompt_video import detect_niche_from_prompt, get_template_preset, synthesize_prompt_video_mp4
 from .renderer import platform_aspect_ratio, render_blueprint_to_mp4
 from .store import ProjectStore
 
 DEFAULT_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+
+PLAN_ENTITLEMENTS: Dict[str, Dict[str, Any]] = {
+    "free": {
+        "id": "free",
+        "name": "Starter Free",
+        "price_label": "$0 / mo",
+        "max_resolution": "1080p",
+        "max_fps": 30,
+        "max_speed": 4.0,
+        "allow_hevc": False,
+        "allow_master_bitrate": False,
+        "unlocked_features": [
+            "export_1080p_30",
+            "basic_filters",
+            "edit_trim_split",
+            "speed_4x",
+            "starter_text_emojis",
+        ],
+    },
+    "creator": {
+        "id": "creator",
+        "name": "Creator Plus",
+        "price_label": "$9 / mo",
+        "max_resolution": "2k",
+        "max_fps": 60,
+        "max_speed": 10.0,
+        "allow_hevc": False,
+        "allow_master_bitrate": False,
+        "unlocked_features": [
+            "export_2k",
+            "export_60fps",
+            "visual_fx",
+            "all_filters",
+            "pro_adjust",
+            "clip_animations",
+            "mask_pip",
+            "speed_10x",
+            "stickers_gif",
+            "text_styles_pro",
+            "audio_studio_pro",
+            "pro_templates",
+        ],
+    },
+    "pro_studio": {
+        "id": "pro_studio",
+        "name": "Studio Pro",
+        "price_label": "$19 / mo",
+        "max_resolution": "4k",
+        "max_fps": 60,
+        "max_speed": 20.0,
+        "allow_hevc": True,
+        "allow_master_bitrate": True,
+        "unlocked_features": [
+            "export_4k",
+            "export_hevc",
+            "export_master_bitrate",
+            "ai_auto_master",
+            "camera_keyframes",
+            "speed_20x",
+            "audio_duck_master",
+            "ai_story_video",
+        ],
+    },
+}
+
+
+def _check_render_plan_entitlements(
+    plan_id: str,
+    res_tier: Optional[ResolutionTier],
+    fps_val: Optional[int],
+    codec: VideoCodec,
+    bitrate_tier: BitrateTier,
+) -> None:
+    ent = PLAN_ENTITLEMENTS.get(plan_id, PLAN_ENTITLEMENTS["free"])
+    max_res = ent["max_resolution"]
+    if res_tier == ResolutionTier.UHD_4K and max_res != "4k":
+        raise HTTPException(
+            status_code=403,
+            detail="4K Ultra HD export requires the Studio Pro plan.",
+        )
+    if res_tier == ResolutionTier.QHD_2K and max_res == "1080p":
+        raise HTTPException(
+            status_code=403,
+            detail="2K QHD export requires the Creator Plus or Studio Pro plan.",
+        )
+    if fps_val is not None and fps_val > int(ent["max_fps"]):
+        raise HTTPException(
+            status_code=403,
+            detail=f"{fps_val} FPS export requires Creator Plus or Studio Pro plan.",
+        )
+    if codec == VideoCodec.H265 and not ent["allow_hevc"]:
+        raise HTTPException(
+            status_code=403,
+            detail="H.265 HEVC codec requires the Studio Pro plan.",
+        )
+    if bitrate_tier == BitrateTier.MASTER and not ent["allow_master_bitrate"]:
+        raise HTTPException(
+            status_code=403,
+            detail="Master bitrate (CRF 15) requires the Studio Pro plan.",
+        )
 
 
 def _demo_sample_words() -> List[CaptionWord]:
@@ -125,10 +229,14 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
             words = preset_words
             backend_used = "ai-prompt-storyboard"
         elif meta.get("has_audio", True):
-            extract_audio_wav(raw_path, wav_path, ffmpeg_bin)
-            clip.audio_wav_uri = str(wav_path)
-            silences = detect_silences_ffmpeg(wav_path, ffmpeg_bin, min_silence_sec=0.35)
-            words, backend_used = transcribe_audio(wav_path)
+            try:
+                extract_audio_wav(raw_path, wav_path, ffmpeg_bin)
+                clip.audio_wav_uri = str(wav_path)
+                silences = detect_silences_ffmpeg(wav_path, ffmpeg_bin, min_silence_sec=0.35)
+                words, backend_used = transcribe_audio(wav_path)
+            except Exception:
+                silences = []
+                words, backend_used = [], "audio-fallback"
         else:
             silences = []
             words, backend_used = [], "none"
@@ -141,7 +249,7 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
             generate_proxy_video(raw_path, proxy_path, ffmpeg_bin)
         clip.proxy_uri = str(proxy_path)
 
-        face_tracks = analyze_face_focal_points(raw_path)
+        face_tracks = analyze_face_focal_points(proxy_path if proxy_path.exists() else raw_path)
 
         prev_bp = store.get_active_blueprint(project.project_id)
         next_ver = (prev_bp.version + 1) if prev_bp else 1
@@ -171,6 +279,10 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
             extra_clip.width = extra_meta["width"]
             extra_clip.height = extra_meta["height"]
             extra_clip.fps = extra_meta["fps"]
+            extra_proxy_path = pdir / f"{extra_clip.clip_id}_proxy.mp4"
+            if not extra_proxy_path.exists():
+                generate_proxy_video(extra_path, extra_proxy_path, ffmpeg_bin)
+            extra_clip.proxy_uri = str(extra_proxy_path)
             dur = max(0.2, extra_clip.duration_sec)
             blueprint.timeline_segments.append(
                 TimelineSegment(
@@ -238,6 +350,8 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
                     codec=codec,
                     bitrate_tier=bitrate_tier,
                     aspect_override=aspect_override,
+                    project_audio_dir=store.audio_dir(project_id),
+                    audio_cache_dir=store.audio_cache_dir(),
                 )
                 job.status = "completed"
                 job.progress_pct = 100
@@ -263,6 +377,23 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
             "status": "ok",
             "ffmpeg": ffmpeg_bin,
             "categories": list(NICHE_PROFILES.keys()),
+        }
+
+    @app.get("/api/plans")
+    def list_plans() -> Dict[str, Any]:
+        active_plan = store.get_active_plan()
+        return {
+            "active_plan": active_plan,
+            "plans": list(PLAN_ENTITLEMENTS.values()),
+            "entitlements": PLAN_ENTITLEMENTS[active_plan],
+        }
+
+    @app.put("/api/plan")
+    def update_plan(payload: PlanUpdateRequest) -> Dict[str, Any]:
+        saved = store.set_active_plan(payload.plan_id.value)
+        return {
+            "active_plan": saved,
+            "entitlements": PLAN_ENTITLEMENTS[saved],
         }
 
     @app.get("/api/projects")
@@ -316,14 +447,16 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
         raw_path = store.raw_dir(project_id) / "ai_prompt_generated.mp4"
 
         niche = detect_niche_from_prompt(payload.prompt, payload.category)
+        tpl_preset = get_template_preset(payload.template_id)
         ffmpeg_bin, ffprobe_bin = resolve_ffmpeg_binaries()
-        words, _ = synthesize_prompt_video_mp4(
+        words, scenes = synthesize_prompt_video_mp4(
             prompt=payload.prompt,
             niche=niche,
             duration_sec=payload.duration_sec,
             aspect_ratio=payload.aspect_ratio,
             output_path=raw_path,
             ffmpeg_bin=ffmpeg_bin,
+            template_id=payload.template_id,
         )
         meta = probe_video(raw_path, ffmpeg_bin, ffprobe_bin)
 
@@ -346,14 +479,77 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
             raw_clips=[clip],
         )
         store.save_project(project)
+        # AI storyboard already starts with its HOOK scene at 0.0s, so avoid duplicating a 3s prepend hook
         blueprint = _run_analysis(
             project,
             is_demo=False,
             preset_words=words,
             aspect_override=payload.aspect_ratio,
-            auto_hook=payload.auto_hook,
+            auto_hook=False,
             auto_captions=payload.auto_captions,
         )
+
+        # Split storyboard duration cleanly into non-overlapping scene chapters (Hook, Story, Payoff)
+        if scenes and len(scenes) >= 2 and meta["duration_sec"] >= 3.0:
+            scene_segments: List[TimelineSegment] = []
+            max_dur = round(float(meta["duration_sec"]), 3)
+            for idx, sc in enumerate(scenes):
+                s_st = round(max(0.0, min(max_dur - 0.3, float(sc["start"]))), 3)
+                s_en = round(max(s_st + 0.3, min(max_dur, float(sc["end"]))), 3)
+                if idx == len(scenes) - 1:
+                    s_en = max_dur
+                scene_segments.append(
+                    TimelineSegment(
+                        segment_id=f"seg_scn_{idx + 1:03d}",
+                        clip_id=clip_id,
+                        is_hook=(idx == 0),
+                        source_start_sec=s_st,
+                        source_end_sec=s_en,
+                        timeline_start_sec=s_st,
+                        timeline_end_sec=s_en,
+                        zoom_keyframes=[
+                            ZoomKeyframe(at_sec=0.0, scale=1.08 if idx == 0 else 1.0, easing="punch")
+                        ],
+                        transition_in="crossfade_100ms" if idx > 0 else "hard_cut",
+                        sfx_cue="whoosh" if idx == 0 else ("pop" if idx == 1 else None),
+                    )
+                )
+            if scene_segments:
+                blueprint.timeline_segments = scene_segments
+                blueprint.analysis_metadata["edited_duration_sec"] = max_dur
+
+        if tpl_preset:
+            blueprint.profile.color_lut = tpl_preset["color_lut"]
+            blueprint.profile.video_fx = tpl_preset["video_fx"]
+            blueprint.profile.visualizer_style = tpl_preset["visualizer_style"]
+            blueprint.profile.ai_sharpen = True
+            blueprint.canvas.frame_style = tpl_preset["frame_style"]
+            blueprint.captions.template_id = tpl_preset["caption_template"]
+            blueprint.audio_mix.bg_music.track_title = tpl_preset["music_title"]
+            blueprint.audio_mix.bg_music.genre = tpl_preset["music_genre"]
+            blueprint.audio_mix.bg_music.bpm = tpl_preset["bpm"]
+            blueprint.audio_mix.bg_music.start_sec = 0.0
+            blueprint.audio_mix.bg_music.end_sec = round(float(meta["duration_sec"]), 2)
+            hook_title = (payload.title or tpl_preset["role_badge"])[:36]
+            blueprint.overlays.append(
+                TextOverlayItem(
+                    overlay_id="ovl_tpl_01",
+                    text=hook_title,
+                    style=tpl_preset["banner_bg"],
+                    bg_style=tpl_preset["banner_bg"],
+                    font_style="bold_sans",
+                    font_size=14,
+                    color_hex=tpl_preset["banner_color"],
+                    start_sec=0.0,
+                    end_sec=round(min(2.8, float(meta["duration_sec"]) * 0.35), 2),
+                    x_pct=50.0,
+                    y_pct=8.0,
+                    scale=1.0,
+                )
+            )
+            blueprint.analysis_metadata["template_id"] = payload.template_id
+
+        store.save_blueprint(blueprint)
         return {
             "project": store.get_project(project_id).model_dump(),  # type: ignore[union-attr]
             "blueprint": blueprint.model_dump(),
@@ -389,10 +585,13 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
         raw_clips: List[RawClipAsset] = []
         for idx, up in enumerate(uploaded_files, start=1):
             clip_id = f"clip_{idx:03d}"
-            safe_name = f"{idx:02d}_{Path(up.filename or 'upload.mp4').name}"
+            raw_name = Path(up.filename or "upload.mp4").name
+            if not Path(raw_name).suffix or Path(raw_name).suffix.lower() == ".null":
+                raw_name = f"{Path(raw_name).stem or 'upload'}.mp4"
+            safe_name = f"{idx:02d}_{raw_name}"
             raw_path = store.raw_dir(project_id) / safe_name
             with open(raw_path, "wb") as out:
-                shutil.copyfileobj(up.file, out)
+                shutil.copyfileobj(up.file, out, length=1024 * 1024)
             meta = probe_video(raw_path, ffmpeg_bin, ffprobe_bin)
             raw_clips.append(
                 RawClipAsset(
@@ -491,6 +690,15 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
         quality = payload.quality_preset or project.quality_preset
         codec = payload.codec or VideoCodec.H264
         bitrate_tier = payload.bitrate_tier or BitrateTier.HIGH
+        if payload.enforce_plan:
+            effective_plan = payload.plan_id.value if payload.plan_id else store.get_active_plan()
+            _check_render_plan_entitlements(
+                effective_plan,
+                payload.resolution_tier,
+                payload.fps,
+                codec,
+                bitrate_tier,
+            )
 
         created_jobs: List[RenderJob] = []
         for platform in platforms:
@@ -609,6 +817,67 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
             return Response(content=jpg_bytes, media_type="image/jpeg")
         finally:
             cap.release()
+
+    @app.get("/api/audio/library/{track_id}")
+    def get_library_audio_preview(track_id: str) -> FileResponse:
+        clean_id = Path(track_id).stem
+        wav_path = ensure_music_preview_wav(store.audio_cache_dir(), clean_id)
+        return FileResponse(wav_path, media_type="audio/wav", filename=f"{clean_id}.wav")
+
+    @app.get("/api/audio/sfx/{sfx_id}")
+    def get_sfx_audio_preview(sfx_id: str) -> FileResponse:
+        clean_id = Path(sfx_id).stem
+        wav_path = ensure_sfx_preview_wav(store.audio_cache_dir(), clean_id)
+        return FileResponse(wav_path, media_type="audio/wav", filename=f"{clean_id}.wav")
+
+    @app.post("/api/projects/{project_id}/audio")
+    def upload_project_audio(
+        project_id: str,
+        file: UploadFile = File(...),
+        kind: str = Form("music"),
+    ) -> Dict[str, Any]:
+        project = store.get_project(project_id)
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found.")
+        orig_name = Path(file.filename or "audio.m4a").name
+        ext = Path(orig_name).suffix.lower()
+        if ext not in (".mp3", ".m4a", ".aac", ".wav", ".ogg", ".flac", ".mp4"):
+            ext = ".m4a"
+        asset_id = f"aud_{kind}_{uuid.uuid4().hex[:8]}"
+        stored_name = f"{asset_id}{ext}"
+        dest = store.audio_dir(project_id) / stored_name
+        with open(dest, "wb") as out:
+            shutil.copyfileobj(file.file, out, length=512 * 1024)
+        _, ffprobe_bin = resolve_ffmpeg_binaries()
+        dur = 0.0
+        try:
+            meta = probe_video(dest, "ffmpeg", ffprobe_bin)
+            dur = round(float(meta.get("duration_sec", 0.0)), 2)
+        except Exception:
+            dur = 0.0
+        return {
+            "asset_id": asset_id,
+            "filename": orig_name,
+            "stored_name": stored_name,
+            "audio_url": f"/api/projects/{project_id}/audio/{stored_name}",
+            "duration_sec": dur,
+        }
+
+    @app.get("/api/projects/{project_id}/audio/{filename}")
+    def get_project_audio(project_id: str, filename: str) -> FileResponse:
+        safe_name = Path(filename).name
+        target = store.audio_dir(project_id) / safe_name
+        if not target.exists():
+            raise HTTPException(status_code=404, detail="Audio file not found.")
+        ext = target.suffix.lower()
+        mime = (
+            "audio/wav"
+            if ext == ".wav"
+            else "audio/mpeg"
+            if ext == ".mp3"
+            else "audio/mp4"
+        )
+        return FileResponse(target, media_type=mime, filename=safe_name)
 
     @app.get("/api/projects/{project_id}/media/render/{filename}")
     def get_rendered_media(project_id: str, filename: str) -> FileResponse:

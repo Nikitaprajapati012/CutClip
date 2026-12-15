@@ -9,6 +9,7 @@ import { RADII, resolveTheme, type ThemePalette } from '../theme/tokens';
 
 interface Props {
   label: string;
+  loadingLabel?: string;
   onPress: () => void;
   disabled?: boolean;
   loading?: boolean;
@@ -19,6 +20,7 @@ interface Props {
 
 export function GradientButton({
   label,
+  loadingLabel,
   onPress,
   disabled = false,
   loading = false,
@@ -46,7 +48,12 @@ export function GradientButton({
       ]}
     >
       {loading ? (
-        <ActivityIndicator color={fg} />
+        <>
+          <ActivityIndicator size="small" color={fg} />
+          {loadingLabel ? (
+            <Text style={[styles.label, { color: fg, marginLeft: 8 }]}>{loadingLabel}</Text>
+          ) : null}
+        </>
       ) : (
         <Text style={[styles.label, { color: fg }]}>{label}</Text>
       )}
@@ -59,6 +66,7 @@ const styles = StyleSheet.create({
     minHeight: 46,
     borderRadius: RADII.md,
     borderWidth: 1,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 16,

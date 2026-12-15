@@ -1,0 +1,2671 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Animated,
+  Modal,
+  PanResponder,
+  Platform,
+  Pressable,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import Video from 'react-native-video';
+import {
+  AUDIO_MIX_PRESETS,
+  SFX_OPTIONS,
+  SONG_LIBRARY,
+  VOICE_EQ_PRESETS,
+  VOICE_FX_OPTIONS,
+  type SfxCategory,
+  type SongCategory,
+} from '../data/presets';
+import {
+  getLibraryAudioUrl,
+  getSfxAudioUrl,
+  resolveAudioMediaUrl,
+  uploadProjectAudio,
+} from '../services/api';
+import {
+  pickLocalAudioFile,
+  playAuditionSound,
+  readMicAmplitude,
+  setAuditionVolume,
+  startMicRecording,
+  stopAuditionSound,
+  stopMicRecording,
+  subscribeAuditionEnded,
+} from '../services/audioBridge';
+import { CARD_ELEVATION, RADII, type ThemePalette } from '../theme/tokens';
+import type {
+  CompositionBlueprint,
+  LocalAudioTrack,
+  SfxEvent,
+  TimelineSegment,
+} from '../types/cutclip';
+import { StudioIcon, type StudioIconName } from './StudioIcon';
+import { StudioProgressSlider } from './StudioProgressSlider';
+
+export type AudioScreenTab = 'mixer' | 'music' | 'effects' | 'record' | 'voice';
+type BpmFilter = 'all' | 'chill' | 'groove' | 'hype';
+
+export interface AudioStudioScreenProps {
+  theme: ThemePalette;
+  apiBase?: string;
+  projectId?: string;
+  blueprint: CompositionBlueprint;
+  proxyVideoUrl: string;
+  currentTime: number;
+  computedTotalDuration: number;
+  paused: boolean;
+  selectedSegment?: TimelineSegment;
+  applyScope: 'clip' | 'all';
+  onToggleApplyScope: () => void;
+  onTogglePlayPause: () => void;
+  onSeekTo: (sec: number) => void;
+  onCommitBlueprint: (updated: CompositionBlueprint) => void;
+  onUpdateMusicTiming: (startSec: number, endSec: number) => void;
+  onSelectSfx: (sfx: { id: string | null; label: string }) => void;
+  showGuide: boolean;
+  onToggleGuide: () => void;
+  openModalRequest?: { tab: AudioScreenTab; seq: number } | null;
+}
+
+const GENRE_ACCENTS: Record<string, string> = {
+  'Lo-Fi': '#6366f1',
+  Hype: '#f97316',
+  Cinema: '#06b6d4',
+  Pop: '#ec4899',
+  Acoustic: '#eab308',
+  Ambient: '#38bdf8',
+  Afro: '#10b981',
+  Gaming: '#a855f7',
+  None: '#64748b',
+};
+
+function getGenreAccent(genre: string): string {
+  for (const key of Object.keys(GENRE_ACCENTS)) {
+    if (genre.toLowerCase().includes(key.toLowerCase())) {
+      return GENRE_ACCENTS[key];
+    }
+  }
+  return '#3b82f6';
+}
+
+const WAVEFORM_BARS = [
+  0.35, 0.72, 0.55, 0.9, 0.48, 0.84, 0.62, 0.95, 0.4, 0.76, 0.58, 0.88,
+  0.44, 0.68, 0.92, 0.5, 0.82, 0.38, 0.74, 0.64, 0.86, 0.52, 0.78, 0.42,
+];
+
+function formatClock(sec: number): string {
+  const safe = Math.max(0, sec);
+  const mins = Math.floor(safe / 60);
+  const rem = safe - mins * 60;
+  return `${mins > 0 ? `${mins}:` : ''}${rem.toFixed(1)}s`;
+}
+
+function DraggableSfxCuePin({
+  ev,
+  totalDuration,
+  laneWidth,
+  styles,
+  onSeek,
+  onMove,
+}: {
+  ev: SfxEvent;
+  totalDuration: number;
+  laneWidth: number;
+  styles: ReturnType<typeof createAudioStyles>;
+  onSeek: () => void;
+  onMove: (nextAtSec: number) => void;
+}): React.JSX.Element {
+  const [dragAt, setDragAt] = useState<number | null>(null);
+  const ref = useRef({ at: ev.at_sec, total: totalDuration, width: laneWidth, onSeek, onMove });
+  ref.current = { at: ev.at_sec, total: totalDuration, width: laneWidth, onSeek, onMove };
+
+  const pan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 2,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderMove: (_, g) => {
+        const cur = ref.current;
+        const delta = g.dx * (cur.total / Math.max(100, cur.width));
+        setDragAt(Number(Math.max(0, Math.min(cur.total - 0.25, cur.at + delta)).toFixed(2)));
+      },
+      onPanResponderRelease: (_, g) => {
+        const cur = ref.current;
+        setDragAt(null);
+        if (Math.abs(g.dx) < 4) {
+          cur.onSeek();
+          return;
+        }
+        const delta = g.dx * (cur.total / Math.max(100, cur.width));
+        cur.onMove(Number(Math.max(0, Math.min(cur.total - 0.25, cur.at + delta)).toFixed(2)));
+      },
+      onPanResponderTerminate: () => setDragAt(null),
+    }),
+  ).current;
+
+  const shownAt = dragAt ?? ev.at_sec;
+  const leftPct = Math.max(1, Math.min(84, (shownAt / Math.max(0.5, totalDuration)) * 100));
+  const isVo = ev.sfx_id === 'voiceover_rec';
+  return (
+    <View
+      testID={`draggable-sfx-pin-${ev.event_id}`}
+      {...pan.panHandlers}
+      style={[
+        styles.sfxPinChip,
+        isVo && styles.sfxPinVoiceover,
+        { left: `${leftPct}%` },
+      ]}
+    >
+      <Text numberOfLines={1} style={styles.sfxPinText}>
+        {isVo ? '🎙' : '⚡'} {dragAt !== null ? `${shownAt.toFixed(1)}s` : ev.label}
+      </Text>
+    </View>
+  );
+}
+
+/**
+ * Unified CutFit Audio Workspace & Fullscreen Audio Studio Modal:
+ * Multi-track waveform strip with Solo/Mute + Music Library search/import/trim +
+ * Categorized SFX cue manager + Live Mic Voiceover Recorder + 5-band EQ/Pitch/Ducking mixer.
+ */
+export function AudioStudioScreen({
+  theme,
+  apiBase = '',
+  projectId = '',
+  blueprint,
+  proxyVideoUrl,
+  currentTime,
+  computedTotalDuration,
+  paused,
+  selectedSegment,
+  applyScope,
+  onToggleApplyScope,
+  onTogglePlayPause,
+  onSeekTo,
+  onCommitBlueprint,
+  onUpdateMusicTiming,
+  onSelectSfx,
+  showGuide,
+  onToggleGuide,
+  openModalRequest = null,
+}: AudioStudioScreenProps): React.JSX.Element {
+  const styles = useMemo(() => createAudioStyles(theme), [theme]);
+
+  const [audioModalOpen, setAudioModalOpen] = useState(false);
+  const [modalTab, setModalTab] = useState<AudioScreenTab>('music');
+  const [showModalWaveform, setShowModalWaveform] = useState(false);
+  const lastHandledReqSeqRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (openModalRequest && openModalRequest.seq !== lastHandledReqSeqRef.current) {
+      lastHandledReqSeqRef.current = openModalRequest.seq;
+      setModalTab(openModalRequest.tab);
+      setAudioModalOpen(true);
+    }
+  }, [openModalRequest]);
+
+  const proxyVideoSource = useMemo(
+    () => (proxyVideoUrl ? { uri: proxyVideoUrl } : undefined),
+    [proxyVideoUrl],
+  );
+  const [songCat, setSongCat] = useState<SongCategory>('All');
+  const [bpmFilter, setBpmFilter] = useState<BpmFilter>('all');
+  const [musicSearch, setMusicSearch] = useState('');
+  const [sfxCat, setSfxCat] = useState<SfxCategory>('All');
+  const [auditionNote, setAuditionNote] = useState<string>('');
+  const [favoriteSongIds, setFavoriteSongIds] = useState<string[]>(['lofi_indie_01', 'trap_hype_02']);
+  const [savedOnlySongs, setSavedOnlySongs] = useState(false);
+  const [auditioningSongId, setAuditioningSongId] = useState<string | null>(null);
+  const [laneTrackWidth, setLaneTrackWidth] = useState(220);
+  const [musicDragPreview, setMusicDragPreview] = useState<{ start: number; end: number } | null>(null);
+  const tapTempoRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return subscribeAuditionEnded(payload => {
+      setAuditioningSongId(null);
+      if (payload?.error) {
+        setAuditionNote('Audio stream unavailable right now — check server connection.');
+      }
+    });
+  }, []);
+
+  const activeBgMusicVol = blueprint.audio_mix.bg_music.base_volume ?? 0.32;
+  useEffect(() => {
+    if (auditioningSongId) {
+      void setAuditionVolume(activeBgMusicVol || 0.7);
+    }
+  }, [activeBgMusicVol, auditioningSongId]);
+
+  // Voiceover recording session & local imported tracks state
+  const [isRecordingVo, setIsRecordingVo] = useState(false);
+  const [recordElapsedSec, setRecordElapsedSec] = useState(0);
+  const [recordStartSec, setRecordStartSec] = useState(0);
+  const [liveMicLevel, setLiveMicLevel] = useState(0);
+  const [importedTracks, setImportedTracks] = useState<LocalAudioTrack[]>([]);
+  const [importingAudio, setImportingAudio] = useState(false);
+  const recordPulse = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
+    if (!isRecordingVo) {
+      recordPulse.setValue(0);
+      setLiveMicLevel(0);
+      return;
+    }
+    if (proc?.env?.JEST_WORKER_ID) return;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(recordPulse, { toValue: 1, duration: 420, useNativeDriver: true }),
+        Animated.timing(recordPulse, { toValue: 0, duration: 420, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    const timer = setInterval(async () => {
+      setRecordElapsedSec(prev => Number((prev + 0.1).toFixed(1)));
+      const amp = await readMicAmplitude();
+      if (amp > 0.01) {
+        setLiveMicLevel(amp);
+      } else {
+        setLiveMicLevel(prev => Math.max(0.15, (prev * 0.6 + 0.28) % 0.95));
+      }
+    }, 100);
+    return () => {
+      loop.stop();
+      clearInterval(timer);
+    };
+  }, [isRecordingVo, recordPulse]);
+
+  const vocalChain = blueprint.audio_mix.vocal_chain;
+  const bgMusic = blueprint.audio_mix.bg_music;
+  const sfxEvents = blueprint.sfx_events ?? [];
+
+  const voiceVol = vocalChain.volume ?? 1.0;
+  const noiseStrength = vocalChain.noise_reduction_strength ?? 0.75;
+  const deReverbEnabled = vocalChain.de_reverb ?? true;
+  const songVol = bgMusic.base_volume ?? 0.32;
+  const duckEnabled = bgMusic.duck_enabled ?? true;
+  const duckedVol = bgMusic.ducked_volume ?? 0.1;
+  const fadeDurationSec = bgMusic.fade_duration_sec ?? 0.8;
+  const beatSnapEnabled = bgMusic.beat_snap ?? false;
+  const liveMonitorEnabled = blueprint.audio_mix.live_monitor ?? true;
+  const extractedAudioEnabled = Boolean(blueprint.audio_mix.extracted_audio);
+  const visualizerEnabled = (blueprint.profile.visualizer_style ?? 'none') === 'bars';
+
+  const activeSongTitle = bgMusic.track_title || bgMusic.genre || 'Midnight Coffee';
+  const rawMusicStart = bgMusic.start_sec ?? 0;
+  const rawMusicEnd = bgMusic.end_sec ?? computedTotalDuration;
+  const musicStartSec = Number(
+    Math.max(0, Math.min(Math.max(0.5, computedTotalDuration - 0.5), rawMusicStart)).toFixed(2),
+  );
+  const musicEndSec = Number(
+    Math.max(musicStartSec + 0.5, Math.min(Math.max(1, computedTotalDuration), rawMusicEnd)).toFixed(2),
+  );
+  const safeTotalDur = Math.max(0.5, computedTotalDuration);
+  const playheadPct = Math.max(0, Math.min(100, (currentTime / safeTotalDur) * 100));
+  const shownMusicStart = musicDragPreview ? musicDragPreview.start : musicStartSec;
+  const shownMusicEnd = musicDragPreview ? musicDragPreview.end : musicEndSec;
+  const musicLeftPct = Math.max(0, Math.min(96, (shownMusicStart / safeTotalDur) * 100));
+  const musicWidthPct = Math.max(8, Math.min(100 - musicLeftPct, ((shownMusicEnd - shownMusicStart) / safeTotalDur) * 100));
+  const songOffsetSec = bgMusic.track_offset_sec ?? 0;
+  const loopSongEnabled = bgMusic.loop_song ?? true;
+
+  const musicLaneDragRef = useRef({
+    start: musicStartSec,
+    end: musicEndSec,
+    total: safeTotalDur,
+    width: laneTrackWidth,
+    onCommit: onUpdateMusicTiming,
+  });
+  musicLaneDragRef.current = {
+    start: musicStartSec,
+    end: musicEndSec,
+    total: safeTotalDur,
+    width: laneTrackWidth,
+    onCommit: onUpdateMusicTiming,
+  };
+
+  const computeAudioMusicSlide = (cur: typeof musicLaneDragRef.current, dx: number) => {
+    const secPerPx = cur.total / Math.max(100, cur.width);
+    const deltaSec = dx * secPerPx;
+    const span = Math.max(0.5, cur.end - cur.start);
+    if (span >= cur.total - 0.12 && Math.abs(deltaSec) > 0.04) {
+      if (deltaSec > 0) {
+        const nextSt = Number(Math.min(Math.max(0, cur.total - 0.8), deltaSec).toFixed(2));
+        return { start: nextSt, end: Number(cur.total.toFixed(2)) };
+      }
+      const nextEn = Number(Math.max(Math.min(cur.total, 0.8), cur.total + deltaSec).toFixed(2));
+      return { start: 0, end: nextEn };
+    }
+    const maxSt = Math.max(0, cur.total - span);
+    const nextSt = Number(Math.max(0, Math.min(maxSt, cur.start + deltaSec)).toFixed(2));
+    return { start: nextSt, end: Number((nextSt + span).toFixed(2)) };
+  };
+
+  const musicBodyDragPan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 2,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderMove: (_, g) => {
+        setMusicDragPreview(computeAudioMusicSlide(musicLaneDragRef.current, g.dx));
+      },
+      onPanResponderRelease: (_, g) => {
+        const moved = computeAudioMusicSlide(musicLaneDragRef.current, g.dx);
+        setMusicDragPreview(null);
+        musicLaneDragRef.current.onCommit(moved.start, moved.end);
+      },
+      onPanResponderTerminate: () => setMusicDragPreview(null),
+    }),
+  ).current;
+
+  const musicLeftTrimPan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderMove: (_, g) => {
+        const cur = musicLaneDragRef.current;
+        const delta = g.dx * (cur.total / Math.max(100, cur.width));
+        const nextSt = Number(Math.max(0, Math.min(cur.end - 0.5, cur.start + delta)).toFixed(2));
+        setMusicDragPreview({ start: nextSt, end: cur.end });
+      },
+      onPanResponderRelease: (_, g) => {
+        const cur = musicLaneDragRef.current;
+        setMusicDragPreview(null);
+        const delta = g.dx * (cur.total / Math.max(100, cur.width));
+        const nextSt = Number(Math.max(0, Math.min(cur.end - 0.5, cur.start + delta)).toFixed(2));
+        cur.onCommit(nextSt, cur.end);
+      },
+      onPanResponderTerminate: () => setMusicDragPreview(null),
+    }),
+  ).current;
+
+  const musicRightTrimPan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderMove: (_, g) => {
+        const cur = musicLaneDragRef.current;
+        const delta = g.dx * (cur.total / Math.max(100, cur.width));
+        const nextEn = Number(Math.max(cur.start + 0.5, Math.min(cur.total, cur.end + delta)).toFixed(2));
+        setMusicDragPreview({ start: cur.start, end: nextEn });
+      },
+      onPanResponderRelease: (_, g) => {
+        const cur = musicLaneDragRef.current;
+        setMusicDragPreview(null);
+        const delta = g.dx * (cur.total / Math.max(100, cur.width));
+        const nextEn = Number(Math.max(cur.start + 0.5, Math.min(cur.total, cur.end + delta)).toFixed(2));
+        cur.onCommit(cur.start, nextEn);
+      },
+      onPanResponderTerminate: () => setMusicDragPreview(null),
+    }),
+  ).current;
+
+  const selectedClipOriginalMuted = (selectedSegment?.volume ?? 1) <= 0.01;
+  const allClipsOriginalMuted = blueprint.timeline_segments.every(s => (s.volume ?? 1) <= 0.01);
+  const scopeOriginalMuted = applyScope === 'all' ? allClipsOriginalMuted : selectedClipOriginalMuted;
+
+  const filteredSongs = useMemo(() => {
+    const q = musicSearch.trim().toLowerCase();
+    return SONG_LIBRARY.filter(song => {
+      if (savedOnlySongs && !favoriteSongIds.includes(song.id)) return false;
+      if (songCat !== 'All' && song.cat !== songCat) return false;
+      if (bpmFilter === 'chill' && song.bpm > 0 && song.bpm >= 100) return false;
+      if (bpmFilter === 'groove' && (song.bpm < 100 || song.bpm > 120)) return false;
+      if (bpmFilter === 'hype' && song.bpm <= 120) return false;
+      if (
+        q.length > 0 &&
+        !song.title.toLowerCase().includes(q) &&
+        !song.genre.toLowerCase().includes(q) &&
+        !song.tag.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [songCat, bpmFilter, musicSearch, savedOnlySongs, favoriteSongIds]);
+
+  function toggleFavoriteSong(songId: string) {
+    setFavoriteSongIds(prev =>
+      prev.includes(songId) ? prev.filter(id => id !== songId) : [...prev, songId],
+    );
+  }
+
+  function handleTapTempoBpm() {
+    const now = Date.now();
+    const recent = tapTempoRef.current.filter(t => now - t < 2500);
+    recent.push(now);
+    tapTempoRef.current = recent.slice(-5);
+    if (recent.length >= 2) {
+      let sum = 0;
+      for (let i = 1; i < recent.length; i += 1) {
+        sum += recent[i] - recent[i - 1];
+      }
+      const avgMs = sum / (recent.length - 1);
+      const bpm = Math.max(60, Math.min(180, Math.round(60000 / Math.max(250, avgMs))));
+      updateBgMusic({ bpm, beat_snap: true });
+      setAuditionNote(`Tapped Tempo synced to ${bpm} BPM`);
+    } else {
+      setAuditionNote('Keep tapping Tap BPM to set song tempo...');
+    }
+  }
+
+  function handleMoveSfxCue(eventId: string, nextAtSec: number) {
+    const clamped = Number(Math.max(0, Math.min(safeTotalDur - 0.25, nextAtSec)).toFixed(2));
+    onCommitBlueprint({
+      ...blueprint,
+      sfx_events: sfxEvents.map(ev =>
+        ev.event_id === eventId ? { ...ev, at_sec: clamped } : ev,
+      ),
+    });
+    setAuditionNote(`Moved audio cue to ${clamped.toFixed(1)}s`);
+  }
+
+  const filteredSfx = useMemo(
+    () => SFX_OPTIONS.filter(s => sfxCat === 'All' || s.cat === sfxCat),
+    [sfxCat],
+  );
+
+  function updateVocalChain(patch: Partial<typeof vocalChain>) {
+    onCommitBlueprint({
+      ...blueprint,
+      audio_mix: {
+        ...blueprint.audio_mix,
+        vocal_chain: { ...vocalChain, ...patch },
+      },
+    });
+  }
+
+  function updateBgMusic(patch: Partial<typeof bgMusic>) {
+    onCommitBlueprint({
+      ...blueprint,
+      audio_mix: {
+        ...blueprint.audio_mix,
+        bg_music: { ...bgMusic, ...patch },
+      },
+    });
+  }
+
+  function toggleOriginalClipAudio() {
+    const nextVol = scopeOriginalMuted ? 1.0 : 0.0;
+    onCommitBlueprint({
+      ...blueprint,
+      timeline_segments: blueprint.timeline_segments.map(seg => {
+        if (applyScope === 'all' || seg.segment_id === selectedSegment?.segment_id) {
+          return { ...seg, volume: nextVol };
+        }
+        return seg;
+      }),
+    });
+    setAuditionNote(
+      nextVol === 0
+        ? applyScope === 'all'
+          ? 'Original clip audio muted across all clips (Extract mode)'
+          : 'Original audio muted on selected clip'
+        : 'Original clip audio restored',
+    );
+  }
+
+  function applyMixPreset(preset: (typeof AUDIO_MIX_PRESETS)[number]) {
+    onCommitBlueprint({
+      ...blueprint,
+      audio_mix: {
+        vocal_chain: {
+          ...vocalChain,
+          volume: preset.voiceVol,
+          mute: false,
+          eq_preset: preset.eqPreset,
+          target_lufs: preset.targetLufs,
+        },
+        bg_music: {
+          ...bgMusic,
+          base_volume: preset.musicVol,
+          duck_enabled: preset.duckEnabled,
+          ducked_volume: preset.duckedVol,
+        },
+      },
+    });
+    setAuditionNote(`Applied ${preset.label} preset`);
+  }
+
+  async function handleImportLocalAudio() {
+    if (importingAudio) return;
+    setImportingAudio(true);
+    try {
+      const picked = await pickLocalAudioFile();
+      const newId = `local_${Date.now().toString().slice(-5)}`;
+      let uploadedUrl: string | undefined;
+      let dur = picked.durationSec;
+      if (apiBase && projectId) {
+        try {
+          const uploaded = await uploadProjectAudio(apiBase, projectId, {
+            uri: picked.uri,
+            name: picked.name,
+            kind: 'music',
+          });
+          uploadedUrl = uploaded.audio_url;
+          if (uploaded.duration_sec > 0.1) dur = uploaded.duration_sec;
+        } catch {
+          // Still keep local_uri for on-device playback if offline
+        }
+      }
+      const track: LocalAudioTrack = {
+        id: newId,
+        title: picked.name.replace(/\.[^.]+$/, ''),
+        local_uri: picked.uri,
+        audio_url: uploadedUrl,
+        duration_sec: dur > 0 ? dur : computedTotalDuration,
+      };
+      setImportedTracks(prev => [track, ...prev]);
+      updateBgMusic({
+        track_id: undefined,
+        track_title: track.title,
+        genre: 'Local Audio',
+        bpm: null,
+        local_uri: track.local_uri,
+        audio_url: track.audio_url,
+        is_local: true,
+        start_sec: 0,
+        end_sec: Number(Math.min(computedTotalDuration, track.duration_sec).toFixed(2)),
+      });
+      setAuditionNote(`Imported local audio "${track.title}"`);
+      void playAuditionSound(track.local_uri, songVol || 0.7);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Local audio import cancelled';
+      if (!msg.toLowerCase().includes('cancel')) {
+        setAuditionNote(msg);
+      }
+    } finally {
+      setImportingAudio(false);
+    }
+  }
+
+  function toggleExtractOriginalAudio() {
+    const nextExtracted = !extractedAudioEnabled;
+    onCommitBlueprint({
+      ...blueprint,
+      audio_mix: {
+        ...blueprint.audio_mix,
+        extracted_audio: nextExtracted,
+      },
+    });
+    setAuditionNote(
+      nextExtracted
+        ? 'Extracted clip audio into an independent VOICE track'
+        : 'Restored original clip audio inline',
+    );
+  }
+
+  function handleAddSfxCue(sfx: (typeof SFX_OPTIONS)[number]) {
+    onSelectSfx(sfx);
+    if (sfx.id) {
+      setAuditionNote(`Added "${sfx.label}" cue at ${currentTime.toFixed(1)}s`);
+      if (apiBase) {
+        void playAuditionSound(getSfxAudioUrl(apiBase, sfx.id), 0.85);
+      }
+    } else {
+      setAuditionNote('Cleared SFX cue on selected clip');
+      void stopAuditionSound();
+    }
+  }
+
+  function handleUpdateSfxEventVolume(eventId: string, delta: number) {
+    onCommitBlueprint({
+      ...blueprint,
+      sfx_events: sfxEvents.map(ev =>
+        ev.event_id === eventId
+          ? { ...ev, volume: Number(Math.max(0.1, Math.min(1.5, ev.volume + delta)).toFixed(2)) }
+          : ev,
+      ),
+    });
+  }
+
+  function handleRemoveSfxEvent(eventId: string) {
+    onCommitBlueprint({
+      ...blueprint,
+      sfx_events: sfxEvents.filter(ev => ev.event_id !== eventId),
+    });
+  }
+
+  async function handleToggleVoiceoverRecord() {
+    if (!isRecordingVo) {
+      setRecordStartSec(Number(currentTime.toFixed(2)));
+      setRecordElapsedSec(0);
+      try {
+        await startMicRecording();
+        setIsRecordingVo(true);
+        setAuditionNote(`Live mic recording from ${currentTime.toFixed(1)}s...`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Microphone unavailable';
+        setAuditionNote(msg);
+      }
+      return;
+    }
+
+    setIsRecordingVo(false);
+    let recordedUri: string | undefined;
+    let recordedDur = Math.max(0.4, recordElapsedSec || 1.5);
+    let recordedName = `voiceover_${Date.now().toString().slice(-4)}.m4a`;
+    try {
+      const res = await stopMicRecording();
+      if (res?.uri) {
+        recordedUri = res.uri;
+        recordedName = res.name || recordedName;
+        if (res.durationSec > 0.1) recordedDur = res.durationSec;
+      }
+    } catch {
+      // Fall back to elapsed timer if simulator lacks mic hardware
+    }
+
+    let uploadedUrl: string | undefined;
+    if (recordedUri && apiBase && projectId) {
+      try {
+        const up = await uploadProjectAudio(apiBase, projectId, {
+          uri: recordedUri,
+          name: recordedName,
+          kind: 'voiceover',
+        });
+        uploadedUrl = up.audio_url;
+      } catch {
+        // Keep local_uri for device playback
+      }
+    }
+
+    const voTakeNum = sfxEvents.filter(e => e.sfx_id === 'voiceover_rec').length + 1;
+    const durationLabel = recordedDur.toFixed(1);
+    const newVoiceEvent: SfxEvent = {
+      event_id: `vo_${Date.now().toString().slice(-4)}`,
+      sfx_id: 'voiceover_rec',
+      label: `Voiceover #${voTakeNum} (${durationLabel}s)`,
+      at_sec: recordStartSec,
+      volume: 1.0,
+      local_uri: recordedUri,
+      audio_url: uploadedUrl,
+      duration_sec: Number(recordedDur.toFixed(2)),
+    };
+    onCommitBlueprint({
+      ...blueprint,
+      sfx_events: [...sfxEvents, newVoiceEvent],
+    });
+    setAuditionNote(
+      recordedUri
+        ? `Saved live Voiceover #${voTakeNum} (${durationLabel}s) at ${recordStartSec.toFixed(1)}s`
+        : `Saved Voiceover #${voTakeNum} marker at ${recordStartSec.toFixed(1)}s`,
+    );
+  }
+
+  function openAudioModalAt(tab: AudioScreenTab) {
+    setModalTab(tab);
+    setAudioModalOpen(true);
+  }
+
+  function renderMultiTrackWaveform() {
+    return (
+      <View testID="audio-multitrack-strip" style={styles.multiTrackCard}>
+        <View style={styles.multiTrackHeader}>
+          <Text style={styles.multiTrackTitle}>MULTI-TRACK AUDIO WAVEFORM</Text>
+          <Text style={styles.multiTrackClock}>
+            {formatClock(currentTime)} / {formatClock(safeTotalDur)}
+          </Text>
+        </View>
+
+        <View style={styles.laneContainer}>
+          {/* Playhead line aligned strictly over the track column (label 58px + gap 6px) */}
+          <View pointerEvents="none" style={styles.lanePlayheadTrackArea}>
+            <View style={[styles.lanePlayhead, { left: `${playheadPct}%` }]} />
+          </View>
+
+          {/* Lane 1: Voice / Clip Original Audio with S/M track buttons */}
+          <View style={styles.audioLaneRow}>
+            <View style={styles.laneLabelBox}>
+              <Text style={styles.laneLabelText}>VOICE</Text>
+              <View style={styles.laneSmRow}>
+                <Pressable
+                  testID="voice-lane-solo-btn"
+                  onPress={() => updateVocalChain({ solo: !vocalChain.solo })}
+                  style={[styles.smBtn, vocalChain.solo && styles.smBtnSolo]}
+                >
+                  <Text style={[styles.smBtnText, vocalChain.solo && styles.smBtnTextActive]}>S</Text>
+                </Pressable>
+                <Pressable
+                  testID="voice-lane-mute-btn"
+                  onPress={() => updateVocalChain({ mute: !vocalChain.mute })}
+                  style={[styles.smBtn, vocalChain.mute && styles.smBtnMute]}
+                >
+                  <Text style={[styles.smBtnText, vocalChain.mute && styles.smBtnTextActive]}>M</Text>
+                </Pressable>
+              </View>
+            </View>
+            <Pressable
+              onLayout={e => {
+                const w = e.nativeEvent.layout.width;
+                if (w > 80) setLaneTrackWidth(w);
+              }}
+              onPress={e => {
+                const lx = e.nativeEvent?.locationX;
+                if (typeof lx === 'number') {
+                  onSeekTo(Math.max(0, Math.min(safeTotalDur, (lx / Math.max(80, laneTrackWidth)) * safeTotalDur)));
+                }
+              }}
+              style={[styles.laneWaveTrack, (vocalChain.mute || scopeOriginalMuted) && styles.laneMuted]}
+            >
+              {WAVEFORM_BARS.map((amp, i) => (
+                <View
+                  key={`v_${i}`}
+                  style={[
+                    styles.waveBar,
+                    {
+                      height: Math.max(4, Math.round(amp * 20 * Math.min(1.2, voiceVol))),
+                      backgroundColor: vocalChain.mute || scopeOriginalMuted ? theme.textMuted : theme.primary,
+                    },
+                  ]}
+                />
+              ))}
+            </Pressable>
+          </View>
+
+          {/* Lane 2: Draggable & Left/Right Resizable Background / Local Music Track */}
+          <View style={styles.audioLaneRow}>
+            <View style={styles.laneLabelBox}>
+              <Text style={styles.laneLabelText}>MUSIC</Text>
+              <View style={styles.laneSmRow}>
+                <Pressable
+                  testID="music-lane-solo-btn"
+                  onPress={() => updateBgMusic({ solo: !bgMusic.solo })}
+                  style={[styles.smBtn, bgMusic.solo && styles.smBtnSolo]}
+                >
+                  <Text style={[styles.smBtnText, bgMusic.solo && styles.smBtnTextActive]}>S</Text>
+                </Pressable>
+                <Pressable
+                  testID="music-lane-mute-btn"
+                  onPress={() => updateBgMusic({ mute: !bgMusic.mute })}
+                  style={[styles.smBtn, bgMusic.mute && styles.smBtnMute]}
+                >
+                  <Text style={[styles.smBtnText, bgMusic.mute && styles.smBtnTextActive]}>M</Text>
+                </Pressable>
+              </View>
+            </View>
+            <View style={[styles.laneMusicTrack, bgMusic.mute && styles.laneMuted]}>
+              {bgMusic.genre !== 'None' ? (
+                <View
+                  style={[
+                    styles.musicSpanBar,
+                    { left: `${musicLeftPct}%`, width: `${musicWidthPct}%` },
+                  ]}
+                >
+                  <View
+                    testID="audio-studio-music-left"
+                    {...musicLeftTrimPan.panHandlers}
+                    style={styles.musicHandleEdge}
+                  >
+                    <Text style={styles.musicHandleGlyph}>‹</Text>
+                  </View>
+                  <View
+                    testID="audio-studio-music-drag-bar"
+                    {...musicBodyDragPan.panHandlers}
+                    style={styles.musicDragBody}
+                  >
+                    <Text numberOfLines={1} style={styles.musicSpanText}>
+                      ♪ {activeSongTitle} ({shownMusicStart.toFixed(1)}s–{shownMusicEnd.toFixed(1)}s)
+                    </Text>
+                    {beatSnapEnabled && bgMusic.bpm ? (
+                      <View style={styles.beatTicksRow}>
+                        {[15, 30, 45, 60, 75, 90].map(p => (
+                          <View key={p} style={[styles.beatTickDot, { left: `${p}%` }]} />
+                        ))}
+                      </View>
+                    ) : null}
+                  </View>
+                  <View
+                    testID="audio-studio-music-right"
+                    {...musicRightTrimPan.panHandlers}
+                    style={styles.musicHandleEdge}
+                  >
+                    <Text style={styles.musicHandleGlyph}>›</Text>
+                  </View>
+                </View>
+              ) : (
+                <Text style={styles.laneEmptyHint}>No background song (Original Audio only)</Text>
+              )}
+            </View>
+          </View>
+
+          {/* Lane 3: Draggable SFX & Voiceover Cue Pins */}
+          <View style={styles.audioLaneRow}>
+            <View style={styles.laneLabelBox}>
+              <Text style={styles.laneLabelText}>SFX/REC</Text>
+              <Text style={styles.laneSubText}>{sfxEvents.length} cues</Text>
+            </View>
+            <View style={styles.laneSfxTrack}>
+              {sfxEvents.length === 0 ? (
+                <Text style={styles.laneEmptyHint}>Drag cues after placing via Effects or Record</Text>
+              ) : (
+                sfxEvents.map(ev => (
+                  <DraggableSfxCuePin
+                    key={ev.event_id}
+                    ev={ev}
+                    totalDuration={safeTotalDur}
+                    laneWidth={laneTrackWidth}
+                    styles={styles}
+                    onSeek={() => onSeekTo(ev.at_sec)}
+                    onMove={nextAt => handleMoveSfxCue(ev.event_id, nextAt)}
+                  />
+                ))
+              )}
+            </View>
+          </View>
+        </View>
+      </View>
+    );
+  }
+
+  function renderMixerSection() {
+    return (
+      <View style={styles.sectionStack}>
+        <Text style={styles.sectionLabel}>One-Tap Mix Profiles</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.horizontalRow}>
+          {AUDIO_MIX_PRESETS.map(preset => (
+            <Pressable
+              key={preset.id}
+              testID={`mix-preset-${preset.id}`}
+              onPress={() => applyMixPreset(preset)}
+              style={styles.presetTile}
+            >
+              <Text style={styles.presetTitle}>{preset.label}</Text>
+              <Text style={styles.presetSub}>{preset.desc}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+
+        <View style={styles.audioInfoCard}>
+          <View style={styles.flexOne}>
+            <Text style={styles.audioTitle}>Voice Mastering &amp; Denoise</Text>
+            <Text style={styles.audioVal}>
+              {vocalChain.target_lufs} LUFS · {vocalChain.eq_preset}
+            </Text>
+          </View>
+          <Pressable
+            testID="voice-mute-toggle"
+            onPress={() => updateVocalChain({ mute: !vocalChain.mute })}
+            style={[styles.actionPill, vocalChain.mute && styles.actionPillDanger]}
+          >
+            <Text style={styles.actionPillText}>
+              {vocalChain.mute ? 'Master Muted' : `${Math.round(voiceVol * 100)}%`}
+            </Text>
+          </Pressable>
+        </View>
+
+        <StudioProgressSlider
+          sliderTestID="voice-volume-slider"
+          decTestID="voice-volume-dec"
+          incTestID="voice-volume-inc"
+          label="Voice Vol"
+          valueText={`${Math.round(voiceVol * 100)}%`}
+          fraction={voiceVol / 2.0}
+          defaultFraction={0.5}
+          theme={theme}
+          onChangeFraction={f => updateVocalChain({ volume: Number((f * 2.0).toFixed(2)) })}
+          onDec={() => updateVocalChain({ volume: Number(Math.max(0, voiceVol - 0.15).toFixed(2)) })}
+          onInc={() => updateVocalChain({ volume: Number(Math.min(2.0, voiceVol + 0.15).toFixed(2)) })}
+        />
+
+        <StudioProgressSlider
+          sliderTestID="music-volume-slider"
+          decTestID="music-volume-dec"
+          incTestID="music-volume-inc"
+          label="Music Vol"
+          valueText={`${Math.round(songVol * 100)}%`}
+          fraction={songVol}
+          defaultFraction={0.32}
+          theme={theme}
+          onChangeFraction={f => updateBgMusic({ base_volume: Number(f.toFixed(2)) })}
+          onDec={() => updateBgMusic({ base_volume: Number(Math.max(0, songVol - 0.1).toFixed(2)) })}
+          onInc={() => updateBgMusic({ base_volume: Number(Math.min(1.0, songVol + 0.1).toFixed(2)) })}
+        />
+
+        <StudioProgressSlider
+          sliderTestID="denoise-strength-slider"
+          label="AI Denoise"
+          valueText={`${Math.round(noiseStrength * 100)}%`}
+          fraction={noiseStrength}
+          defaultFraction={0.75}
+          theme={theme}
+          onChangeFraction={f => updateVocalChain({ noise_reduction_strength: Number(f.toFixed(2)) })}
+        />
+
+        {duckEnabled && (
+          <StudioProgressSlider
+            sliderTestID="duck-depth-slider"
+            label="Auto-Duck"
+            valueText={`${Math.round(duckedVol * 100)}%`}
+            fraction={duckedVol}
+            defaultFraction={0.1}
+            theme={theme}
+            onChangeFraction={f => updateBgMusic({ ducked_volume: Number(f.toFixed(2)) })}
+          />
+        )}
+
+        <View style={styles.pillWrap}>
+          <Pressable
+            testID="extract-audio-btn"
+            onPress={toggleExtractOriginalAudio}
+            style={[styles.miniPill, extractedAudioEnabled && styles.miniPillActive]}
+          >
+            <Text style={[styles.miniPillText, extractedAudioEnabled && styles.miniPillTextActive]}>
+              {extractedAudioEnabled ? 'Extracted Track ON' : 'Extract Audio'}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            testID="live-audio-monitor-toggle"
+            onPress={() =>
+              onCommitBlueprint({
+                ...blueprint,
+                audio_mix: { ...blueprint.audio_mix, live_monitor: !liveMonitorEnabled },
+              })
+            }
+            style={[styles.miniPill, liveMonitorEnabled && styles.miniPillActive]}
+          >
+            <Text style={[styles.miniPillText, liveMonitorEnabled && styles.miniPillTextActive]}>
+              Live Audio {liveMonitorEnabled ? 'ON' : 'OFF'}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            testID="extract-mute-clip-btn"
+            onPress={toggleOriginalClipAudio}
+            style={[styles.miniPill, scopeOriginalMuted && styles.miniPillDanger]}
+          >
+            <Text style={[styles.miniPillText, scopeOriginalMuted && styles.miniPillDangerText]}>
+              {scopeOriginalMuted
+                ? applyScope === 'all'
+                  ? '✓✓ Clip Audio Muted'
+                  : '✓ Clip Audio Muted'
+                : applyScope === 'all'
+                  ? 'Mute All Clip Audio'
+                  : 'Mute Clip Audio'}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            testID="audio-ducking-toggle"
+            onPress={() => updateBgMusic({ duck_enabled: !duckEnabled })}
+            style={[styles.miniPill, duckEnabled && styles.miniPillActive]}
+          >
+            <Text style={[styles.miniPillText, duckEnabled && styles.miniPillTextActive]}>
+              Ducking {duckEnabled ? 'ON' : 'OFF'}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            testID="de-reverb-toggle"
+            onPress={() => updateVocalChain({ de_reverb: !deReverbEnabled })}
+            style={[styles.miniPill, deReverbEnabled && styles.miniPillActive]}
+          >
+            <Text style={[styles.miniPillText, deReverbEnabled && styles.miniPillTextActive]}>
+              De-Reverb {deReverbEnabled ? 'ON' : 'OFF'}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => updateBgMusic({ fade_in: !(bgMusic.fade_in ?? true) })}
+            style={[styles.miniPill, (bgMusic.fade_in ?? true) && styles.miniPillActive]}
+          >
+            <Text style={[styles.miniPillText, (bgMusic.fade_in ?? true) && styles.miniPillTextActive]}>
+              Fade In {(bgMusic.fade_in ?? true) ? 'ON' : 'OFF'}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => updateBgMusic({ fade_out: !(bgMusic.fade_out ?? true) })}
+            style={[styles.miniPill, (bgMusic.fade_out ?? true) && styles.miniPillActive]}
+          >
+            <Text style={[styles.miniPillText, (bgMusic.fade_out ?? true) && styles.miniPillTextActive]}>
+              Fade Out {(bgMusic.fade_out ?? true) ? 'ON' : 'OFF'}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            testID="audio-visualizer-btn"
+            onPress={() =>
+              onCommitBlueprint({
+                ...blueprint,
+                profile: {
+                  ...blueprint.profile,
+                  visualizer_style: visualizerEnabled ? 'none' : 'bars',
+                },
+              })
+            }
+            style={[styles.miniPill, visualizerEnabled && styles.miniPillActive]}
+          >
+            <Text style={[styles.miniPillText, visualizerEnabled && styles.miniPillTextActive]}>
+              {visualizerEnabled ? 'Beat Bars ON' : 'Beat Bars OFF'}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            testID="beat-snap-toggle"
+            onPress={() => updateBgMusic({ beat_snap: !beatSnapEnabled })}
+            style={[styles.miniPill, beatSnapEnabled && styles.miniPillActive]}
+          >
+            <Text style={[styles.miniPillText, beatSnapEnabled && styles.miniPillTextActive]}>
+              BPM Grid {beatSnapEnabled ? 'ON' : 'OFF'}
+            </Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.fadeDurRow}>
+          <Text style={styles.fadeDurLabel}>Fade Curve:</Text>
+          {[0.5, 0.8, 1.5, 2.5].map(sec => (
+            <Pressable
+              key={sec}
+              onPress={() => updateBgMusic({ fade_duration_sec: sec })}
+              style={[styles.miniPill, Math.abs(fadeDurationSec - sec) < 0.05 && styles.miniPillActive]}
+            >
+              <Text
+                style={[
+                  styles.miniPillText,
+                  Math.abs(fadeDurationSec - sec) < 0.05 && styles.miniPillTextActive,
+                ]}
+              >
+                {sec}s
+              </Text>
+            </Pressable>
+          ))}
+          {(
+            [
+              { id: 'smooth', label: 'S-Curve' },
+              { id: 'linear', label: 'Linear' },
+              { id: 'punch', label: 'Punch' },
+            ] as const
+          ).map(slope => {
+            const active = (bgMusic.fade_curve ?? 'smooth') === slope.id;
+            return (
+              <Pressable
+                key={slope.id}
+                testID={`fade-curve-${slope.id}`}
+                onPress={() => updateBgMusic({ fade_curve: slope.id })}
+                style={[styles.miniPill, active && styles.miniPillActive]}
+              >
+                <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
+                  {slope.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+    );
+  }
+
+  function renderVoiceFxSection() {
+    const activeEq =
+      VOICE_EQ_PRESETS.find(eq => eq.id === vocalChain.eq_preset) ?? VOICE_EQ_PRESETS[0];
+    const pitchSemis = vocalChain.pitch_semitones ?? 0;
+    const eqFreqLabels = ['60Hz', '250Hz', '1kHz', '4kHz', '12kHz'];
+    return (
+      <View style={styles.sectionStack}>
+        <Text style={styles.sectionLabel}>Vocal EQ Mastering &amp; 5-Band Curve</Text>
+        <View testID="audio-5band-eq-viz" style={styles.eqVizBox}>
+          {activeEq.bands.map((lvl, idx) => (
+            <View key={eqFreqLabels[idx]} style={styles.eqBandCol}>
+              <View style={styles.eqBarShell}>
+                <View style={[styles.eqBarFill, { height: `${Math.round(lvl * 100)}%` }]} />
+              </View>
+              <Text style={styles.eqFreqLabel}>{eqFreqLabels[idx]}</Text>
+            </View>
+          ))}
+        </View>
+
+        <View style={styles.pillWrap}>
+          {VOICE_EQ_PRESETS.map(eq => {
+            const active = vocalChain.eq_preset === eq.id;
+            return (
+              <Pressable
+                key={eq.id}
+                testID={`voice-eq-${eq.id}`}
+                onPress={() => updateVocalChain({ eq_preset: eq.id })}
+                style={[styles.miniPill, active && styles.miniPillActive]}
+              >
+                <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
+                  {eq.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <StudioProgressSlider
+          sliderTestID="voice-pitch-slider"
+          decTestID="voice-pitch-dec"
+          incTestID="voice-pitch-inc"
+          label="Voice Pitch"
+          valueText={`${pitchSemis > 0 ? '+' : ''}${pitchSemis.toFixed(1)} st`}
+          fraction={(pitchSemis + 6) / 12}
+          defaultFraction={0.5}
+          theme={theme}
+          onChangeFraction={f =>
+            updateVocalChain({ pitch_semitones: Number((f * 12 - 6).toFixed(1)) })
+          }
+          onDec={() =>
+            updateVocalChain({ pitch_semitones: Number(Math.max(-6, pitchSemis - 1).toFixed(1)) })
+          }
+          onInc={() =>
+            updateVocalChain({ pitch_semitones: Number(Math.min(6, pitchSemis + 1).toFixed(1)) })
+          }
+        />
+
+        <Text style={styles.sectionLabel}>Voice Changer FX</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.horizontalRow}>
+          {VOICE_FX_OPTIONS.map(vfx => {
+            const active = (vocalChain.voice_fx ?? 'original') === vfx.id;
+            return (
+              <Pressable
+                key={vfx.id}
+                testID={`voice-fx-${vfx.id}`}
+                onPress={() => updateVocalChain({ voice_fx: vfx.id })}
+                style={[styles.miniPill, active && styles.miniPillActive]}
+              >
+                <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
+                  {vfx.badge} {vfx.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+    );
+  }
+
+  function renderMusicSection() {
+    const activeSongObj =
+      SONG_LIBRARY.find(
+        s =>
+          s.id === bgMusic.track_id ||
+          s.title === bgMusic.track_title ||
+          (s.genre === bgMusic.genre && bgMusic.genre !== 'None'),
+      ) ?? SONG_LIBRARY[0];
+    const activeAccent = getGenreAccent(bgMusic.genre || activeSongObj.genre);
+    const activePreviewUrl =
+      bgMusic.local_uri ||
+      resolveAudioMediaUrl(apiBase, bgMusic.audio_url) ||
+      (apiBase && activeSongObj.id !== 'none' ? getLibraryAudioUrl(apiBase, activeSongObj.id) : '');
+    const isActiveAuditioning =
+      auditioningSongId === activeSongObj.id || auditioningSongId === '__active_track__';
+
+    return (
+      <View style={styles.sectionStack}>
+        {/* Hero Active Music Track Card */}
+        <View testID="music-active-hero" style={styles.activeTrackHero}>
+          <View style={[styles.activeArtBox, { backgroundColor: `${activeAccent}24`, borderColor: `${activeAccent}66` }]}>
+            <StudioIcon name="audio" size={20} color={activeAccent} />
+          </View>
+          <View style={styles.flexOne}>
+            <Text numberOfLines={1} style={styles.activeTrackTitle}>
+              {bgMusic.genre === 'None' ? 'No Background Music' : activeSongTitle}
+            </Text>
+            <View style={styles.activeMetaPills}>
+              <View style={styles.metaChip}>
+                <Text style={styles.metaChipText}>
+                  {musicStartSec.toFixed(1)}s → {musicEndSec.toFixed(1)}s
+                </Text>
+              </View>
+              {bgMusic.bpm ? (
+                <View style={styles.metaChip}>
+                  <Text style={styles.metaChipText}>{bgMusic.bpm} BPM</Text>
+                </View>
+              ) : null}
+              <View style={styles.metaChip}>
+                <Text style={styles.metaChipText}>{Math.round(songVol * 100)}% Vol</Text>
+              </View>
+            </View>
+          </View>
+          {bgMusic.genre !== 'None' && activePreviewUrl ? (
+            <Pressable
+              testID="active-music-preview-btn"
+              onPress={() => {
+                if (isActiveAuditioning) {
+                  setAuditioningSongId(null);
+                  void stopAuditionSound();
+                } else {
+                  setAuditioningSongId('__active_track__');
+                  void playAuditionSound(activePreviewUrl, songVol || 0.7);
+                }
+              }}
+              style={[styles.heroActionBtn, isActiveAuditioning && styles.heroActionBtnActive]}
+            >
+              <StudioIcon name={isActiveAuditioning ? 'pause' : 'play'} size={13} color="#ffffff" />
+            </Pressable>
+          ) : null}
+        </View>
+
+        {bgMusic.genre !== 'None' && (
+          <View testID="music-timing-controls" style={styles.timingBox}>
+            <View style={styles.timingTopRow}>
+              <Text style={styles.timingMeta}>Timing &amp; Sync</Text>
+              <Pressable
+                testID="music-loop-toggle"
+                onPress={() => updateBgMusic({ loop_song: !loopSongEnabled })}
+                style={[styles.trimBtn, loopSongEnabled && styles.miniPillActive]}
+              >
+                <Text style={[styles.trimBtnText, loopSongEnabled && styles.miniPillTextActive]}>
+                  Loop {loopSongEnabled ? 'ON' : 'OFF'}
+                </Text>
+              </Pressable>
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trimControlsScroll}>
+              <Pressable
+                testID="music-in-dec"
+                onPress={() => onUpdateMusicTiming(musicStartSec - 0.5, musicEndSec)}
+                style={styles.trimBtn}
+              >
+                <Text style={styles.trimBtnText}>In -0.5s</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => onUpdateMusicTiming(currentTime, musicEndSec)}
+                style={styles.trimBtn}
+              >
+                <Text style={styles.trimBtnText}>In @ Play</Text>
+              </Pressable>
+              <Pressable
+                testID="music-out-dec"
+                onPress={() => onUpdateMusicTiming(musicStartSec, musicEndSec - 0.5)}
+                style={styles.trimBtn}
+              >
+                <Text style={styles.trimBtnText}>Out -0.5s</Text>
+              </Pressable>
+              <Pressable
+                testID="music-out-inc"
+                onPress={() => onUpdateMusicTiming(musicStartSec, musicEndSec + 0.5)}
+                style={styles.trimBtn}
+              >
+                <Text style={styles.trimBtnText}>Out +0.5s</Text>
+              </Pressable>
+              <Pressable
+                testID="music-full-len-btn"
+                onPress={() => onUpdateMusicTiming(0, safeTotalDur)}
+                style={styles.trimBtn}
+              >
+                <Text style={styles.trimBtnText}>Full Clip</Text>
+              </Pressable>
+              <Pressable
+                testID="music-tap-bpm-btn"
+                onPress={handleTapTempoBpm}
+                style={styles.trimBtn}
+              >
+                <Text style={styles.trimBtnText}>Tap BPM</Text>
+              </Pressable>
+            </ScrollView>
+            <StudioProgressSlider
+              sliderTestID="music-offset-slider"
+              label="Track Offset"
+              valueText={`+${songOffsetSec.toFixed(1)}s`}
+              fraction={songOffsetSec / 30.0}
+              defaultFraction={0}
+              theme={theme}
+              onChangeFraction={f => updateBgMusic({ track_offset_sec: Number((f * 30).toFixed(1)) })}
+            />
+          </View>
+        )}
+
+        <View style={styles.localAudioBanner}>
+          <View style={styles.flexOne}>
+            <Text style={styles.localAudioTitle}>Local Device Audio</Text>
+            <Text style={styles.localAudioSub}>
+              {bgMusic.is_local ? `Active: ${activeSongTitle}` : 'Import MP3 / M4A / WAV from storage'}
+            </Text>
+          </View>
+          <Pressable
+            testID="import-local-audio-btn"
+            disabled={importingAudio}
+            onPress={handleImportLocalAudio}
+            style={styles.importAudioBtn}
+          >
+            <StudioIcon name="plus" size={13} color="#ffffff" />
+            <Text style={styles.importAudioBtnText}>
+              {importingAudio ? 'Importing...' : 'Import Local'}
+            </Text>
+          </Pressable>
+        </View>
+
+        {importedTracks.length > 0 && (
+          <View style={styles.cuesBox}>
+            <Text style={styles.sectionLabel}>Imported Local Tracks ({importedTracks.length})</Text>
+            {importedTracks.map(track => {
+              const active = bgMusic.is_local && bgMusic.track_title === track.title;
+              return (
+                <Pressable
+                  key={track.id}
+                  testID={`local-song-item-${track.id}`}
+                  onPress={() => {
+                    updateBgMusic({
+                      track_id: undefined,
+                      track_title: track.title,
+                      genre: 'Local Audio',
+                      bpm: null,
+                      local_uri: track.local_uri,
+                      audio_url: track.audio_url,
+                      is_local: true,
+                      start_sec: 0,
+                      end_sec: Number(Math.min(computedTotalDuration, track.duration_sec).toFixed(2)),
+                    });
+                    setAuditionNote(`Loaded local audio "${track.title}"`);
+                    void playAuditionSound(track.local_uri, songVol || 0.7);
+                  }}
+                  style={[styles.cueRow, active && styles.miniPillActive]}
+                >
+                  <Text numberOfLines={1} style={styles.cueTitle}>
+                    {active ? '▶ ' : '📁 '}
+                    {track.title} ({track.duration_sec.toFixed(1)}s)
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
+
+        <Text style={styles.sectionLabel}>Music Library ({filteredSongs.length} / {SONG_LIBRARY.length} Tracks)</Text>
+        <View style={styles.searchBarRow}>
+          <TextInput
+            testID="music-search-input"
+            value={musicSearch}
+            onChangeText={setMusicSearch}
+            placeholder="Search songs, mood, genre..."
+            placeholderTextColor={theme.textMuted}
+            style={styles.searchInput}
+          />
+          {musicSearch.length > 0 && (
+            <Pressable onPress={() => setMusicSearch('')} style={styles.clearSearchBtn}>
+              <Text style={styles.clearSearchText}>Clear</Text>
+            </Pressable>
+          )}
+        </View>
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.horizontalRow}>
+          <Pressable
+            testID="song-saved-filter"
+            onPress={() => setSavedOnlySongs(s => !s)}
+            style={[styles.miniPill, savedOnlySongs && styles.miniPillActive]}
+          >
+            <Text style={[styles.miniPillText, savedOnlySongs && styles.miniPillTextActive]}>
+              ♥ Saved ({favoriteSongIds.length})
+            </Text>
+          </Pressable>
+          {(['All', 'Lo-Fi', 'Hype', 'Cinema', 'Pop', 'Acoustic', 'Ambient', 'Afro', 'Gaming'] as const).map(cat => (
+            <Pressable
+              key={cat}
+              onPress={() => setSongCat(cat)}
+              style={[styles.miniPill, songCat === cat && styles.miniPillActive]}
+            >
+              <Text style={[styles.miniPillText, songCat === cat && styles.miniPillTextActive]}>{cat}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+
+        <View style={styles.pillWrap}>
+          {(
+            [
+              { id: 'all', label: 'All BPM' },
+              { id: 'chill', label: 'Chill <100' },
+              { id: 'groove', label: 'Groove 100–120' },
+              { id: 'hype', label: 'Hype 120+' },
+            ] as const
+          ).map(bf => (
+            <Pressable
+              key={bf.id}
+              onPress={() => setBpmFilter(bf.id)}
+              style={[styles.miniPill, bpmFilter === bf.id && styles.miniPillActive]}
+            >
+              <Text style={[styles.miniPillText, bpmFilter === bf.id && styles.miniPillTextActive]}>
+                {bf.label}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+
+        <View style={styles.songList}>
+          {filteredSongs.map(song => {
+            const active =
+              (bgMusic.track_title ?? bgMusic.genre) === song.title ||
+              bgMusic.genre === song.genre;
+            const isFav = favoriteSongIds.includes(song.id);
+            const isAuditioning = auditioningSongId === song.id;
+            const accent = getGenreAccent(song.genre);
+            return (
+              <Pressable
+                key={song.id}
+                testID={`song-item-${song.id}`}
+                onPress={() => {
+                  const previewUrl = apiBase && song.id !== 'none' ? getLibraryAudioUrl(apiBase, song.id) : undefined;
+                  updateBgMusic({
+                    track_id: song.id === 'none' ? undefined : song.id,
+                    track_title: song.title,
+                    genre: song.genre,
+                    bpm: song.bpm,
+                    is_local: false,
+                    local_uri: undefined,
+                    audio_url: undefined,
+                  });
+                  setAuditionNote(`Selected "${song.title}" (${song.genre})`);
+                  if (previewUrl) {
+                    setAuditioningSongId(song.id);
+                    void playAuditionSound(previewUrl, songVol || 0.6);
+                  } else {
+                    setAuditioningSongId(null);
+                    void stopAuditionSound();
+                  }
+                }}
+                style={[styles.songRowCard, active && styles.songRowCardActive]}
+              >
+                <View
+                  style={[
+                    styles.songArtworkTile,
+                    { backgroundColor: `${accent}20`, borderColor: active ? theme.primary : `${accent}55` },
+                  ]}
+                >
+                  <StudioIcon
+                    name={song.id === 'none' ? 'mute' : active ? 'sound' : 'audio'}
+                    size={16}
+                    color={active ? theme.primary : accent}
+                  />
+                </View>
+
+                <View style={styles.songRowMeta}>
+                  <View style={styles.songRowTopLine}>
+                    <Text numberOfLines={1} style={styles.songTitle}>
+                      {song.title}
+                    </Text>
+                    {active && (
+                      <View style={styles.songActiveBadge}>
+                        <Text style={styles.songActiveBadgeText}>Active</Text>
+                      </View>
+                    )}
+                  </View>
+                  <Text numberOfLines={1} style={styles.songSub}>
+                    {song.bpm > 0 ? `${song.bpm} BPM · ${song.duration} · ` : ''}
+                    {song.tag}
+                  </Text>
+                </View>
+
+                {song.id !== 'none' && (
+                  <View style={styles.songRowActions}>
+                    <Pressable
+                      testID={`song-audition-${song.id}`}
+                      hitSlop={6}
+                      onPress={() => {
+                        if (isAuditioning) {
+                          setAuditioningSongId(null);
+                          void stopAuditionSound();
+                        } else {
+                          setAuditioningSongId(song.id);
+                          if (apiBase) {
+                            void playAuditionSound(getLibraryAudioUrl(apiBase, song.id), songVol || 0.7);
+                          }
+                        }
+                      }}
+                      style={[styles.songCircleBtn, isAuditioning && styles.songCircleBtnActive]}
+                    >
+                      <Text style={[styles.songMiniIconText, isAuditioning && { color: '#ffffff' }]}>
+                        {isAuditioning ? '■' : '▶'}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      testID={`song-fav-${song.id}`}
+                      hitSlop={6}
+                      onPress={() => toggleFavoriteSong(song.id)}
+                      style={styles.songCircleBtn}
+                    >
+                      <Text style={[styles.songMiniIconText, isFav && { color: theme.dangerText }]}>
+                        {isFav ? '♥' : '♡'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                )}
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+    );
+  }
+
+  function renderEffectsSection() {
+    return (
+      <View style={styles.sectionStack}>
+        <Text style={styles.sectionLabel}>
+          Sound Effects ({filteredSfx.length}) · Tap to place at {currentTime.toFixed(1)}s
+        </Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.horizontalRow}>
+          {(['All', 'Transitions', 'Pop & UI', 'Impacts'] as const).map(cat => (
+            <Pressable
+              key={cat}
+              onPress={() => setSfxCat(cat)}
+              style={[styles.miniPill, sfxCat === cat && styles.miniPillActive]}
+            >
+              <Text style={[styles.miniPillText, sfxCat === cat && styles.miniPillTextActive]}>
+                {cat}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+
+        <View style={styles.pillWrap}>
+          {filteredSfx.map(sfx => {
+            const active = (selectedSegment?.sfx_cue ?? null) === sfx.id;
+            return (
+              <Pressable
+                key={sfx.label}
+                testID={`sfx-option-${sfx.id ?? 'none'}`}
+                onPress={() => handleAddSfxCue(sfx)}
+                style={[styles.miniPill, active && styles.miniPillActive]}
+              >
+                <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
+                  {sfx.icon} {sfx.label}
+                  {sfx.durationSec > 0 ? ` (${sfx.durationSec}s)` : ''}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {sfxEvents.length > 0 && (
+          <View style={styles.cuesBox}>
+            <Text style={styles.sectionLabel}>Placed Audio &amp; SFX Cues ({sfxEvents.length})</Text>
+            {sfxEvents.map(ev => (
+              <View key={ev.event_id} testID={`sfx-cue-row-${ev.event_id}`} style={styles.cueRow}>
+                <Pressable onPress={() => onSeekTo(ev.at_sec)} style={styles.cueTimePill}>
+                  <Text style={styles.cueTimeText}>@{ev.at_sec.toFixed(1)}s</Text>
+                </Pressable>
+                <Text numberOfLines={1} style={styles.cueTitle}>
+                  {ev.sfx_id === 'voiceover_rec' ? '🎙' : '⚡'} {ev.label}
+                </Text>
+                <Pressable
+                  onPress={() => handleUpdateSfxEventVolume(ev.event_id, -0.1)}
+                  style={styles.cueStepBtn}
+                >
+                  <Text style={styles.cueStepText}>-</Text>
+                </Pressable>
+                <Text style={styles.cueVolText}>{Math.round(ev.volume * 100)}%</Text>
+                <Pressable
+                  onPress={() => handleUpdateSfxEventVolume(ev.event_id, 0.1)}
+                  style={styles.cueStepBtn}
+                >
+                  <Text style={styles.cueStepText}>+</Text>
+                </Pressable>
+                <Pressable
+                  testID={`remove-sfx-${ev.event_id}`}
+                  onPress={() => handleRemoveSfxEvent(ev.event_id)}
+                  style={styles.cueDeleteBtn}
+                >
+                  <StudioIcon name="trash" size={13} color={theme.dangerText} />
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        )}
+      </View>
+    );
+  }
+
+  function renderRecordSection() {
+    const pulseScale = recordPulse.interpolate({
+      inputRange: [0, 1],
+      outputRange: [1, 1.12],
+    });
+    const voTakes = sfxEvents.filter(e => e.sfx_id === 'voiceover_rec');
+    return (
+      <View testID="voiceover-record-panel" style={styles.sectionStack}>
+        <View style={styles.recordCard}>
+          <Text style={styles.recordHeading}>
+            {isRecordingVo
+              ? `Recording Voiceover from ${recordStartSec.toFixed(1)}s`
+              : `Voiceover Narration Studio · Ready at ${currentTime.toFixed(1)}s`}
+          </Text>
+          <Text style={styles.recordSub}>
+            {isRecordingVo
+              ? `Elapsed: ${recordElapsedSec.toFixed(1)}s — Tap Stop to drop take onto timeline`
+              : 'Tap the Mic to record commentary layered cleanly over your video + auto-ducked music'}
+          </Text>
+
+          <View style={styles.vuMeterRow}>
+            {WAVEFORM_BARS.slice(0, 14).map((b, i) => (
+              <View
+                key={`vu_${i}`}
+                style={[
+                  styles.vuBar,
+                  {
+                    height: isRecordingVo
+                      ? Math.max(6, Math.round(6 + (liveMicLevel * 20 + ((i * 5) % 10)) * 0.8))
+                      : 6 + Math.round(b * 8),
+                    backgroundColor: isRecordingVo ? theme.dangerText : theme.textMuted,
+                  },
+                ]}
+              />
+            ))}
+          </View>
+
+          <Animated.View style={{ transform: [{ scale: pulseScale }] }}>
+            <Pressable
+              testID="voiceover-record-btn"
+              onPress={handleToggleVoiceoverRecord}
+              style={[styles.recordBigBtn, isRecordingVo && styles.recordBigBtnActive]}
+            >
+              <StudioIcon name="audio" size={16} color="#ffffff" />
+              <Text style={styles.recordBigBtnText}>
+                {isRecordingVo ? `Stop & Save (${recordElapsedSec.toFixed(1)}s)` : 'Record Voiceover'}
+              </Text>
+            </Pressable>
+          </Animated.View>
+        </View>
+
+        {voTakes.length > 0 && (
+          <View style={styles.cuesBox}>
+            <Text style={styles.sectionLabel}>Recorded Takes ({voTakes.length})</Text>
+            {voTakes.map(take => (
+              <View key={take.event_id} style={styles.cueRow}>
+                <Pressable onPress={() => onSeekTo(take.at_sec)} style={styles.cueTimePill}>
+                  <Text style={styles.cueTimeText}>@{take.at_sec.toFixed(1)}s</Text>
+                </Pressable>
+                <Text numberOfLines={1} style={styles.cueTitle}>
+                  🎙 {take.label}
+                </Text>
+                {(take.local_uri || take.audio_url) && (
+                  <Pressable
+                    onPress={() => {
+                      const uri = take.local_uri || resolveAudioMediaUrl(apiBase, take.audio_url);
+                      if (uri) void playAuditionSound(uri, take.volume);
+                    }}
+                    style={styles.cueStepBtn}
+                  >
+                    <StudioIcon name="play" size={11} color={theme.primary} />
+                  </Pressable>
+                )}
+                <Pressable
+                  onPress={() => handleRemoveSfxEvent(take.event_id)}
+                  style={styles.cueDeleteBtn}
+                >
+                  <StudioIcon name="trash" size={13} color={theme.dangerText} />
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        )}
+      </View>
+    );
+  }
+
+  const actionTiles: Array<{ id: AudioScreenTab; icon: StudioIconName; label: string; sub: string }> = [
+    { id: 'music', icon: 'audio', label: 'Music', sub: `${SONG_LIBRARY.length} tracks` },
+    { id: 'effects', icon: 'sparkles', label: 'Effects', sub: `${SFX_OPTIONS.length - 1} SFX` },
+    { id: 'record', icon: 'sound', label: 'Record', sub: 'Voiceover' },
+    { id: 'mixer', icon: 'sliders', label: 'Mixer', sub: 'Duck & EQ' },
+  ];
+
+  return (
+    <View style={styles.rootCard}>
+      {/* Inline Audio Studio Header + Open Full Screen Modal Trigger */}
+      <View style={styles.studioHeader}>
+        <View style={styles.flexOne}>
+          <Text style={styles.studioTitle}>Audio Studio</Text>
+          <Text style={styles.studioSubtitle}>
+            {activeSongTitle} · {vocalChain.target_lufs} LUFS · {sfxEvents.length} SFX cues
+          </Text>
+        </View>
+        <Pressable
+          testID="open-audio-screen-btn"
+          onPress={() => openAudioModalAt('music')}
+          style={styles.openScreenBtn}
+        >
+          <StudioIcon name="maximize" size={13} color="#ffffff" />
+          <Text style={styles.openScreenBtnText}>Audio Screen</Text>
+        </Pressable>
+        <Pressable
+          testID="audio-guide-btn"
+          onPress={onToggleGuide}
+          style={[styles.guideChip, showGuide && styles.guideChipActive]}
+        >
+          <Text style={[styles.guideChipText, showGuide && styles.guideChipTextActive]}>
+            {showGuide ? 'Hide' : '? Guide'}
+          </Text>
+        </Pressable>
+      </View>
+
+      {showGuide && (
+        <View style={styles.guideBox}>
+          <Text style={styles.guideTitle}>How Audio Studio Works</Text>
+          <Text style={styles.guideLine}>
+            • Tap Music, Effects, Record, or Mixer below (or Audio Screen) to open CutFit Audio Studio.
+          </Text>
+          <Text style={styles.guideLine}>
+            • Use S (Solo) or M (Mute) on VOICE / MUSIC lanes for isolated pro mixing.
+          </Text>
+          <Text style={styles.guideLine}>
+            • Auto-Duck lowers background music automatically while speech is active.
+          </Text>
+        </View>
+      )}
+
+      {/* CutFit 4-Tile Audio Action Strip + Quick Standard Controls */}
+      <View style={styles.audioActionStrip}>
+        {actionTiles.map(tile => (
+          <Pressable
+            key={tile.id}
+            testID={`audio-tile-${tile.id}`}
+            onPress={() => openAudioModalAt(tile.id)}
+            style={styles.audioActionTile}
+          >
+            <StudioIcon name={tile.icon} size={16} color={theme.primary} />
+            <Text style={styles.audioTileLabel}>{tile.label}</Text>
+            <Text style={styles.audioTileSub}>{tile.sub}</Text>
+          </Pressable>
+        ))}
+      </View>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.quickFilterRow}
+      >
+        <Pressable
+          testID="audio-quick-mute-clip"
+          onPress={toggleOriginalClipAudio}
+          style={[styles.miniPill, scopeOriginalMuted && styles.miniPillActive]}
+        >
+          <Text style={[styles.miniPillText, scopeOriginalMuted && styles.miniPillTextActive]}>
+            {scopeOriginalMuted ? 'Clip Muted' : 'Mute Clip Audio'}
+          </Text>
+        </Pressable>
+        <Pressable
+          testID="audio-quick-duck-btn"
+          onPress={() => updateBgMusic({ duck_enabled: !(bgMusic.duck_enabled ?? true) })}
+          style={[styles.miniPill, (bgMusic.duck_enabled ?? true) && styles.miniPillActive]}
+        >
+          <Text style={[styles.miniPillText, (bgMusic.duck_enabled ?? true) && styles.miniPillTextActive]}>
+            {(bgMusic.duck_enabled ?? true) ? 'Auto-Duck ON' : 'Auto-Duck OFF'}
+          </Text>
+        </Pressable>
+        <Pressable
+          testID="audio-quick-fade-btn"
+          onPress={() => {
+            const on = !(bgMusic.fade_in && bgMusic.fade_out);
+            updateBgMusic({ fade_in: on, fade_out: on });
+          }}
+          style={[styles.miniPill, Boolean(bgMusic.fade_in && bgMusic.fade_out) && styles.miniPillActive]}
+        >
+          <Text style={[styles.miniPillText, Boolean(bgMusic.fade_in && bgMusic.fade_out) && styles.miniPillTextActive]}>
+            {bgMusic.fade_in && bgMusic.fade_out ? 'Music Fade ON' : 'Music Fade OFF'}
+          </Text>
+        </Pressable>
+        <Pressable
+          testID="audio-quick-voicefx-btn"
+          onPress={() => openAudioModalAt('voice')}
+          style={styles.miniPill}
+        >
+          <Text style={styles.miniPillText}>Voice FX ({vocalChain.voice_fx || 'Natural'})</Text>
+        </Pressable>
+      </ScrollView>
+
+      {auditionNote ? (
+        <View style={styles.feedbackBanner}>
+          <Text style={styles.feedbackText}>{auditionNote}</Text>
+        </View>
+      ) : null}
+
+      {/* Inline controls rendered ONLY when modal is closed so testIDs stay strictly unique */}
+      {!audioModalOpen && (
+        <View style={styles.inlineBody}>
+          {renderMultiTrackWaveform()}
+          {renderMusicSection()}
+          {renderMixerSection()}
+          {renderVoiceFxSection()}
+          {renderEffectsSection()}
+        </View>
+      )}
+
+      {/* Dedicated Fullscreen CutFit Audio Studio Modal */}
+      <Modal
+        visible={audioModalOpen}
+        animationType="slide"
+        transparent={false}
+        onRequestClose={() => setAudioModalOpen(false)}
+      >
+        {audioModalOpen && (
+          <View testID="audio-studio-screen-modal" style={styles.modalScreen}>
+            {/* Top Navigation Bar */}
+            <View style={styles.modalTopBar}>
+              <Pressable
+                testID="close-audio-screen-btn"
+                onPress={() => {
+                  if (isRecordingVo) setIsRecordingVo(false);
+                  setAudioModalOpen(false);
+                }}
+                style={styles.modalBackBtn}
+              >
+                <StudioIcon name="check" size={14} color="#ffffff" />
+                <Text style={styles.modalBackText}>Done</Text>
+              </Pressable>
+
+              <View style={styles.modalTitleWrap}>
+                <Text style={styles.modalTitle}>CutFit Audio Studio</Text>
+                <Text style={styles.modalSub}>{activeSongTitle} · Royalty-Free</Text>
+              </View>
+
+              <Pressable
+                testID="modal-audio-scope-btn"
+                onPress={onToggleApplyScope}
+                style={[styles.scopeBtn, applyScope === 'all' && styles.scopeBtnAll]}
+              >
+                <StudioIcon
+                  name={applyScope === 'all' ? 'doubleCheck' : 'check'}
+                  size={12}
+                  color={applyScope === 'all' ? '#ffffff' : theme.primary}
+                />
+                <Text style={[styles.scopeBtnText, applyScope === 'all' && styles.scopeBtnTextAll]}>
+                  {applyScope === 'all' ? 'All' : '1 Clip'}
+                </Text>
+              </Pressable>
+            </View>
+
+            {/* Live Compact Video Monitor + Transport Bar */}
+            <View style={styles.modalMonitorRow}>
+              <Pressable
+                onPress={() => {
+                  if (paused && auditioningSongId) {
+                    setAuditioningSongId(null);
+                    void stopAuditionSound();
+                  }
+                  onTogglePlayPause();
+                }}
+                style={[styles.miniMonitorFrame, modalTab === 'music' && styles.miniMonitorFrameCompact]}
+              >
+                {proxyVideoSource ? (
+                  <Video
+                    source={proxyVideoSource}
+                    paused={paused}
+                    muted
+                    disableFocus
+                    mixWithOthers="mix"
+                    ignoreSilentSwitch="ignore"
+                    resizeMode="cover"
+                    style={styles.miniMonitorVideo}
+                  />
+                ) : (
+                  <View style={styles.miniMonitorPlaceholder}>
+                    <StudioIcon name={paused ? 'play' : 'pause'} size={22} color="#ffffff" />
+                  </View>
+                )}
+                <View style={styles.miniMonitorBadge}>
+                  <StudioIcon name={paused ? 'play' : 'pause'} size={12} color="#ffffff" />
+                </View>
+              </Pressable>
+
+              <View style={styles.monitorMetaBox}>
+                <Text style={styles.monitorTimer}>
+                  {formatClock(currentTime)} / {formatClock(safeTotalDur)}
+                </Text>
+                <Text style={styles.monitorDetail}>
+                  Voice {vocalChain.mute ? 'Muted' : `${Math.round(voiceVol * 100)}%`} · Music{' '}
+                  {Math.round(songVol * 100)}%
+                </Text>
+                <View style={styles.monitorSeekRow}>
+                  <Pressable onPress={() => onSeekTo(Math.max(0, currentTime - 1))} style={styles.miniSeekBtn}>
+                    <Text style={styles.miniSeekText}>-1s</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      if (paused && auditioningSongId) {
+                        setAuditioningSongId(null);
+                        void stopAuditionSound();
+                      }
+                      onTogglePlayPause();
+                    }}
+                    style={styles.miniPlayBtn}
+                  >
+                    <StudioIcon name={paused ? 'play' : 'pause'} size={13} color="#ffffff" />
+                    <Text style={styles.miniPlayText}>{paused ? 'Play' : 'Pause'}</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => onSeekTo(Math.min(safeTotalDur, currentTime + 1))}
+                    style={styles.miniSeekBtn}
+                  >
+                    <Text style={styles.miniSeekText}>+1s</Text>
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+
+            {/* Interactive Multi-Track Audio Waveform Strip (compact toggle on Music tab for max library space) */}
+            {modalTab === 'music' && !showModalWaveform ? (
+              <Pressable
+                onPress={() => setShowModalWaveform(true)}
+                style={styles.compactWaveformBar}
+              >
+                <Text style={styles.compactWaveformText}>
+                  Multi-Track Waveform · {activeSongTitle} ({musicStartSec.toFixed(1)}s–{musicEndSec.toFixed(1)}s)
+                </Text>
+                <Text style={styles.compactWaveformToggle}>Expand ▾</Text>
+              </Pressable>
+            ) : (
+              <View style={styles.modalWaveformWrap}>
+                {renderMultiTrackWaveform()}
+                {modalTab === 'music' && (
+                  <Pressable
+                    onPress={() => setShowModalWaveform(false)}
+                    style={styles.collapseWaveBtn}
+                  >
+                    <Text style={styles.compactWaveformToggle}>Hide Waveform ▴</Text>
+                  </Pressable>
+                )}
+              </View>
+            )}
+
+            {auditionNote ? (
+              <View style={[styles.feedbackBanner, styles.modalBanner]}>
+                <Text style={styles.feedbackText}>{auditionNote}</Text>
+              </View>
+            ) : null}
+
+            {/* Dedicated CutFit Audio Sub-Screen Tabs */}
+            <View style={styles.modalTabsBar}>
+              {(
+                [
+                  { id: 'mixer', label: 'Mixer & Duck' },
+                  { id: 'music', label: 'Music' },
+                  { id: 'effects', label: 'Effects' },
+                  { id: 'record', label: 'Record' },
+                  { id: 'voice', label: 'Voice FX' },
+                ] as const
+              ).map(tab => {
+                const active = modalTab === tab.id;
+                return (
+                  <Pressable
+                    key={tab.id}
+                    testID={`audio-modal-tab-${tab.id}`}
+                    onPress={() => setModalTab(tab.id)}
+                    style={[styles.modalTabPill, active && styles.modalTabPillActive]}
+                  >
+                    <Text style={[styles.modalTabText, active && styles.modalTabTextActive]}>
+                      {tab.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <ScrollView
+              style={styles.modalScroll}
+              contentContainerStyle={styles.modalScrollContent}
+              showsVerticalScrollIndicator={false}
+            >
+              {modalTab === 'mixer' && renderMixerSection()}
+              {modalTab === 'music' && renderMusicSection()}
+              {modalTab === 'effects' && renderEffectsSection()}
+              {modalTab === 'record' && renderRecordSection()}
+              {modalTab === 'voice' && renderVoiceFxSection()}
+            </ScrollView>
+          </View>
+        )}
+      </Modal>
+    </View>
+  );
+}
+
+function createAudioStyles(t: ThemePalette) {
+  return StyleSheet.create({
+    rootCard: {
+      backgroundColor: t.surface,
+      borderRadius: RADII.lg,
+      padding: 12,
+      borderWidth: 1,
+      borderColor: t.border,
+      gap: 10,
+      ...CARD_ELEVATION,
+    },
+    flexOne: { flex: 1 },
+    quickFilterRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 2 },
+    studioHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    studioTitle: { color: t.textPrimary, fontSize: 15, fontWeight: '900' },
+    studioSubtitle: { color: t.textSecondary, fontSize: 11, fontWeight: '600', marginTop: 1 },
+    openScreenBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      backgroundColor: t.primary,
+      borderRadius: RADII.pill,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+    },
+    openScreenBtnText: { color: '#ffffff', fontSize: 11, fontWeight: '800' },
+    guideChip: {
+      borderRadius: RADII.pill,
+      borderWidth: 1,
+      borderColor: t.border,
+      backgroundColor: t.surfaceSubtle,
+      paddingHorizontal: 9,
+      paddingVertical: 6,
+    },
+    guideChipActive: { borderColor: t.primary, backgroundColor: t.primarySoft },
+    guideChipText: { color: t.textSecondary, fontSize: 11, fontWeight: '800' },
+    guideChipTextActive: { color: t.primary },
+    guideBox: {
+      backgroundColor: t.surfaceSubtle,
+      borderRadius: RADII.md,
+      borderWidth: 1,
+      borderColor: t.primary,
+      padding: 10,
+      gap: 4,
+    },
+    guideTitle: { color: t.primary, fontSize: 12, fontWeight: '900' },
+    guideLine: { color: t.textSecondary, fontSize: 11, lineHeight: 16 },
+    audioActionStrip: { flexDirection: 'row', gap: 7 },
+    audioActionTile: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: t.border,
+      borderRadius: RADII.md,
+      paddingVertical: 9,
+      paddingHorizontal: 4,
+      gap: 2,
+    },
+    audioTileLabel: { color: t.textPrimary, fontSize: 11, fontWeight: '800' },
+    audioTileSub: { color: t.textMuted, fontSize: 9, fontWeight: '600' },
+    feedbackBanner: {
+      backgroundColor: t.primarySoft,
+      borderColor: t.primary,
+      borderWidth: 1,
+      borderRadius: RADII.sm,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+    },
+    feedbackText: { color: t.primary, fontSize: 11, fontWeight: '700' },
+    inlineBody: { gap: 12 },
+    sectionStack: { gap: 9 },
+    sectionLabel: {
+      color: t.textSecondary,
+      fontSize: 11,
+      fontWeight: '800',
+      textTransform: 'uppercase',
+      letterSpacing: 0.4,
+    },
+    horizontalRow: { flexDirection: 'row', gap: 8, paddingVertical: 2 },
+    multiTrackCard: {
+      backgroundColor: t.surfaceSubtle,
+      borderRadius: RADII.md,
+      borderWidth: 1,
+      borderColor: t.border,
+      padding: 9,
+      gap: 6,
+    },
+    multiTrackHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    multiTrackTitle: { color: t.textSecondary, fontSize: 10, fontWeight: '900', letterSpacing: 0.5 },
+    multiTrackClock: { color: t.primary, fontSize: 11, fontWeight: '800' },
+    laneContainer: { position: 'relative', gap: 6 },
+    lanePlayheadTrackArea: {
+      position: 'absolute',
+      top: 0,
+      bottom: 0,
+      left: 58,
+      right: 0,
+      zIndex: 10,
+    },
+    lanePlayhead: {
+      position: 'absolute',
+      top: 0,
+      bottom: 0,
+      width: 2,
+      backgroundColor: t.primary,
+    },
+    audioLaneRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    laneLabelBox: { width: 52 },
+    laneLabelText: { color: t.textPrimary, fontSize: 9, fontWeight: '900' },
+    laneSubText: { color: t.textMuted, fontSize: 9, fontWeight: '700' },
+    laneWaveTrack: {
+      flex: 1,
+      height: 28,
+      borderRadius: RADII.sm,
+      backgroundColor: t.surface,
+      borderWidth: 1,
+      borderColor: t.border,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-around',
+      paddingHorizontal: 4,
+    },
+    laneMuted: { opacity: 0.45 },
+    waveBar: { width: 3, borderRadius: 2 },
+    laneMusicTrack: {
+      flex: 1,
+      height: 26,
+      borderRadius: RADII.sm,
+      backgroundColor: t.surface,
+      borderWidth: 1,
+      borderColor: t.border,
+      justifyContent: 'center',
+      position: 'relative',
+      overflow: 'hidden',
+    },
+    musicSpanBar: {
+      position: 'absolute',
+      top: 2,
+      bottom: 2,
+      backgroundColor: t.primarySoft,
+      borderColor: t.primary,
+      borderWidth: 1,
+      borderRadius: RADII.sm,
+      flexDirection: 'row',
+      alignItems: 'center',
+      overflow: 'hidden',
+    },
+    musicHandleEdge: {
+      width: 14,
+      height: '100%',
+      backgroundColor: t.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    musicHandleGlyph: { color: '#ffffff', fontSize: 9, fontWeight: '900' },
+    musicDragBody: {
+      flex: 1,
+      height: '100%',
+      justifyContent: 'center',
+      paddingHorizontal: 5,
+    },
+    musicSpanText: { color: t.primary, fontSize: 10, fontWeight: '800' },
+    beatTicksRow: {
+      position: 'absolute',
+      bottom: 1,
+      left: 0,
+      right: 0,
+      height: 4,
+    },
+    beatTickDot: {
+      position: 'absolute',
+      width: 2,
+      height: 4,
+      backgroundColor: t.primary,
+    },
+    laneSfxTrack: {
+      flex: 1,
+      height: 26,
+      borderRadius: RADII.sm,
+      backgroundColor: t.surface,
+      borderWidth: 1,
+      borderColor: t.border,
+      justifyContent: 'center',
+      position: 'relative',
+      paddingHorizontal: 6,
+    },
+    laneEmptyHint: { color: t.textMuted, fontSize: 10, fontWeight: '600', paddingHorizontal: 4 },
+    sfxPinChip: {
+      position: 'absolute',
+      top: 3,
+      bottom: 3,
+      maxWidth: 96,
+      backgroundColor: t.surfaceElevated,
+      borderWidth: 1,
+      borderColor: t.primary,
+      borderRadius: RADII.sm,
+      paddingHorizontal: 5,
+      justifyContent: 'center',
+    },
+    sfxPinVoiceover: { backgroundColor: t.dangerBg, borderColor: t.dangerText },
+    sfxPinText: { color: t.textPrimary, fontSize: 9, fontWeight: '800' },
+    presetTile: {
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: t.border,
+      borderRadius: RADII.md,
+      paddingHorizontal: 11,
+      paddingVertical: 8,
+      minWidth: 116,
+    },
+    presetTitle: { color: t.textPrimary, fontSize: 12, fontWeight: '800' },
+    presetSub: { color: t.textMuted, fontSize: 10, marginTop: 1 },
+    audioInfoCard: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      backgroundColor: t.surfaceSubtle,
+      padding: 10,
+      borderRadius: RADII.md,
+      borderWidth: 1,
+      borderColor: t.border,
+    },
+    audioTitle: { color: t.textPrimary, fontSize: 12, fontWeight: '800' },
+    audioVal: { color: t.successText, fontSize: 11, fontWeight: '800' },
+    actionPill: {
+      backgroundColor: t.primary,
+      borderRadius: RADII.pill,
+      paddingHorizontal: 11,
+      paddingVertical: 6,
+    },
+    actionPillDanger: { backgroundColor: t.dangerText },
+    actionPillText: { color: '#ffffff', fontSize: 11, fontWeight: '800' },
+    pillWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+    miniPill: {
+      backgroundColor: t.surfaceSubtle,
+      borderRadius: RADII.pill,
+      borderWidth: 1,
+      borderColor: t.border,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+    },
+    miniPillActive: { backgroundColor: t.primarySoft, borderColor: t.primary },
+    miniPillDanger: { backgroundColor: t.dangerBg, borderColor: t.dangerText },
+    miniPillText: { color: t.textSecondary, fontSize: 11, fontWeight: '700' },
+    miniPillTextActive: { color: t.primary, fontWeight: '800' },
+    miniPillDangerText: { color: t.dangerText, fontWeight: '800' },
+    fadeDurRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+    fadeDurLabel: { color: t.textSecondary, fontSize: 11, fontWeight: '700' },
+    timingBox: {
+      backgroundColor: t.surfaceSubtle,
+      borderRadius: RADII.md,
+      borderWidth: 1,
+      borderColor: t.border,
+      padding: 9,
+      gap: 7,
+    },
+    timingMeta: { color: t.textPrimary, fontSize: 11, fontWeight: '700' },
+    trimControlsRow: { flexDirection: 'row', gap: 6, flexWrap: 'wrap' },
+    trimBtn: {
+      backgroundColor: t.surface,
+      borderWidth: 1,
+      borderColor: t.border,
+      borderRadius: RADII.sm,
+      paddingHorizontal: 9,
+      paddingVertical: 5,
+    },
+    trimBtnText: { color: t.textPrimary, fontSize: 11, fontWeight: '700' },
+    localAudioBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      backgroundColor: t.surfaceSubtle,
+      borderRadius: RADII.md,
+      borderWidth: 1,
+      borderColor: t.primary,
+      padding: 10,
+    },
+    localAudioTitle: { color: t.textPrimary, fontSize: 12, fontWeight: '900' },
+    localAudioSub: { color: t.textSecondary, fontSize: 11, marginTop: 1 },
+    importAudioBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      backgroundColor: t.primary,
+      borderRadius: RADII.pill,
+      paddingHorizontal: 11,
+      paddingVertical: 7,
+    },
+    importAudioBtnText: { color: '#ffffff', fontSize: 11, fontWeight: '800' },
+    searchBarRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    searchInput: {
+      flex: 1,
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: t.border,
+      borderRadius: RADII.md,
+      color: t.textPrimary,
+      fontSize: 12,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+    },
+    clearSearchBtn: {
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+      borderRadius: RADII.md,
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: t.border,
+    },
+    clearSearchText: { color: t.textSecondary, fontSize: 11, fontWeight: '700' },
+    songList: { gap: 8 },
+    activeTrackHero: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      backgroundColor: t.surfaceElevated,
+      borderRadius: RADII.lg,
+      borderWidth: 1,
+      borderColor: t.border,
+      padding: 10,
+    },
+    activeArtBox: {
+      width: 44,
+      height: 44,
+      borderRadius: RADII.md,
+      borderWidth: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    activeTrackTitle: { color: t.textPrimary, fontSize: 14, fontWeight: '900' },
+    activeMetaPills: { flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: 4 },
+    metaChip: {
+      backgroundColor: t.surface,
+      borderRadius: RADII.pill,
+      borderWidth: 1,
+      borderColor: t.border,
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+    },
+    metaChipText: { color: t.textSecondary, fontSize: 10, fontWeight: '800' },
+    heroActionBtn: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      backgroundColor: t.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    heroActionBtnActive: { backgroundColor: t.dangerText },
+    timingTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    trimControlsScroll: { flexDirection: 'row', gap: 6, paddingVertical: 2 },
+    songRowCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      backgroundColor: t.surfaceSubtle,
+      paddingHorizontal: 10,
+      paddingVertical: 9,
+      borderRadius: RADII.md,
+      borderWidth: 1.5,
+      borderColor: t.border,
+    },
+    songRowCardActive: { borderColor: t.primary, backgroundColor: t.primarySoft },
+    songArtworkTile: {
+      width: 40,
+      height: 40,
+      borderRadius: RADII.md,
+      borderWidth: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    songRowMeta: { flex: 1, gap: 2 },
+    songRowTopLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    songActiveBadge: {
+      backgroundColor: t.primary,
+      borderRadius: RADII.pill,
+      paddingHorizontal: 6,
+      paddingVertical: 1.5,
+    },
+    songActiveBadgeText: { color: '#ffffff', fontSize: 9, fontWeight: '900' },
+    songRowActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    songCircleBtn: {
+      width: 30,
+      height: 30,
+      borderRadius: 15,
+      backgroundColor: t.surface,
+      borderWidth: 1,
+      borderColor: t.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    songCircleBtnActive: { backgroundColor: t.primary, borderColor: t.primary },
+    songTitle: { color: t.textPrimary, fontSize: 13, fontWeight: '800', flexShrink: 1 },
+    songMiniIconText: { color: t.textSecondary, fontSize: 12, fontWeight: '800' },
+    songSub: { color: t.textSecondary, fontSize: 11 },
+    miniMonitorFrameCompact: { width: 64, height: 74 },
+    compactWaveformBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginHorizontal: 14,
+      marginBottom: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: RADII.md,
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: t.border,
+    },
+    compactWaveformText: { color: t.textSecondary, fontSize: 11, fontWeight: '700', flex: 1 },
+    compactWaveformToggle: { color: t.primary, fontSize: 11, fontWeight: '900' },
+    collapseWaveBtn: { alignSelf: 'flex-end', paddingTop: 4, paddingHorizontal: 4 },
+    cuesBox: {
+      backgroundColor: t.surfaceSubtle,
+      borderRadius: RADII.md,
+      borderWidth: 1,
+      borderColor: t.border,
+      padding: 9,
+      gap: 6,
+    },
+    cueRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: t.surface,
+      borderRadius: RADII.sm,
+      borderWidth: 1,
+      borderColor: t.border,
+      padding: 6,
+    },
+    cueTimePill: {
+      backgroundColor: t.primarySoft,
+      borderRadius: RADII.sm,
+      paddingHorizontal: 6,
+      paddingVertical: 3,
+    },
+    cueTimeText: { color: t.primary, fontSize: 10, fontWeight: '900' },
+    cueTitle: { flex: 1, color: t.textPrimary, fontSize: 11, fontWeight: '700' },
+    cueStepBtn: {
+      width: 22,
+      height: 22,
+      borderRadius: 11,
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: t.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    cueStepText: { color: t.textPrimary, fontSize: 12, fontWeight: '900' },
+    cueVolText: { color: t.textSecondary, fontSize: 10, fontWeight: '800', width: 34, textAlign: 'center' },
+    cueDeleteBtn: {
+      width: 26,
+      height: 26,
+      borderRadius: 13,
+      backgroundColor: t.dangerBg,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    recordCard: {
+      backgroundColor: t.surfaceSubtle,
+      borderRadius: RADII.lg,
+      borderWidth: 1,
+      borderColor: t.border,
+      padding: 14,
+      alignItems: 'center',
+      gap: 10,
+    },
+    recordHeading: { color: t.textPrimary, fontSize: 13, fontWeight: '900', textAlign: 'center' },
+    recordSub: { color: t.textSecondary, fontSize: 11, textAlign: 'center', lineHeight: 16 },
+    vuMeterRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 4,
+      height: 30,
+    },
+    vuBar: { width: 5, borderRadius: 3 },
+    recordBigBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      backgroundColor: t.primary,
+      borderRadius: RADII.pill,
+      paddingHorizontal: 20,
+      paddingVertical: 11,
+    },
+    recordBigBtnActive: { backgroundColor: t.dangerText },
+    recordBigBtnText: { color: '#ffffff', fontSize: 13, fontWeight: '900' },
+    modalScreen: {
+      flex: 1,
+      backgroundColor: t.bg,
+      paddingTop: Platform.OS === 'android' ? Math.max(24, (StatusBar.currentHeight ?? 28) + 8) : 52,
+    },
+    modalTopBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 14,
+      paddingBottom: 10,
+      borderBottomWidth: 1,
+      borderBottomColor: t.border,
+      gap: 10,
+    },
+    modalBackBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: t.primary,
+      borderRadius: RADII.pill,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+    },
+    modalBackText: { color: '#ffffff', fontSize: 12, fontWeight: '900' },
+    modalTitleWrap: { flex: 1 },
+    modalTitle: { color: t.textPrimary, fontSize: 15, fontWeight: '900' },
+    modalSub: { color: t.textSecondary, fontSize: 11, fontWeight: '600' },
+    scopeBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: t.primary,
+      borderRadius: RADII.pill,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+    },
+    scopeBtnAll: { backgroundColor: t.primary, borderColor: t.primary },
+    scopeBtnText: { color: t.primary, fontSize: 11, fontWeight: '800' },
+    scopeBtnTextAll: { color: '#ffffff' },
+    modalMonitorRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      gap: 12,
+    },
+    miniMonitorFrame: {
+      width: 92,
+      height: 116,
+      borderRadius: RADII.md,
+      backgroundColor: '#000000',
+      overflow: 'hidden',
+      position: 'relative',
+      borderWidth: 1,
+      borderColor: t.border,
+    },
+    miniMonitorVideo: { width: '100%', height: '100%' },
+    miniMonitorPlaceholder: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+    miniMonitorBadge: {
+      position: 'absolute',
+      right: 6,
+      bottom: 6,
+      width: 24,
+      height: 24,
+      borderRadius: 12,
+      backgroundColor: 'rgba(0,0,0,0.65)',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    monitorMetaBox: { flex: 1, gap: 6 },
+    monitorTimer: { color: t.textPrimary, fontSize: 16, fontWeight: '900' },
+    monitorDetail: { color: t.textSecondary, fontSize: 12, fontWeight: '700' },
+    monitorSeekRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 },
+    miniSeekBtn: {
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: t.border,
+      borderRadius: RADII.pill,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+    },
+    miniSeekText: { color: t.textPrimary, fontSize: 11, fontWeight: '800' },
+    miniPlayBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      backgroundColor: t.primary,
+      borderRadius: RADII.pill,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+    },
+    miniPlayText: { color: '#ffffff', fontSize: 11, fontWeight: '800' },
+    laneSmRow: { flexDirection: 'row', gap: 4, marginTop: 2 },
+    smBtn: {
+      width: 20,
+      height: 16,
+      borderRadius: 4,
+      backgroundColor: t.surface,
+      borderWidth: 1,
+      borderColor: t.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    smBtnSolo: { backgroundColor: t.primary, borderColor: t.primary },
+    smBtnMute: { backgroundColor: t.dangerText, borderColor: t.dangerText },
+    smBtnText: { color: t.textMuted, fontSize: 8.5, fontWeight: '900' },
+    smBtnTextActive: { color: '#ffffff' },
+    eqVizBox: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      justifyContent: 'space-around',
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: t.border,
+      borderRadius: RADII.md,
+      paddingVertical: 10,
+      paddingHorizontal: 12,
+      height: 82,
+    },
+    eqBandCol: { alignItems: 'center', gap: 4, flex: 1 },
+    eqBarShell: {
+      width: 14,
+      height: 44,
+      borderRadius: 7,
+      backgroundColor: t.surface,
+      borderWidth: 1,
+      borderColor: t.border,
+      justifyContent: 'flex-end',
+      overflow: 'hidden',
+    },
+    eqBarFill: { width: '100%', backgroundColor: t.primary, borderRadius: 7 },
+    eqFreqLabel: { color: t.textMuted, fontSize: 9, fontWeight: '800' },
+    modalWaveformWrap: { paddingHorizontal: 14, marginBottom: 6 },
+    modalBanner: { marginHorizontal: 14, marginBottom: 6 },
+    modalTabsBar: {
+      flexDirection: 'row',
+      paddingHorizontal: 14,
+      gap: 6,
+      marginBottom: 8,
+      flexWrap: 'wrap',
+    },
+    modalTabPill: {
+      backgroundColor: t.surfaceSubtle,
+      borderRadius: RADII.pill,
+      borderWidth: 1,
+      borderColor: t.border,
+      paddingHorizontal: 11,
+      paddingVertical: 7,
+    },
+    modalTabPillActive: { backgroundColor: t.primary, borderColor: t.primary },
+    modalTabText: { color: t.textSecondary, fontSize: 11, fontWeight: '800' },
+    modalTabTextActive: { color: '#ffffff' },
+    modalScroll: { flex: 1 },
+    modalScrollContent: { paddingHorizontal: 14, paddingBottom: 28 },
+  });
+}

@@ -1,0 +1,432 @@
+package com.cutclipapp
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.MediaMetadataRetriever
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import androidx.core.content.ContextCompat
+import com.facebook.react.bridge.ActivityEventListener
+import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.BaseActivityEventListener
+import com.facebook.react.bridge.Promise
+import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.ReactContextBaseJavaModule
+import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.modules.core.DeviceEventManagerModule
+import java.io.File
+import java.io.FileOutputStream
+
+class CutFitAudioModule(private val reactCtx: ReactApplicationContext) :
+    ReactContextBaseJavaModule(reactCtx) {
+
+  private val pickAudioRequestCode = 9412
+  private var pickPromise: Promise? = null
+
+  private var recorder: MediaRecorder? = null
+  private var recordingFile: File? = null
+  private var recordingStartMs: Long = 0L
+
+  private val playerLock = Any()
+  private var previewPlayer: MediaPlayer? = null
+  private var previewSessionId: Long = 0L
+
+  private val activityListener: ActivityEventListener = object : BaseActivityEventListener() {
+    override fun onActivityResult(
+        activity: Activity,
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?,
+    ) {
+      if (requestCode != pickAudioRequestCode) return
+      val promise = pickPromise
+      pickPromise = null
+      if (promise == null) return
+
+      if (resultCode != Activity.RESULT_OK || data?.data == null) {
+        promise.reject("PICK_CANCELLED", "Audio selection cancelled")
+        return
+      }
+
+      try {
+        val srcUri = data.data!!
+        val displayName = resolveDisplayName(srcUri)
+        val ext = displayName.substringAfterLast('.', "").lowercase().let {
+          if (it in setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "3gp")) it else "m4a"
+        }
+        val destDir = File(reactCtx.cacheDir, "cutfit_audio").apply { mkdirs() }
+        val destFile = File(destDir, "import_${System.currentTimeMillis()}.$ext")
+        reactCtx.contentResolver.openInputStream(srcUri)?.use { input ->
+          FileOutputStream(destFile).use { output ->
+            input.copyTo(output)
+          }
+        } ?: throw IllegalStateException("Unable to read selected audio file")
+
+        val durSec = probeAudioDurationSec(destFile)
+        val map = Arguments.createMap().apply {
+          putString("uri", "file://${destFile.absolutePath}")
+          putString("name", displayName)
+          putDouble("durationSec", durSec)
+        }
+        promise.resolve(map)
+      } catch (e: Exception) {
+        promise.reject("PICK_ERROR", e.message ?: "Failed to import local audio", e)
+      }
+    }
+  }
+
+  init {
+    reactCtx.addActivityEventListener(activityListener)
+  }
+
+  override fun getName(): String = "CutFitAudio"
+
+  private fun resolveDisplayName(uri: Uri): String {
+    var name = "local_audio.m4a"
+    reactCtx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+      if (c.moveToFirst()) {
+        val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        if (idx >= 0) {
+          val fetched = c.getString(idx)
+          if (!fetched.isNullOrBlank()) name = fetched
+        }
+      }
+    }
+    return name
+  }
+
+  private fun probeAudioDurationSec(file: File): Double {
+    val retriever = MediaMetadataRetriever()
+    return try {
+      retriever.setDataSource(file.absolutePath)
+      val msStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+      val ms = msStr?.toLongOrNull() ?: 0L
+      ms / 1000.0
+    } catch (_: Exception) {
+      0.0
+    } finally {
+      try {
+        retriever.release()
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  @ReactMethod
+  fun pickLocalAudio(promise: Promise) {
+    val activity = reactCtx.currentActivity
+    if (activity == null) {
+      promise.reject("NO_ACTIVITY", "No active Android activity")
+      return
+    }
+    if (pickPromise != null) {
+      pickPromise?.reject("PICK_SUPERSEDED", "Replaced by new audio picker")
+      pickPromise = null
+    }
+    pickPromise = promise
+    try {
+      val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+        type = "audio/*"
+        addCategory(Intent.CATEGORY_OPENABLE)
+      }
+      activity.startActivityForResult(
+          Intent.createChooser(intent, "Select Audio Track"),
+          pickAudioRequestCode,
+      )
+    } catch (e: Exception) {
+      pickPromise = null
+      promise.reject("PICK_LAUNCH_FAILED", e.message ?: "Cannot open audio picker", e)
+    }
+  }
+
+  @ReactMethod
+  fun startLiveRecording(promise: Promise) {
+    val perm = ContextCompat.checkSelfPermission(reactCtx, Manifest.permission.RECORD_AUDIO)
+    if (perm != PackageManager.PERMISSION_GRANTED) {
+      promise.reject("PERMISSION_DENIED", "Microphone permission is required")
+      return
+    }
+    stopRecorderInternal()
+    try {
+      val dir = File(reactCtx.cacheDir, "cutfit_voiceovers").apply { mkdirs() }
+      val file = File(dir, "voiceover_${System.currentTimeMillis()}.m4a")
+      val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        MediaRecorder(reactCtx)
+      } else {
+        @Suppress("DEPRECATION")
+        MediaRecorder()
+      }
+      rec.setAudioSource(MediaRecorder.AudioSource.MIC)
+      rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+      rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+      rec.setAudioSamplingRate(44100)
+      rec.setAudioEncodingBitRate(128000)
+      rec.setOutputFile(file.absolutePath)
+      rec.prepare()
+      rec.start()
+      recorder = rec
+      recordingFile = file
+      recordingStartMs = System.currentTimeMillis()
+      val map = Arguments.createMap().apply {
+        putString("uri", "file://${file.absolutePath}")
+        putString("name", file.name)
+      }
+      promise.resolve(map)
+    } catch (e: Exception) {
+      stopRecorderInternal()
+      promise.reject("RECORD_START_FAILED", e.message ?: "Failed to start recording", e)
+    }
+  }
+
+  @ReactMethod
+  fun getRecordingAmplitude(promise: Promise) {
+    val rec = recorder
+    if (rec == null) {
+      promise.resolve(0.0)
+      return
+    }
+    try {
+      val amp = rec.maxAmplitude
+      promise.resolve((amp.toDouble() / 32767.0).coerceIn(0.0, 1.0))
+    } catch (_: Exception) {
+      promise.resolve(0.0)
+    }
+  }
+
+  @ReactMethod
+  fun stopLiveRecording(promise: Promise) {
+    val rec = recorder
+    val file = recordingFile
+    val startedAt = recordingStartMs
+    recorder = null
+    recordingFile = null
+    recordingStartMs = 0L
+
+    if (rec == null || file == null) {
+      promise.reject("NOT_RECORDING", "No active voiceover recording")
+      return
+    }
+
+    try {
+      rec.stop()
+      rec.release()
+      val elapsedSec = ((System.currentTimeMillis() - startedAt) / 1000.0).coerceAtLeast(0.2)
+      val probedSec = probeAudioDurationSec(file)
+      val finalDur = if (probedSec > 0.1) probedSec else elapsedSec
+      val map = Arguments.createMap().apply {
+        putString("uri", "file://${file.absolutePath}")
+        putString("name", file.name)
+        putDouble("durationSec", finalDur)
+      }
+      promise.resolve(map)
+    } catch (e: Exception) {
+      try {
+        rec.release()
+      } catch (_: Exception) {
+      }
+      promise.reject("RECORD_STOP_FAILED", e.message ?: "Failed to save recording", e)
+    }
+  }
+
+  private fun stopRecorderInternal() {
+    recorder?.let { rec ->
+      try {
+        rec.stop()
+      } catch (_: Exception) {
+      }
+      try {
+        rec.release()
+      } catch (_: Exception) {
+      }
+    }
+    recorder = null
+  }
+
+  private fun emitPreviewEnded(uri: String, error: Boolean) {
+    try {
+      val map = Arguments.createMap().apply {
+        putString("uri", uri)
+        putBoolean("error", error)
+      }
+      reactCtx
+          .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+          .emit("CutFitAudioPreviewEnded", map)
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun releasePlayerSafely(player: MediaPlayer?) {
+    if (player == null) return
+    try {
+      if (player.isPlaying) {
+        player.stop()
+      }
+    } catch (_: Exception) {
+    }
+    try {
+      player.reset()
+    } catch (_: Exception) {
+    }
+    try {
+      player.release()
+    } catch (_: Exception) {
+    }
+  }
+
+  @ReactMethod
+  fun addListener(eventName: String) {
+    // Required for NativeEventEmitter / DeviceEventEmitter compatibility
+  }
+
+  @ReactMethod
+  fun removeListeners(count: Int) {
+    // Required for NativeEventEmitter / DeviceEventEmitter compatibility
+  }
+
+  @ReactMethod
+  fun playSoundUri(uri: String, volume: Double, promise: Promise) {
+    var settled = false
+    try {
+      val trimmed = uri.trim()
+      if (trimmed.isEmpty()) {
+        promise.resolve(false)
+        return
+      }
+      val mySession: Long
+      val prev: MediaPlayer?
+      synchronized(playerLock) {
+        previewSessionId += 1L
+        mySession = previewSessionId
+        prev = previewPlayer
+        previewPlayer = null
+      }
+      releasePlayerSafely(prev)
+
+      val clampedVol = volume.toFloat().coerceIn(0.0f, 1.0f)
+      val mp = MediaPlayer().apply {
+        setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build(),
+        )
+        val parsed = Uri.parse(trimmed)
+        if (!parsed.scheme.isNullOrBlank()) {
+          setDataSource(reactCtx, parsed)
+        } else {
+          setDataSource(trimmed)
+        }
+        setVolume(clampedVol, clampedVol)
+        setOnCompletionListener { player ->
+          synchronized(playerLock) {
+            if (previewPlayer === player) {
+              previewPlayer = null
+            }
+          }
+          releasePlayerSafely(player)
+          emitPreviewEnded(trimmed, false)
+        }
+        setOnErrorListener { player, what, extra ->
+          synchronized(playerLock) {
+            if (previewPlayer === player) {
+              previewPlayer = null
+            }
+          }
+          releasePlayerSafely(player)
+          emitPreviewEnded(trimmed, true)
+          if (!settled) {
+            settled = true
+            promise.reject("PLAY_PREVIEW_ERROR", "MediaPlayer error $what/$extra for $trimmed")
+          }
+          true
+        }
+        setOnPreparedListener { player ->
+          val active = synchronized(playerLock) { previewSessionId == mySession }
+          if (!active) {
+            releasePlayerSafely(player)
+            if (!settled) {
+              settled = true
+              promise.resolve(false)
+            }
+            return@setOnPreparedListener
+          }
+          try {
+            player.setVolume(clampedVol, clampedVol)
+            player.start()
+            if (!settled) {
+              settled = true
+              promise.resolve(true)
+            }
+          } catch (e: Exception) {
+            releasePlayerSafely(player)
+            if (!settled) {
+              settled = true
+              promise.reject("PLAY_START_FAILED", e.message ?: "Failed to start audio preview", e)
+            }
+          }
+        }
+        prepareAsync()
+      }
+      synchronized(playerLock) {
+        if (previewSessionId == mySession) {
+          previewPlayer = mp
+        } else {
+          releasePlayerSafely(mp)
+        }
+      }
+    } catch (e: Exception) {
+      if (!settled) {
+        settled = true
+        promise.reject("PLAY_PREVIEW_FAILED", e.message ?: "Could not preview sound", e)
+      }
+    }
+  }
+
+  @ReactMethod
+  fun setPreviewVolume(volume: Double, promise: Promise) {
+    try {
+      val clamped = volume.toFloat().coerceIn(0.0f, 1.0f)
+      synchronized(playerLock) {
+        previewPlayer?.setVolume(clamped, clamped)
+      }
+      promise.resolve(true)
+    } catch (_: Exception) {
+      promise.resolve(false)
+    }
+  }
+
+  @ReactMethod
+  fun stopPreviewSound(promise: Promise) {
+    try {
+      val prev: MediaPlayer?
+      synchronized(playerLock) {
+        previewSessionId += 1L
+        prev = previewPlayer
+        previewPlayer = null
+      }
+      releasePlayerSafely(prev)
+      promise.resolve(true)
+    } catch (_: Exception) {
+      promise.resolve(false)
+    }
+  }
+
+  override fun invalidate() {
+    stopRecorderInternal()
+    val prev: MediaPlayer?
+    synchronized(playerLock) {
+      previewSessionId += 1L
+      prev = previewPlayer
+      previewPlayer = null
+    }
+    releasePlayerSafely(prev)
+    reactCtx.removeActivityEventListener(activityListener)
+    super.invalidate()
+  }
+}

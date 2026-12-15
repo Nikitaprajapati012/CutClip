@@ -41,6 +41,7 @@ export type StudioIconName =
   | 'share'
   | 'save'
   | 'check'
+  | 'doubleCheck'
   | 'close'
   | 'rotateCw'
   | 'rotateCcw'
@@ -296,6 +297,12 @@ export function StudioIcon({ name, size = 18, color = '#f8fafc' }: Props): React
         </>
       )}
       {name === 'check' && <Polyline points="20 6 9 17 4 12" {...strokeProps} />}
+      {name === 'doubleCheck' && (
+        <>
+          <Polyline points="18 6 7 17 2 12" {...strokeProps} />
+          <Polyline points="22 10 13 19 10.5 16.5" {...strokeProps} />
+        </>
+      )}
       {name === 'close' && (
         <>
           <Line x1="18" y1="6" x2="6" y2="18" {...strokeProps} />
