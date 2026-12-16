@@ -207,7 +207,7 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
   const styles = useMemo(() => createAudioStyles(theme), [theme]);
   const canNoiseCancel = hasPlanAccess(planId, 'noise_cancellation');
   const canAudioMaster = hasPlanAccess(planId, 'audio_duck_master');
-  const [audioModalOpen, setAudioModalOpen] = useState(false);
+  const [audioModalOpen, setAudioModalOpen] = useState(() => Boolean(openModalRequest));
 
   function triggerAudioUpgrade(featureKey: PlanFeatureKey, label: string) {
     if (audioModalOpen) {
@@ -215,9 +215,9 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
     }
     onRequestUpgrade?.(featureKey, label);
   }
-  const [modalTab, setModalTab] = useState<AudioScreenTab>('music');
+  const [modalTab, setModalTab] = useState<AudioScreenTab>(() => openModalRequest?.tab ?? 'music');
   const [showModalWaveform, setShowModalWaveform] = useState(true);
-  const lastHandledReqSeqRef = useRef<number>(0);
+  const lastHandledReqSeqRef = useRef<number>(openModalRequest?.seq ?? 0);
 
   useEffect(() => {
     if (openModalRequest && openModalRequest.seq !== lastHandledReqSeqRef.current) {
@@ -2025,7 +2025,7 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
       {/* Dedicated Fullscreen CutFit Audio Studio Modal */}
       <Modal
         visible={audioModalOpen}
-        animationType="slide"
+        animationType="none"
         transparent={false}
         onRequestClose={() => setAudioModalOpen(false)}
       >

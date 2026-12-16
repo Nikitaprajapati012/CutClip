@@ -723,13 +723,13 @@ function buildSceneVisualPrompts(prompt: string, niche: string): [string, string
   const clean = prompt.replace(/\s+/g, ' ').trim() || 'cinematic nature landscape';
   const nicheStyle =
     niche && niche !== 'auto_detect' && niche !== 'mini_vlog'
-      ? `, ${niche.replace(/_/g, ' ')} aesthetic`
+      ? `, ${niche.replace(/_/g, ' ')} style`
       : '';
-  const suffix = `${nicheStyle}, cinematic lighting, ultra detailed, vivid colors, no text, no words, no letters, no watermark`;
+  const suffix = `${nicheStyle}, ultra detailed, vivid, exact subject focus, no text, no words, no letters, no watermark`;
   return [
-    `Wide establishing shot of ${clean}${suffix}`,
-    `Dynamic mid-action close-up of ${clean}${suffix}`,
-    `Dramatic golden-hour finale shot of ${clean}${suffix}`,
+    `${clean}, wide establishing scene${suffix}`,
+    `${clean}, dynamic closer view${suffix}`,
+    `${clean}, atmospheric finale scene${suffix}`,
   ];
 }
 

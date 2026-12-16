@@ -2768,10 +2768,8 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       return;
     }
     if (tool === 'audio') {
-      React.startTransition(() => {
-        setActiveTool('audio');
-        setOpenAudioModalReq({ tab: 'mixer', seq: Date.now() });
-      });
+      setActiveTool('audio');
+      setOpenAudioModalReq({ tab: 'mixer', seq: Date.now() });
       return;
     }
     React.startTransition(() => {
@@ -6717,7 +6715,12 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 ))}
               </ScrollView>
 
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
+              <ScrollView
+                horizontal
+                removeClippedSubviews={Platform.OS === 'android'}
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.thumbStrip}
+              >
                 {VIDEO_FX_OPTIONS.filter(
                   fx => videoFxCat === 'All' || fx.id === 'none' || fx.category === videoFxCat,
                 ).map(fx => {
@@ -6753,14 +6756,21 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                         locked && styles.lockedBtnOpacity,
                       ]}
                     >
-                      <View style={[styles.effectIconHalo, { backgroundColor: `${fx.accent}22`, borderColor: `${fx.accent}66` }]}>
-                        <Text style={styles.effectBadge}>{fx.badge}</Text>
+                      <View style={[styles.visualThumbBox, { borderColor: fx.accent }]}>
+                        {sampleThumbUrl ? (
+                          <Image fadeDuration={0} source={{ uri: sampleThumbUrl }} style={styles.visualThumbImg} />
+                        ) : (
+                          <View style={[StyleSheet.absoluteFill, { backgroundColor: `${fx.accent}33` }]} />
+                        )}
+                        {fx.tint !== 'transparent' && (
+                          <View style={[StyleSheet.absoluteFill, { backgroundColor: fx.tint, opacity: fxIntensity }]} />
+                        )}
+                        <View style={styles.thumbOverlayBadge}>
+                          <Text style={styles.thumbBadgeEmoji}>{fx.badge}</Text>
+                        </View>
                       </View>
                       <Text numberOfLines={1} style={[styles.effectTitle, active && styles.miniPillTextActive]}>
                         {fx.label}{locked ? ' 🔒' : ''}
-                      </Text>
-                      <Text numberOfLines={1} style={styles.effectDesc}>
-                        {locked ? 'CREATOR' : fx.desc}
                       </Text>
                     </Pressable>
                   );

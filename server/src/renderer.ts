@@ -673,6 +673,23 @@ export async function renderBlueprintToMp4(
         vSteps.push(`colorbalance=gs=${(0.08 * fi).toFixed(2)}:bs=${(0.06 * fi).toFixed(2)},eq=contrast=1.10`);
       } else if (vfxMode === 'blur_halo') {
         vSteps.push(`vignette=angle=${(0.58 * fi).toFixed(3)}`);
+      } else if (vfxMode === 'golden_flare') {
+        vSteps.push(`colorbalance=rs=${(0.22 * fi).toFixed(2)}:gs=${(0.1 * fi).toFixed(2)}:bs=${(-0.14 * fi).toFixed(2)},eq=brightness=${(0.05 * fi).toFixed(2)}`);
+      } else if (vfxMode === 'dream_mist') {
+        vSteps.push(`gblur=sigma=${(0.8 * fi).toFixed(2)},eq=brightness=${(0.04 * fi).toFixed(2)}:contrast=${(1.0 - 0.06 * fi).toFixed(2)}`);
+      } else if (vfxMode === 'polaroid_fade') {
+        vSteps.push(`eq=contrast=${(0.94).toFixed(2)}:saturation=${(0.85).toFixed(2)}:brightness=${(0.04 * fi).toFixed(2)}`);
+      } else if (vfxMode === 'camcorder_90s') {
+        vSteps.push(`noise=alls=${Math.max(3, Math.trunc(10 * fi))}:allf=t,colorbalance=bs=${(0.08 * fi).toFixed(2)}`);
+      } else if (vfxMode === 'prism_split') {
+        const shift = Math.max(2, Math.trunc(6 * fi));
+        vSteps.push(`rgbashift=rh=${shift}:gh=${-Math.max(1, Math.trunc(shift / 2))}:bh=-${shift}`);
+      } else if (vfxMode === 'zoom_pulse') {
+        vSteps.push(`eq=contrast=${(1.0 + 0.14 * fi).toFixed(2)}:saturation=${(1.0 + 0.16 * fi).toFixed(2)}`);
+      } else if (vfxMode === 'thermal_heat') {
+        vSteps.push(`colorbalance=rs=${(0.28 * fi).toFixed(2)}:gs=${(-0.08 * fi).toFixed(2)}:bs=${(-0.22 * fi).toFixed(2)},eq=contrast=1.22:saturation=1.45`);
+      } else if (vfxMode === 'vignette_noir') {
+        vSteps.push(`eq=saturation=${(1.0 - 0.65 * fi).toFixed(2)}:contrast=1.18,vignette=angle=${(0.72 * fi).toFixed(3)}`);
       }
 
       if (blueprint.profile.ai_sharpen) {

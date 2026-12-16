@@ -72,6 +72,20 @@ const CURATED_OSS_VECTORS: OpenSourceVectorSticker[] = [
   { id: 'solar:star-shine-bold-duotone', title: 'Star Shine', pack: 'Solar (CC BY)', svgUrl: 'https://api.iconify.design/solar/star-shine-bold-duotone.svg?color=%23facc15', accentHex: '#facc15' },
   { id: 'solar:videocamera-record-bold-duotone', title: 'Rec Cam', pack: 'Solar (CC BY)', svgUrl: 'https://api.iconify.design/solar/videocamera-record-bold-duotone.svg?color=%23ef4444', accentHex: '#ef4444' },
   { id: 'solar:verified-check-bold-duotone', title: 'Verified', pack: 'Solar (CC BY)', svgUrl: 'https://api.iconify.design/solar/verified-check-bold-duotone.svg?color=%2334d399', accentHex: '#34d399' },
+  { id: 'fluent-emoji-flat:gem-stone', title: 'Gem', pack: 'Fluent Emoji (MIT)', svgUrl: 'https://api.iconify.design/fluent-emoji-flat/gem-stone.svg', accentHex: '#38bdf8' },
+  { id: 'fluent-emoji-flat:direct-hit', title: 'Target', pack: 'Fluent Emoji (MIT)', svgUrl: 'https://api.iconify.design/fluent-emoji-flat/direct-hit.svg', accentHex: '#f43f5e' },
+  { id: 'fluent-emoji-flat:trophy', title: 'Trophy', pack: 'Fluent Emoji (MIT)', svgUrl: 'https://api.iconify.design/fluent-emoji-flat/trophy.svg', accentHex: '#facc15' },
+  { id: 'fluent-emoji-flat:studio-microphone', title: 'Mic', pack: 'Fluent Emoji (MIT)', svgUrl: 'https://api.iconify.design/fluent-emoji-flat/studio-microphone.svg', accentHex: '#94a3b8' },
+  { id: 'fluent-emoji-flat:hundred-points', title: '100', pack: 'Fluent Emoji (MIT)', svgUrl: 'https://api.iconify.design/fluent-emoji-flat/hundred-points.svg', accentHex: '#ef4444' },
+  { id: 'fluent-emoji-flat:collision', title: 'Boom', pack: 'Fluent Emoji (MIT)', svgUrl: 'https://api.iconify.design/fluent-emoji-flat/collision.svg', accentHex: '#fb923c' },
+  { id: 'fluent-emoji-flat:rainbow', title: 'Rainbow', pack: 'Fluent Emoji (MIT)', svgUrl: 'https://api.iconify.design/fluent-emoji-flat/rainbow.svg', accentHex: '#f472b6' },
+  { id: 'fluent-emoji-flat:film-frames', title: 'Film', pack: 'Fluent Emoji (MIT)', svgUrl: 'https://api.iconify.design/fluent-emoji-flat/film-frames.svg', accentHex: '#cbd5e1' },
+  { id: 'fluent-emoji-flat:bell', title: 'Bell', pack: 'Fluent Emoji (MIT)', svgUrl: 'https://api.iconify.design/fluent-emoji-flat/bell.svg', accentHex: '#fbbf24' },
+  { id: 'fluent-emoji-flat:headphone', title: 'Headphones', pack: 'Fluent Emoji (MIT)', svgUrl: 'https://api.iconify.design/fluent-emoji-flat/headphone.svg', accentHex: '#60a5fa' },
+  { id: 'fluent-emoji-flat:magic-wand', title: 'Magic', pack: 'Fluent Emoji (MIT)', svgUrl: 'https://api.iconify.design/fluent-emoji-flat/magic-wand.svg', accentHex: '#c084fc' },
+  { id: 'fluent-emoji-flat:butterfly', title: 'Butterfly', pack: 'Fluent Emoji (MIT)', svgUrl: 'https://api.iconify.design/fluent-emoji-flat/butterfly.svg', accentHex: '#38bdf8' },
+  { id: 'solar:fire-bold-duotone', title: 'Flame', pack: 'Solar (CC BY)', svgUrl: 'https://api.iconify.design/solar/fire-bold-duotone.svg?color=%23fb923c', accentHex: '#fb923c' },
+  { id: 'solar:music-note-2-bold-duotone', title: 'Beat Note', pack: 'Solar (CC BY)', svgUrl: 'https://api.iconify.design/solar/music-note-2-bold-duotone.svg?color=%23a78bfa', accentHex: '#a78bfa' },
 ];
 
 interface Props {
@@ -210,13 +224,10 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
             <Text style={styles.doneBtnText}>Done</Text>
           </Pressable>
           <View style={styles.flexOne}>
-            <Text numberOfLines={1} style={styles.title}>Stickers &amp; Vector FX</Text>
-            <Text numberOfLines={1} style={styles.sub}>
-              Creator Badges · Open-Source Vectors · @ {currentTime.toFixed(1)}s
-            </Text>
+            <Text numberOfLines={1} style={styles.title}>Stickers</Text>
           </View>
           <View style={styles.countBadge}>
-            <Text style={styles.countBadgeText}>{stickers.length} Active</Text>
+            <Text style={styles.countBadgeText}>{stickers.length}</Text>
           </View>
         </View>
 
