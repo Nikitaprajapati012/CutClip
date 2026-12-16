@@ -116,6 +116,7 @@ export interface StickerOverlay {
   label: string;
   variant?: 'cta' | 'badge' | 'neon' | 'comic' | 'emoji' | 'gif';
   sub_variant?: string;
+  svg_url?: string;
   bg_hex?: string;
   accent_hex?: string;
   opacity?: number;
@@ -298,6 +299,8 @@ export interface CompositionBlueprint {
       solo?: boolean;
       noise_reduction_strength?: number;
       de_reverb?: boolean;
+      voice_enhance_enabled?: boolean;
+      voice_enhance_mode?: 'studio_crisp' | 'podcast_warm' | 'de_noise' | 'broadcast';
     };
     bg_music: {
       track_id?: string;

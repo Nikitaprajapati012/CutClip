@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
 import Fastify, { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
 import { ensureMusicPreviewWav, ensureSfxPreviewWav } from './audioSynth.js';
 import {
   buildBlueprint,
@@ -230,8 +231,28 @@ export function createApp(options?: { dataDir?: string }): FastifyInstance {
     bodyLimit: 16 * 1024 * 1024 * 1024, // Support large multi-clip raw 4K project uploads
   });
 
+  const projectLocks = new Map<string, Promise<void>>();
+  async function withProjectLock<T>(projectId: string, fn: () => Promise<T> | T): Promise<T> {
+    const prev = projectLocks.get(projectId) ?? Promise.resolve();
+    let release!: () => void;
+    const next = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    projectLocks.set(projectId, prev.then(() => next));
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (projectLocks.get(projectId) === next) {
+        projectLocks.delete(projectId);
+      }
+    }
+  }
+
   let isClosing = false;
   const activeBgTasks = new Set<Promise<void>>();
+  let proxyQueueChain: Promise<void> = Promise.resolve();
   const scheduleBgTask = (fn: () => Promise<void>) => {
     if (isClosing) return;
     setImmediate(() => {
@@ -242,6 +263,26 @@ export function createApp(options?: { dataDir?: string }): FastifyInstance {
           activeBgTasks.delete(p);
         });
       activeBgTasks.add(p);
+    });
+  };
+  const scheduleSerializedProxyTask = (fn: () => Promise<void>) => {
+    if (isClosing) return;
+    const queued = proxyQueueChain.then(
+      () =>
+        new Promise<void>(resolve => {
+          setTimeout(() => {
+            if (isClosing) {
+              resolve();
+              return;
+            }
+            Promise.resolve(fn()).catch(() => {}).finally(resolve);
+          }, 600);
+        }),
+    );
+    proxyQueueChain = queued;
+    activeBgTasks.add(queued);
+    queued.finally(() => {
+      activeBgTasks.delete(queued);
     });
   };
   app.addHook('onClose', async () => {
@@ -278,6 +319,17 @@ export function createApp(options?: { dataDir?: string }): FastifyInstance {
     },
   });
 
+  // Allow fast zero-overhead binary stream uploads alongside multipart/form-data
+  const passthroughBinaryStream = (
+    _req: FastifyRequest,
+    payload: NodeJS.ReadableStream,
+    done: (err: Error | null, body?: unknown) => void,
+  ) => {
+    done(null, payload);
+  };
+  app.addContentTypeParser('application/octet-stream', passthroughBinaryStream);
+  app.addContentTypeParser(/^video\/.*/, passthroughBinaryStream);
+
   async function runAnalysis(params: {
     project: CutClipProject;
     isDemo?: boolean;
@@ -285,6 +337,7 @@ export function createApp(options?: { dataDir?: string }): FastifyInstance {
     aspectOverride?: string | null;
     autoHook?: boolean;
     autoCaptions?: boolean;
+    syncAudioAnalysis?: boolean;
   }): Promise<CompositionBlueprint> {
     const {
       project,
@@ -293,6 +346,7 @@ export function createApp(options?: { dataDir?: string }): FastifyInstance {
       aspectOverride = null,
       autoHook = true,
       autoCaptions = true,
+      syncAudioAnalysis = isDemo || presetWords !== null,
     } = params;
 
     if (!project.raw_clips.length) {
@@ -333,7 +387,7 @@ export function createApp(options?: { dataDir?: string }): FastifyInstance {
       silences = [];
       words = presetWords;
       backendUsed = 'ai-prompt-storyboard';
-    } else if (clipMeta.has_audio) {
+    } else if (syncAudioAnalysis && clipMeta.has_audio) {
       try {
         await extractAudioWav(rawPath, wavPath, ffmpegBin);
         clip.audio_wav_uri = wavPath;
@@ -446,15 +500,33 @@ export function createApp(options?: { dataDir?: string }): FastifyInstance {
     project.updated_at = new Date().toISOString();
     store.saveProject(project);
 
-    // Background proxy optimization for large (>1280px) or non-MP4 clips
+    // Background audio extraction + proxy optimization for large (>1280px) or non-MP4 clips
+    const needsBgAudio = !syncAudioAnalysis && presetWords === null && !isDemo && clipMeta.has_audio;
     const clipsNeedingProxy = project.raw_clips.filter(
       c =>
         Math.max(c.width, c.height) > 1280 ||
         path.extname(c.uri).toLowerCase() !== '.mp4',
     );
-    if (clipsNeedingProxy.length > 0 && presetWords === null) {
+    if ((needsBgAudio || clipsNeedingProxy.length > 0) && presetWords === null) {
       const targetProjectId = project.project_id;
       scheduleBgTask(async () => {
+        if (needsBgAudio && !isClosing && fs.existsSync(rawPath)) {
+          try {
+            await extractAudioWav(rawPath, wavPath, ffmpegBin);
+            await detectSilencesFfmpeg(wavPath, ffmpegBin, -35.0, 0.35);
+            await withProjectLock(targetProjectId, () => {
+              const latestProj = store.getProject(targetProjectId);
+              if (!latestProj || isClosing) return;
+              const first = latestProj.raw_clips[0];
+              if (first) {
+                first.audio_wav_uri = wavPath;
+                store.saveProject(latestProj);
+              }
+            });
+          } catch {
+            // Non-fatal background audio extraction
+          }
+        }
         for (const c of clipsNeedingProxy) {
           if (isClosing || !fs.existsSync(c.uri)) return;
           const finalProxy = path.join(pdir, `${c.clip_id}_proxy.mp4`);
@@ -468,13 +540,15 @@ export function createApp(options?: { dataDir?: string }): FastifyInstance {
               return;
             }
           }
-          const latest = store.getProject(targetProjectId);
-          if (!latest || isClosing) return;
-          const match = latest.raw_clips.find(rc => rc.clip_id === c.clip_id);
-          if (match) {
-            match.proxy_uri = finalProxy;
-            store.saveProject(latest);
-          }
+          await withProjectLock(targetProjectId, () => {
+            const latest = store.getProject(targetProjectId);
+            if (!latest || isClosing) return;
+            const match = latest.raw_clips.find(rc => rc.clip_id === c.clip_id);
+            if (match) {
+              match.proxy_uri = finalProxy;
+              store.saveProject(latest);
+            }
+          });
         }
       });
     }
@@ -589,6 +663,286 @@ export function createApp(options?: { dataDir?: string }): FastifyInstance {
       active_plan: saved,
       entitlements: PLAN_ENTITLEMENTS[saved],
     };
+  });
+
+  const CustomTemplateSlotSchema = z.object({
+    label: z.string().min(1).max(60),
+    sec: z.number().min(0.4).max(30),
+    speed: z.number().min(0.25).max(4.0),
+    transition: z.string().min(1).max(40),
+    animationIn: z.string().optional(),
+    zoomScale: z.number().min(0.8).max(2.0).optional(),
+    sfxCue: z.string().optional(),
+  });
+
+  const CustomTemplateSchema = z.object({
+    id: z.string().min(2).max(80).optional(),
+    title: z.string().min(2).max(80),
+    emoji: z.string().max(16).default('⭐'),
+    requiredPlan: z.enum(['free', 'creator', 'pro_studio']).default('free'),
+    visualArchetype: z
+      .enum([
+        'festive_bokeh',
+        'midnight_neon',
+        'editorial_magazine',
+        'split_glowup',
+        'film_polaroid',
+        'velocity_rush',
+      ])
+      .default('velocity_rush'),
+    lottiePresetId: z.string().max(50).optional(),
+    styleBadge: z.string().max(40).default('CUSTOM REEL'),
+    typographyStyle: z.string().max(40).default('BOLD KINETIC'),
+    cutPacing: z.string().max(60).optional(),
+    contextPillText: z.string().max(80).optional(),
+    backdropHex: z.tuple([z.string(), z.string()]).default(['#111827', '#1e1b4b']),
+    category: z.string().default('My Templates'),
+    contentCategory: ContentCategorySchema.default('mini_vlog'),
+    aspect: z.enum(['9:16', '4:5', '16:9', '1:1', '4:3', '2.35:1']).default('9:16'),
+    bpm: z.number().min(50).max(220).default(120),
+    songId: z.string().default('trap_hype_02'),
+    songTitle: z.string().default('Creator Bounce'),
+    songGenre: z.string().default('Hip-Hop Trap'),
+    filterId: z.string().default('golden_hour.cube'),
+    filterLabel: z.string().default('Golden Hour'),
+    videoFx: z.string().default('sparkle_bokeh'),
+    captionStyle: z.string().default('hormozi_punch'),
+    visualizer: z.enum(['bars', 'none']).default('bars'),
+    hookText: z.string().min(1).max(90),
+    subOverlayText: z.string().max(90).optional(),
+    ctaOverlayText: z.string().max(90).optional(),
+    subtitle: z.string().max(160).default('Creator-built custom Studio Reel recipe'),
+    accent: z.string().default('#38bdf8'),
+    prompt: z.string().max(300).optional(),
+    fontPreset: z.enum(['bold_sans', 'serif', 'neon', 'minimal']).default('bold_sans'),
+    slots: z.array(CustomTemplateSlotSchema).min(1).max(8),
+  });
+
+  app.get('/api/templates/catalog', async () => {
+    let iconifyTags: string[] = [];
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 1800);
+      const resp = await fetch(
+        'https://api.iconify.design/search?query=sparkles&limit=6',
+        { signal: ctrl.signal },
+      );
+      clearTimeout(t);
+      if (resp.ok) {
+        const json = (await resp.json()) as { icons?: string[] };
+        iconifyTags = Array.isArray(json.icons) ? json.icons.slice(0, 6) : [];
+      }
+    } catch {
+      // Offline / sandboxed test environments gracefully use curated MIT feed
+    }
+
+    const communityFeed = [
+      {
+        id: 'oss_ugc_problem_hook',
+        title: 'UGC Brand Hook & Proof',
+        emoji: '🛍️',
+        requiredPlan: 'free',
+        visualArchetype: 'split_glowup',
+        lottiePresetId: 'lottie_sparkle_burst',
+        trendRankLabel: 'CREATOR ECONOMY',
+        contextPillText: 'UGC AD // 3-SEC HOOK',
+        styleBadge: 'OPEN SOURCE',
+        typographyStyle: 'PRO CAPS',
+        cutPacing: '2.5s Hook -> 1.25x Demo -> Proof',
+        gradeSwatches: ['#0f172a', '#2563eb', '#38bdf8'],
+        fontPreset: 'bold_sans',
+        useGuide: 'Drop 1-3 product or talking-head clips — built for high-converting brand Reels & Shorts.',
+        featured: true,
+        trending: true,
+        sourceType: 'opensource_feed',
+        sourceLicense: 'MIT / Apache-2.0 Lottie',
+        backdropHex: ['#0b132b', '#1e293b'],
+        category: 'Product & Ad',
+        contentCategory: 'corporate_explainer',
+        clipCount: 3,
+        durationSec: 10,
+        aspect: '9:16',
+        bpm: 120,
+        songId: 'disco_funk_15',
+        songTitle: 'Golden Disco',
+        songGenre: 'Nu-Disco Funk',
+        filterId: 'ultra_hdr_clean.cube',
+        filterLabel: 'Studio HDR',
+        videoFx: 'sunbeam',
+        captionStyle: 'hormozi_punch',
+        visualizer: 'bars',
+        hookText: 'STOP BUYING THE WRONG ONE',
+        subOverlayText: 'Real test · Side-by-side results',
+        ctaOverlayText: 'SAVE BEFORE YOU SHOP 🔖',
+        stickerBadge: {
+          emoji: '★',
+          label: '★ RATED 9.8/10',
+          subStyle: 'glass',
+          bgHex: '#0f172a',
+          accentHex: '#38bdf8',
+        },
+        subtitle: 'Open-source MIT UGC script template: 2.5s scroll-stopper hook + fast demo + CTA',
+        accent: '#38bdf8',
+        prompt: 'High-converting UGC product review Reel opening on problem hook into crisp demo and honest verdict.',
+        slots: [
+          { label: '3s Pain Hook', sec: 2.5, speed: 1.0, transition: 'hard_cut', animationIn: 'zoom_pop', zoomScale: 1.1, sfxCue: 'pop' },
+          { label: 'Fast Demo', sec: 4.5, speed: 1.25, transition: 'whip_pan', animationIn: 'slide_left', zoomScale: 1.14, sfxCue: 'whoosh' },
+          { label: 'Result CTA', sec: 3.0, speed: 1.0, transition: 'zoom_in_pop', animationIn: 'fade_in', zoomScale: 1.05 },
+        ],
+      },
+      {
+        id: 'oss_faceless_loop',
+        title: 'Faceless Seamless Loop',
+        emoji: '♾️',
+        requiredPlan: 'free',
+        visualArchetype: 'film_polaroid',
+        lottiePresetId: 'lottie_pulse_ring',
+        trendRankLabel: '2027 LOOP TREND',
+        contextPillText: 'SEAMLESS LOOP · QUOTE',
+        styleBadge: 'OPEN SOURCE',
+        typographyStyle: 'EDITORIAL SERIF',
+        cutPacing: '0.85x Atmospheric Loop',
+        gradeSwatches: ['#18181b', '#78350f', '#fde68a'],
+        fontPreset: 'serif',
+        useGuide: 'Pick any 1-2 moody city, coffee, or desk B-roll clips for a viral seamless loop.',
+        featured: true,
+        trending: true,
+        sourceType: 'opensource_feed',
+        sourceLicense: 'MIT / Apache-2.0 Lottie',
+        backdropHex: ['#181512', '#292524'],
+        category: 'Aesthetic',
+        contentCategory: 'mini_vlog',
+        clipCount: 2,
+        durationSec: 9,
+        aspect: '9:16',
+        bpm: 84,
+        songId: 'lofi_rain_06',
+        songTitle: 'Rainy Studio',
+        songGenre: 'Chillhop',
+        filterId: 'editorial_clean.cube',
+        filterLabel: 'Film Matte',
+        videoFx: 'cinema_grain',
+        captionStyle: 'aesthetic_minimal',
+        visualizer: 'bars',
+        hookText: 'READ THIS BEFORE 2027 ✨',
+        subOverlayText: 'Quiet consistency beats loud sprints',
+        ctaOverlayText: 'WATCH AGAIN TO CATCH IT ♾️',
+        stickerBadge: {
+          emoji: '♫',
+          label: '♫ Rainy Studio · Lo-Fi',
+          subStyle: 'ig_music',
+          bgHex: '#18181b',
+          accentHex: '#fde68a',
+        },
+        subtitle: 'Viral faceless Reel loop: B-roll grain + centered serif wisdom + auto-replay hook',
+        accent: '#fde68a',
+        prompt: 'Seamless faceless motivational Reel with film matte aesthetic, serif headline, and chillhop groove.',
+        slots: [
+          { label: 'Moody Opener', sec: 4.5, speed: 0.85, transition: 'crossfade_100ms', animationIn: 'fade_in', zoomScale: 1.08 },
+          { label: 'Loop Connect', sec: 4.5, speed: 0.9, transition: 'crossfade_100ms', animationIn: 'ken_burns', zoomScale: 1.14, sfxCue: 'whoosh' },
+        ],
+      },
+      {
+        id: 'oss_podcast_split_hook',
+        title: 'Podcast Retention Punch',
+        emoji: '🎙️',
+        requiredPlan: 'free',
+        visualArchetype: 'midnight_neon',
+        lottiePresetId: 'lottie_eq_wave',
+        trendRankLabel: 'CREATOR CLIPS',
+        contextPillText: '🎙️ PODCAST CLIP · -14 LUFS',
+        styleBadge: 'OPEN SOURCE',
+        typographyStyle: 'PRO CAPS',
+        cutPacing: 'Zoom-In Every 3s',
+        gradeSwatches: ['#090d16', '#4f46e5', '#a5b4fc'],
+        fontPreset: 'bold_sans',
+        useGuide: 'Drop any talking video — adds dynamic camera punch-ins + bold retention captions.',
+        featured: true,
+        trending: true,
+        sourceType: 'opensource_feed',
+        sourceLicense: 'MIT / Apache-2.0 Lottie',
+        backdropHex: ['#090d16', '#1e1b4b'],
+        category: 'Tutorial',
+        contentCategory: 'corporate_explainer',
+        clipCount: 3,
+        durationSec: 12,
+        aspect: '9:16',
+        bpm: 96,
+        songId: 'lofi_tokyo_09',
+        songTitle: 'Shibuya Drift',
+        songGenre: 'Jazzhop',
+        filterId: 'cutclip_crystal_rec709.cube',
+        filterLabel: 'Studio Crisp',
+        videoFx: 'none',
+        captionStyle: 'high_contrast_fb',
+        visualizer: 'bars',
+        hookText: 'MOST CREATORS MISS THIS RULE',
+        subOverlayText: 'Dynamic 1.18x punch zoom · Vocal clear',
+        ctaOverlayText: 'FOLLOW FOR PART 2 🎙️',
+        stickerBadge: {
+          emoji: '@',
+          label: '@PODCAST.CLIPS',
+          subStyle: 'ig_mention',
+          bgHex: '#0f172a',
+          accentHex: '#a5b4fc',
+        },
+        subtitle: 'Multi-punch zoom cuts every 3-4s engineered for Shorts, Reels & LinkedIn retention',
+        accent: '#a5b4fc',
+        prompt: 'High-retention talking-head podcast clip with alternating punch zooms and bold highlighted captions.',
+        slots: [
+          { label: 'Hook Statement', sec: 3.5, speed: 1.0, transition: 'hard_cut', animationIn: 'fade_in', zoomScale: 1.04 },
+          { label: 'Tight Punch', sec: 4.5, speed: 1.0, transition: 'zoom_in_pop', animationIn: 'zoom_pop', zoomScale: 1.2, sfxCue: 'pop' },
+          { label: 'Takeaway', sec: 4.0, speed: 1.0, transition: 'hard_cut', animationIn: 'ken_burns', zoomScale: 1.08 },
+        ],
+      },
+    ];
+
+    return {
+      source: 'cutfit-opensource-catalog',
+      library: 'lottie-react-native (Apache-2.0) + Iconify MIT',
+      synced_at: new Date().toISOString(),
+      iconify_badges: iconifyTags,
+      community_templates: communityFeed,
+      custom_templates: store.listCustomTemplates(),
+    };
+  });
+
+  app.post('/api/templates/custom', async (req, reply) => {
+    const parsed = CustomTemplateSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(422).send({ detail: parsed.error.message });
+    }
+    const payload = parsed.data;
+    const totalSec = Number(
+      payload.slots.reduce((acc, s) => acc + s.sec, 0).toFixed(1),
+    );
+    const tplId =
+      payload.id ||
+      `custom_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const record: Record<string, unknown> = {
+      ...payload,
+      id: tplId,
+      category: 'My Templates',
+      clipCount: payload.slots.length,
+      durationSec: Math.max(2, Math.round(totalSec)),
+      isCustom: true,
+      sourceType: 'user_custom',
+      createdAt: new Date().toISOString(),
+      prompt:
+        payload.prompt ||
+        `Custom creator template "${payload.title}" with ${payload.slots.length} beat slots.`,
+    };
+    const saved = store.saveCustomTemplate(record);
+    return reply.code(201).send({ template: saved });
+  });
+
+  app.delete('/api/templates/custom/:templateId', async (req, reply) => {
+    const { templateId } = req.params as { templateId: string };
+    const deleted = store.deleteCustomTemplate(templateId);
+    if (!deleted) {
+      return reply.code(404).send({ detail: 'Custom template not found' });
+    }
+    return { status: 'deleted', template_id: templateId };
   });
 
   app.get('/api/projects', async () => {
@@ -811,6 +1165,277 @@ export function createApp(options?: { dataDir?: string }): FastifyInstance {
     };
   });
 
+  app.post('/api/projects/init', async (req, reply) => {
+    const body = (req.body ?? {}) as {
+      title?: string;
+      category?: string;
+      quality_preset?: string;
+      target_platforms?: string[];
+      auto_hook?: boolean;
+      auto_captions?: boolean;
+      clips?: Array<{
+        filename?: string;
+        duration_sec?: number;
+        width?: number;
+        height?: number;
+        fps?: number;
+      }>;
+    };
+    const clipsInput = Array.isArray(body.clips) ? body.clips : [];
+    if (!clipsInput.length) {
+      return reply.code(422).send({ detail: 'At least one clip descriptor is required.' });
+    }
+
+    const projectId = crypto.randomUUID();
+    const title = String(body.title || 'Untitled CutClip Project').slice(0, 200);
+    const category = ContentCategorySchema.catch('auto_detect').parse(body.category);
+    const qualityPreset = QualityPresetSchema.catch('1080p_60fps').parse(body.quality_preset);
+    const parsedPlatforms = (body.target_platforms ?? [])
+      .map(p => TargetPlatformSchema.safeParse(p))
+      .filter((r): r is { success: true; data: TargetPlatform } => r.success)
+      .map(r => r.data);
+    const targetPlatforms: TargetPlatform[] = parsedPlatforms.length
+      ? parsedPlatforms
+      : ['youtube_shorts', 'instagram_reels', 'facebook_reels'];
+    const autoHook = body.auto_hook !== false;
+    const autoCaptions = body.auto_captions !== false;
+
+    const rawClips: RawClipAsset[] = clipsInput.map((c, idx) => {
+      const clipId = `clip_${String(idx + 1).padStart(3, '0')}`;
+      let rawName = path.basename(c.filename || `clip_${idx + 1}.mp4`);
+      const ext = path.extname(rawName).toLowerCase();
+      if (!ext || ext === '.null') {
+        rawName = `${path.basename(rawName, ext) || `clip_${idx + 1}`}.mp4`;
+      }
+      const dur = c.duration_sec && c.duration_sec > 0 ? Number(c.duration_sec) : 6.0;
+      return {
+        clip_id: clipId,
+        filename: `${String(idx + 1).padStart(3, '0')}_${rawName}`,
+        uri: '',
+        proxy_uri: '',
+        duration_sec: Math.round(dur * 1000) / 1000,
+        width: c.width && c.width > 0 ? Math.trunc(c.width) : 1080,
+        height: c.height && c.height > 0 ? Math.trunc(c.height) : 1920,
+        fps: c.fps && c.fps > 0 ? Number(c.fps) : 30.0,
+      };
+    });
+
+    const project: CutClipProject = {
+      project_id: projectId,
+      user_id: '00000000-0000-0000-0000-000000000001',
+      title,
+      category,
+      status: 'uploading',
+      edit_mode: 'hybrid_auto',
+      quality_preset: qualityPreset,
+      voice_settings: {
+        preserve_original_voice: true,
+        noise_reduction_strength: 0.75,
+        de_reverb: true,
+        target_lufs: -14.0,
+        voiceover_language: 'en',
+      },
+      target_platforms: targetPlatforms,
+      raw_clips: rawClips,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+
+    const aspect = category === 'long_form' ? '16:9' : '9:16';
+    const blueprint = buildBlueprint({
+      projectId,
+      clip: rawClips[0],
+      silences: [],
+      words: [],
+      faceTracks: [{ t: 0.0, x: 0.5, y: 0.35 }],
+      whisperBackend: 'pending-upload',
+      requestedCategory: category,
+      qualityPreset,
+      aspectRatio: aspect,
+      version: 1,
+      autoHook,
+      autoCaptions,
+    });
+
+    let tlCursor = Number(blueprint.analysis_metadata.edited_duration_sec ?? 0.0);
+    for (let i = 1; i < rawClips.length; i += 1) {
+      const extraClip = rawClips[i];
+      const dur = Math.max(0.2, extraClip.duration_sec);
+      blueprint.timeline_segments.push({
+        segment_id: `seg_clip_${String(i + 1).padStart(3, '0')}`,
+        clip_id: extraClip.clip_id,
+        is_hook: false,
+        source_start_sec: 0.0,
+        source_end_sec: dur,
+        timeline_start_sec: Math.round(tlCursor * 1000) / 1000,
+        timeline_end_sec: Math.round((tlCursor + dur) * 1000) / 1000,
+        speed: 1.0,
+        rotation_deg: 0,
+        fine_rotate_deg: 0.0,
+        flip_h: false,
+        flip_v: false,
+        reversed: false,
+        crop_mode: 'fill',
+        animation_in: 'none',
+        volume: 1.0,
+        clip_filter: null,
+        clip_video_fx: null,
+        mask_shape: 'none',
+        mask_scale: 1.0,
+        mask_invert: false,
+        mask_feather: 0.0,
+        mask_x_pct: 50.0,
+        mask_y_pct: 50.0,
+        mask_rotation_deg: 0.0,
+        opacity: 1.0,
+        fade_in_sec: 0.0,
+        fade_out_sec: 0.0,
+        crop_focal_point: { x: 0.5, y: 0.35 },
+        zoom_keyframes: [{ at_sec: 0.0, scale: 1.15, easing: 'punch' }],
+        transition_in: 'crossfade_100ms',
+        sfx_cue: null,
+        b_roll_overlay: null,
+        excluded_by_user: false,
+      });
+      tlCursor = Math.round((tlCursor + dur) * 1000) / 1000;
+    }
+
+    blueprint.analysis_metadata.edited_duration_sec = Math.round(tlCursor * 1000) / 1000;
+    project.detected_category = blueprint.profile.category;
+    project.active_blueprint_id = blueprint.blueprint_id;
+    store.saveProject(project);
+    store.saveBlueprint(blueprint);
+
+    return { project, blueprint };
+  });
+
+  app.post('/api/projects/:projectId/clips/:clipId', async (req, reply) => {
+    const { projectId, clipId } = req.params as { projectId: string; clipId: string };
+    const existingProject = store.getProject(projectId);
+    if (!existingProject) {
+      return reply.code(404).send({ detail: 'Project not found.' });
+    }
+    const targetClipDef = existingProject.raw_clips.find(c => c.clip_id === clipId);
+    if (!targetClipDef) {
+      return reply.code(404).send({ detail: 'Clip slot not found in project.' });
+    }
+
+    const safeName = path.basename(targetClipDef.filename || `${clipId}.mp4`);
+    const rawPath = path.join(store.rawDir(projectId), safeName);
+    let received = false;
+
+    if (typeof req.isMultipart === 'function' && req.isMultipart()) {
+      const parts = req.parts();
+      for await (const part of parts) {
+        if (part.type === 'file') {
+          await pipeline(
+            part.file,
+            fs.createWriteStream(rawPath, { highWaterMark: 4 * 1024 * 1024 }),
+          );
+          received = true;
+        }
+      }
+    } else {
+      const bodyStream =
+        (req.body as NodeJS.ReadableStream | undefined) ?? req.raw;
+      if (bodyStream && typeof (bodyStream as NodeJS.ReadableStream).pipe === 'function') {
+        await pipeline(
+          bodyStream,
+          fs.createWriteStream(rawPath, { highWaterMark: 4 * 1024 * 1024 }),
+        );
+        received = true;
+      }
+    }
+
+    if (!received || !fs.existsSync(rawPath) || fs.statSync(rawPath).size === 0) {
+      return reply.code(422).send({ detail: 'Video clip file is required.' });
+    }
+
+    const { ffmpegBin, ffprobeBin } = resolveFfmpegBinaries();
+    const meta = await probeVideo(rawPath, ffmpegBin, ffprobeBin);
+
+    const updatedResult = await withProjectLock(projectId, () => {
+      const proj = store.getProject(projectId);
+      const bp = store.getActiveBlueprint(projectId);
+      if (!proj) return null;
+
+      const clip = proj.raw_clips.find(c => c.clip_id === clipId);
+      if (!clip) return null;
+
+      clip.uri = rawPath;
+      clip.proxy_uri = rawPath;
+      clip.duration_sec = meta.duration_sec;
+      clip.width = meta.width;
+      clip.height = meta.height;
+      clip.fps = meta.fps;
+
+      if (bp) {
+        const segsForClip = bp.timeline_segments.filter(s => s.clip_id === clipId && !s.is_hook);
+        if (segsForClip.length === 1 && segsForClip[0].source_start_sec === 0) {
+          segsForClip[0].source_end_sec = Math.max(0.2, meta.duration_sec);
+        }
+        const hookSeg = bp.timeline_segments.find(s => s.clip_id === clipId && s.is_hook);
+        if (hookSeg && hookSeg.source_end_sec > meta.duration_sec) {
+          hookSeg.source_end_sec = Math.max(0.2, Math.min(3.0, meta.duration_sec));
+        }
+        const recalc = recalculateTimelineFromWords(bp);
+        store.saveBlueprint(recalc);
+      }
+
+      const allUploaded = proj.raw_clips.every(c => Boolean(c.uri));
+      if (allUploaded) {
+        proj.status = 'ready_for_review';
+      }
+      proj.updated_at = new Date().toISOString();
+      store.saveProject(proj);
+
+      return {
+        clip,
+        project_status: proj.status,
+        blueprint: store.getActiveBlueprint(projectId),
+        allUploaded,
+      };
+    });
+
+    if (!updatedResult) {
+      return reply.code(404).send({ detail: 'Project or clip not found.' });
+    }
+
+    // Serialized low-priority proxy generation only for >1080p/4K or non-MP4 clips
+    if (Math.max(meta.width, meta.height) > 1920 || path.extname(rawPath).toLowerCase() !== '.mp4') {
+      const pdir = store.projectDir(projectId);
+      scheduleSerializedProxyTask(async () => {
+        if (isClosing || !fs.existsSync(rawPath)) return;
+        const finalProxy = path.join(pdir, `${clipId}_proxy.mp4`);
+        const tmpProxy = path.join(pdir, `${clipId}_proxy.tmp.mp4`);
+        if (!fs.existsSync(finalProxy)) {
+          await generateProxyVideo(rawPath, tmpProxy, ffmpegBin);
+          if (!isClosing && fs.existsSync(tmpProxy)) {
+            fs.renameSync(tmpProxy, finalProxy);
+          } else {
+            fs.rmSync(tmpProxy, { force: true });
+            return;
+          }
+        }
+        await withProjectLock(projectId, () => {
+          const latest = store.getProject(projectId);
+          if (!latest || isClosing) return;
+          const match = latest.raw_clips.find(rc => rc.clip_id === clipId);
+          if (match) {
+            match.proxy_uri = finalProxy;
+            store.saveProject(latest);
+          }
+        });
+      });
+    }
+
+    return {
+      clip: updatedResult.clip,
+      project_status: updatedResult.project_status,
+      blueprint: updatedResult.blueprint,
+    };
+  });
+
   app.post('/api/projects', async (req, reply) => {
     const projectId = crypto.randomUUID();
     const { ffmpegBin, ffprobeBin } = resolveFfmpegBinaries();
@@ -831,7 +1456,7 @@ export function createApp(options?: { dataDir?: string }): FastifyInstance {
         }
         const safeName = `${String(idx).padStart(3, '0')}_${rawName}`;
         const rawPath = path.join(store.rawDir(projectId), safeName);
-        await pipeline(part.file, fs.createWriteStream(rawPath));
+        await pipeline(part.file, fs.createWriteStream(rawPath, { highWaterMark: 1024 * 1024 }));
         pendingFiles.push({ clipId, safeName, rawPath });
       } else {
         fields[part.fieldname] = String(part.value ?? '');
@@ -935,7 +1560,11 @@ export function createApp(options?: { dataDir?: string }): FastifyInstance {
     if (!project) {
       return reply.code(404).send({ detail: 'Project not found.' });
     }
-    const blueprint = await runAnalysis({ project, isDemo: false });
+    const blueprint = await runAnalysis({
+      project,
+      isDemo: false,
+      syncAudioAnalysis: true,
+    });
     return {
       project: store.getProject(projectId),
       blueprint,
@@ -1103,12 +1732,12 @@ export function createApp(options?: { dataDir?: string }): FastifyInstance {
     if (fs.existsSync(cachePath)) {
       reply.header('Content-Type', 'image/jpeg');
       reply.header('Cache-Control', 'public, max-age=3600');
-      return reply.send(fs.readFileSync(cachePath));
+      return reply.send(await fs.promises.readFile(cachePath));
     }
 
     const { ffmpegBin } = resolveFfmpegBinaries();
     const jpgBuf = await extractThumbnailJpeg(target, sec, ffmpegBin);
-    fs.writeFileSync(cachePath, jpgBuf);
+    await fs.promises.writeFile(cachePath, jpgBuf);
     reply.header('Content-Type', 'image/jpeg');
     reply.header('Cache-Control', 'public, max-age=3600');
     return reply.send(jpgBuf);

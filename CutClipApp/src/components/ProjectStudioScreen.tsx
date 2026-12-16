@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { launchImageLibrary } from 'react-native-image-picker';
 import cutfitLogo from '../assets/cutfit_logo.png';
 import {
   clampExportSettingsForPlan,
@@ -27,17 +28,25 @@ import {
   getDefaultApiBase,
   getProject,
   getProxyVideoUrl,
+  initFastProject,
   invalidateApiBaseCache,
   isApiBaseRecentlyVerified,
   listJobs,
   listProjects,
   normalizePickedClipForUpload,
   probeReachableApiBase,
+  sortPickedClipsBySelectionOrder,
   triggerRender,
   updateActivePlan,
   updateBlueprint,
+  uploadProjectClipsInParallel,
   uploadRawClipsProject,
+  uploadSingleProjectClip,
 } from '../services/api';
+import {
+  hasNativeOrderedVideoPicker,
+  pickOrderedVideos,
+} from '../services/audioBridge';
 import { getGalleryFolderLabel, saveVideoToCutFitGallery } from '../services/storage';
 import { RADII, SPACING, resolveTheme, type ThemePalette } from '../theme/tokens';
 import type {
@@ -166,6 +175,15 @@ export function ProjectStudioScreen({
   const [refreshing, setRefreshing] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [localClipUris, setLocalClipUris] = useState<Record<string, string>>({});
+  const [uploadedClipIds, setUploadedClipIds] = useState<Record<string, boolean>>({});
+  const [clipSyncState, setClipSyncState] = useState<{
+    active: boolean;
+    percent: number;
+    uploadedCount: number;
+    totalCount: number;
+  } | null>(null);
+  const activeUploadPromiseRef = useRef<Promise<void> | null>(null);
 
   const refreshRecentProjects = useCallback(async () => {
     if (typeof fetch !== 'function' || !isMountedRef.current) return;
@@ -187,6 +205,10 @@ export function ProjectStudioScreen({
     void refreshRecentProjects();
   }, [refreshRecentProjects]);
 
+  const selectPlanRef = useRef<
+    (nextPlanId: PlanTierId, options?: { skipRemoteSync?: boolean }) => void
+  >(() => {});
+
   useEffect(() => {
     const gProcess = (globalThis as { process?: { env?: Record<string, string> } }).process;
     if (gProcess?.env?.JEST_WORKER_ID || typeof fetch !== 'function') return;
@@ -195,7 +217,7 @@ export function ProjectStudioScreen({
       try {
         const res = await fetchActivePlan(apiBase);
         if (active && res?.active_plan && isMountedRef.current) {
-          handleSelectPlan(res.active_plan, { skipRemoteSync: true });
+          selectPlanRef.current(res.active_plan, { skipRemoteSync: true });
         }
       } catch {
         // Offline / local fallback keeps active plan
@@ -246,6 +268,7 @@ export function ProjectStudioScreen({
       void updateActivePlan(apiBase, nextPlanId).catch(() => {});
     }
   }
+  selectPlanRef.current = handleSelectPlan;
 
   useEffect(() => {
     const gProcess = (globalThis as { process?: { env?: Record<string, string> } }).process;
@@ -288,7 +311,7 @@ export function ProjectStudioScreen({
       } catch (err) {
         lastErr = err;
         const msg = err instanceof Error ? err.message : String(err);
-        if (/^API (4|5)\d\d:/i.test(msg)) {
+        if (/^API (4\d\d|500|501):/i.test(msg)) {
           throw err;
         }
         invalidateApiBaseCache();
@@ -305,6 +328,9 @@ export function ProjectStudioScreen({
       const data = await getProject(apiBase, projectId);
       setProject(data.project);
       setBlueprint(data.blueprint);
+      setLocalClipUris({});
+      setUploadedClipIds({});
+      setClipSyncState(null);
       const bpAspect = data.blueprint?.canvas?.aspect_ratio;
       if (bpAspect === '9:16' || bpAspect === '16:9' || bpAspect === '4:5') {
         setAspectRatio(bpAspect);
@@ -321,37 +347,43 @@ export function ProjectStudioScreen({
     }
   }
 
-  function handleStartNewProject() {
+  const handleStartNewProject = useCallback(() => {
     setPickedClips([]);
     setPromptText('');
     setTitle('My New CutFit Reel');
     setErrorMsg('');
     setStatusMsg('Ready to create a new project — pick a video file.');
-  }
+  }, []);
 
-  async function handleDeleteProject(projectId: string) {
+  const handleDeleteProject = useCallback(async (projectId: string) => {
     setErrorMsg('');
     try {
       await deleteProject(apiBase, projectId);
       setRecentProjects(curr => curr.filter(p => p.project_id !== projectId));
-      if (project?.project_id === projectId) {
-        setProject(null);
-        setBlueprint(null);
-        setJobs([]);
-        setScreenTab('create');
-      }
+      setProject(currProj => {
+        if (currProj?.project_id === projectId) {
+          setBlueprint(null);
+          setLocalClipUris({});
+          setUploadedClipIds({});
+          setClipSyncState(null);
+          setJobs([]);
+          setScreenTab('create');
+          return null;
+        }
+        return currProj;
+      });
       setStatusMsg('Project deleted.');
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Could not delete project.',
       );
     }
-  }
+  }, [apiBase]);
 
-  function goToTab(tab: ScreenTab) {
+  const goToTab = useCallback((tab: ScreenTab) => {
     setScreenTab(tab);
     scrollRef.current?.scrollTo({ y: 0, animated: false });
-  }
+  }, []);
 
   function deriveQualityPreset(): QualityPreset {
     if (resolution === '4k') return fps === 60 ? '4k_60fps' : '4k_30fps';
@@ -360,13 +392,225 @@ export function ProjectStudioScreen({
     return fps === 60 ? '1080p_60fps' : '1080p_30fps';
   }
 
-  function togglePlatform(p: TargetPlatform) {
+  const togglePlatform = useCallback((p: TargetPlatform) => {
     setSelectedPlatforms(curr => {
       if (curr.includes(p)) {
         return curr.length > 1 ? curr.filter(item => item !== p) : curr;
       }
       return [...curr, p];
     });
+  }, []);
+
+  const handleNextSocial = useCallback(() => {
+    setPublishSubTab('render');
+    goToTab('export');
+  }, [goToTab]);
+
+  const handleToggleAutoSaveGallery = useCallback(() => {
+    setAutoSaveGallery(v => !v);
+  }, []);
+
+  const handleReplaceClip = useCallback(
+    async (clipId: string, newClip: PickedClip) => {
+      if (!project || !clipId) return;
+      const norm = normalizePickedClipForUpload(newClip, 0);
+      setLocalClipUris(prev => ({ ...prev, [clipId]: norm.uri }));
+      setUploadedClipIds(prev => ({ ...prev, [clipId]: false }));
+      setStatusMsg(`Replacing clip with "${norm.name}"...`);
+      try {
+        const res = await runWithApiFallback(base =>
+          uploadSingleProjectClip(base, project.project_id, clipId, newClip, 0),
+        );
+        if (!isMountedRef.current) return;
+        setUploadedClipIds(prev => ({ ...prev, [clipId]: true }));
+        if (res.blueprint) {
+          setBlueprint(res.blueprint);
+        }
+        setStatusMsg(`Replaced clip with "${norm.name}" and synced.`);
+      } catch (err) {
+        if (!isMountedRef.current) return;
+        setErrorMsg(
+          `Clip replace sync failed: ${err instanceof Error ? err.message : 'network error'}`,
+        );
+      }
+    },
+    [project, apiBase],
+  );
+
+  async function launchFastProjectWithParallelUpload(params: {
+    clips: PickedClip[];
+    projectTitle: string;
+    projectCategory: ContentCategory;
+    blueprintTransform?: (bp: CompositionBlueprint) => CompositionBlueprint;
+  }) {
+    const orderedClips = sortPickedClipsBySelectionOrder(params.clips);
+    let resolvedBase = apiBase;
+    const baseData = await runWithApiFallback(
+      async base => {
+        resolvedBase = base;
+        try {
+          return await initFastProject(base, {
+            clips: orderedClips,
+            title: params.projectTitle,
+            category: params.projectCategory,
+            quality_preset: deriveQualityPreset(),
+            target_platforms: selectedPlatforms,
+            auto_hook: autoHookPref,
+            auto_captions: autoCaptionsPref,
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '';
+          if (/^API 404:/i.test(msg)) {
+            return await uploadRawClipsProject(base, {
+              clips: orderedClips,
+              title: params.projectTitle,
+              category: params.projectCategory,
+              quality_preset: deriveQualityPreset(),
+              target_platforms: selectedPlatforms,
+              auto_hook: autoHookPref,
+              auto_captions: autoCaptionsPref,
+              onProgress: p => {
+                if (isMountedRef.current) setCreationProgress(p);
+              },
+            });
+          }
+          throw err;
+        }
+      },
+      { preflightProbe: true },
+    );
+    if (resolvedBase && resolvedBase !== apiBase && isMountedRef.current) {
+      setApiBase(resolvedBase);
+    }
+
+    const resolvedBp = params.blueprintTransform
+      ? params.blueprintTransform(baseData.blueprint)
+      : baseData.blueprint;
+    const clipIds = baseData.project.raw_clips.map(c => c.clip_id);
+    const localUriMap: Record<string, string> = {};
+    orderedClips.forEach((clip, idx) => {
+      const cid = clipIds[idx] ?? `clip_${String(idx + 1).padStart(3, '0')}`;
+      const norm = normalizePickedClipForUpload(clip, idx);
+      localUriMap[cid] = norm.uri;
+    });
+
+    const alreadyUploaded = baseData.project.raw_clips.every(c => {
+      const legacyClip = c as { duration_sec: number };
+      return baseData.project.status !== 'uploading' && legacyClip.duration_sec > 0;
+    });
+
+    setLocalClipUris(localUriMap);
+    setProject(baseData.project);
+    setBlueprint(resolvedBp);
+    setJobs([]);
+
+    if (params.blueprintTransform) {
+      void updateBlueprint(resolvedBase, baseData.project.project_id, resolvedBp).catch(() => {});
+    }
+
+    if (alreadyUploaded) {
+      const doneMap: Record<string, boolean> = {};
+      clipIds.forEach(id => {
+        doneMap[id] = true;
+      });
+      setUploadedClipIds(doneMap);
+      setClipSyncState(null);
+      activeUploadPromiseRef.current = null;
+      void refreshRecentProjects();
+      goToTab('editor');
+      return;
+    }
+
+    setUploadedClipIds({});
+    setClipSyncState({
+      active: true,
+      percent: 4,
+      uploadedCount: 0,
+      totalCount: orderedClips.length,
+    });
+    goToTab('editor');
+
+    const uploadPromise = uploadProjectClipsInParallel(
+      resolvedBase,
+      baseData.project.project_id,
+      orderedClips,
+      clipIds,
+      {
+        concurrency: 4,
+        onProgress: info => {
+          if (!isMountedRef.current) return;
+          setClipSyncState({
+            active: true,
+            percent: info.percent,
+            uploadedCount: info.uploadedCount,
+            totalCount: info.totalCount,
+          });
+        },
+        onClipUploaded: (cid, res) => {
+          if (!isMountedRef.current) return;
+          setUploadedClipIds(prev => ({ ...prev, [cid]: true }));
+          if (res.blueprint) {
+            setBlueprint(prev => {
+              if (!prev || prev.project_id !== res.blueprint?.project_id) return prev;
+              const serverSegMap = new Map(
+                res.blueprint.timeline_segments.map(s => [s.segment_id, s]),
+              );
+              let cursor = 0;
+              const mergedSegs = prev.timeline_segments.map(seg => {
+                const srv = serverSegMap.get(seg.segment_id);
+                const nextEnd =
+                  srv && seg.clip_id === cid
+                    ? params.blueprintTransform
+                      ? Math.min(seg.source_end_sec, srv.source_end_sec)
+                      : seg.source_start_sec === 0
+                        ? srv.source_end_sec
+                        : seg.source_end_sec
+                    : seg.source_end_sec;
+                const dur = Math.max(
+                  0.1,
+                  (nextEnd - seg.source_start_sec) / Math.max(seg.speed || 1, 0.25),
+                );
+                const updatedSeg = {
+                  ...seg,
+                  source_end_sec: nextEnd,
+                  timeline_start_sec: Number(cursor.toFixed(3)),
+                  timeline_end_sec: Number((cursor + dur).toFixed(3)),
+                };
+                if (!seg.excluded_by_user) cursor += dur;
+                return updatedSeg;
+              });
+              return {
+                ...prev,
+                timeline_segments: mergedSegs,
+                analysis_metadata: {
+                  ...prev.analysis_metadata,
+                  edited_duration_sec: Number(cursor.toFixed(3)),
+                },
+              };
+            });
+          }
+        },
+      },
+    )
+      .then(() => {
+        if (!isMountedRef.current) return;
+        setClipSyncState(null);
+        setStatusMsg(`Synced ${orderedClips.length} clip(s) — ready to export.`);
+        void refreshRecentProjects();
+      })
+      .catch(err => {
+        if (!isMountedRef.current) return;
+        setClipSyncState(null);
+        const detail = err instanceof Error ? err.message : 'sync error';
+        setErrorMsg(`Background clip sync issue: ${detail}`);
+      })
+      .finally(() => {
+        if (activeUploadPromiseRef.current === uploadPromise) {
+          activeUploadPromiseRef.current = null;
+        }
+      });
+
+    activeUploadPromiseRef.current = uploadPromise;
   }
 
   async function handleUploadRawClips(clipsOverride?: PickedClip[]) {
@@ -378,37 +622,18 @@ export function ProjectStudioScreen({
     setTitle(autoTitle);
     setBusy(true);
     setCreationProgress({
-      percent: 2,
-      stage: `Uploading ${targetClips.length} clip${targetClips.length > 1 ? 's' : ''}...`,
-      detail: 'Preparing media files',
+      percent: 12,
+      stage: `Opening ${targetClips.length} clip${targetClips.length > 1 ? 's' : ''}...`,
+      detail: 'Preparing instant studio',
     });
     setErrorMsg('');
     setStatusMsg('');
     try {
-      const data = await runWithApiFallback(
-        base =>
-          uploadRawClipsProject(base, {
-            clips: targetClips,
-            title: autoTitle,
-            category,
-            quality_preset: deriveQualityPreset(),
-            target_platforms: selectedPlatforms,
-            auto_hook: autoHookPref,
-            auto_captions: autoCaptionsPref,
-            onProgress: p => {
-              if (isMountedRef.current) setCreationProgress(p);
-            },
-          }),
-        { preflightProbe: true },
-      );
-      setProject(data.project);
-      setBlueprint(data.blueprint);
-      setJobs([]);
-      void refreshRecentProjects();
-      setStatusMsg(
-        `Loaded ${targetClips.length} clip(s) — ready to edit.`,
-      );
-      goToTab('editor');
+      await launchFastProjectWithParallelUpload({
+        clips: targetClips,
+        projectTitle: autoTitle,
+        projectCategory: category,
+      });
     } catch (err) {
       const tried = getCandidateApiBases(apiBase).slice(0, 2).join(', ');
       const detail = err instanceof Error ? err.message : 'network error';
@@ -465,8 +690,8 @@ export function ProjectStudioScreen({
           aspect_ratio: effAspect,
           quality_preset: deriveQualityPreset(),
           target_platforms: selectedPlatforms,
-          auto_hook: autoHookPref,
-          auto_captions: autoCaptionsPref,
+          auto_hook: false,
+          auto_captions: false,
           onProgress: p => {
             if (isMountedRef.current) setCreationProgress(p);
           },
@@ -549,40 +774,32 @@ export function ProjectStudioScreen({
     setAspectRatio(tpl.aspect);
     setSelectedTemplateId(tpl.id);
     try {
-      const data =
-        clips && clips.length > 0
-          ? await runWithApiFallback(
-              base =>
-                uploadRawClipsProject(base, {
-                  clips,
-                  title: tpl.title,
-                  category: tpl.contentCategory,
-                  quality_preset: deriveQualityPreset(),
-                  target_platforms: selectedPlatforms,
-                  auto_hook: autoHookPref,
-                  auto_captions: autoCaptionsPref,
-                  onProgress: p => {
-                    if (isMountedRef.current) setCreationProgress(p);
-                  },
-                }),
-              { preflightProbe: true },
-            )
-          : await runWithApiFallback(base =>
-              createPromptProject(base, {
-                prompt: tpl.prompt,
-                title: tpl.title,
-                category: tpl.contentCategory,
-                duration_sec: tpl.durationSec,
-                aspect_ratio: tpl.aspect,
-                quality_preset: deriveQualityPreset(),
-                target_platforms: selectedPlatforms,
-                auto_hook: autoHookPref,
-                auto_captions: autoCaptionsPref,
-                onProgress: p => {
-                  if (isMountedRef.current) setCreationProgress(p);
-                },
-              }),
-            );
+      if (clips && clips.length > 0) {
+        await launchFastProjectWithParallelUpload({
+          clips,
+          projectTitle: tpl.title,
+          projectCategory: tpl.contentCategory,
+          blueprintTransform: bp => applyReadyTemplateToBlueprint(bp, tpl),
+        });
+        return;
+      }
+
+      const data = await runWithApiFallback(base =>
+        createPromptProject(base, {
+          prompt: tpl.prompt,
+          title: tpl.title,
+          category: tpl.contentCategory,
+          duration_sec: tpl.durationSec,
+          aspect_ratio: tpl.aspect,
+          quality_preset: deriveQualityPreset(),
+          target_platforms: selectedPlatforms,
+          auto_hook: false,
+          auto_captions: false,
+          onProgress: p => {
+            if (isMountedRef.current) setCreationProgress(p);
+          },
+        }),
+      );
 
       const styledBp = applyReadyTemplateToBlueprint(data.blueprint, tpl);
       let finalBp = styledBp;
@@ -595,6 +812,8 @@ export function ProjectStudioScreen({
         // Retain styledBp in-memory if persistence call fails
       }
 
+      setLocalClipUris({});
+      setUploadedClipIds({});
       setProject(data.project);
       setBlueprint(finalBp);
       setJobs([]);
@@ -717,6 +936,10 @@ export function ProjectStudioScreen({
     setRendering(true);
     setErrorMsg('');
     try {
+      if (activeUploadPromiseRef.current) {
+        setStatusMsg('Finishing clip sync before export...');
+        await activeUploadPromiseRef.current;
+      }
       const safeExport = clampExportSettingsForPlan(planId, {
         resolution,
         fps,
@@ -929,8 +1152,21 @@ export function ProjectStudioScreen({
         style={styles.flexOne}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
-        {effectiveTab === 'editor' && blueprint ? (
-          <View testID="editor-fixed-workspace" style={styles.editorWorkspaceHost}>
+        {blueprint ? (
+          <View
+            testID="editor-fixed-workspace"
+            style={[
+              styles.editorWorkspaceHost,
+              effectiveTab !== 'editor' && styles.hiddenTabHost,
+            ]}
+          >
+            {clipSyncState?.active ? (
+              <View testID="clip-sync-pill" style={styles.clipSyncBanner}>
+                <Text numberOfLines={1} style={styles.clipSyncText}>
+                  Syncing clips to server ({clipSyncState.uploadedCount}/{clipSyncState.totalCount}) · {clipSyncState.percent}%
+                </Text>
+              </View>
+            ) : null}
             {errorMsg ? (
               <Pressable onPress={() => setErrorMsg('')} style={styles.floatingErrBanner}>
                 <Text numberOfLines={1} style={styles.statusErrText}>
@@ -948,15 +1184,17 @@ export function ProjectStudioScreen({
               firstClipId={project?.raw_clips?.[0]?.clip_id ?? blueprint.timeline_segments[0]?.clip_id ?? ''}
               blueprint={blueprint}
               proxyVideoUrl={proxyUrl}
+              localClipUris={localClipUris}
+              uploadedClipIds={uploadedClipIds}
               initialShowSafeZone={defaultSafeGuides}
+              isScreenActive={effectiveTab === 'editor'}
               onUpdateBlueprint={handleBlueprintChange}
-              onNextSocial={() => {
-                setPublishSubTab('render');
-                goToTab('export');
-              }}
+              onReplaceClip={handleReplaceClip}
+              onNextSocial={handleNextSocial}
             />
           </View>
-        ) : (
+        ) : null}
+        {effectiveTab !== 'editor' || !blueprint ? (
           <ScrollView
             ref={scrollRef}
             contentContainerStyle={styles.scrollBody}
@@ -976,7 +1214,7 @@ export function ProjectStudioScreen({
                 <Text style={styles.statusOkText}>{statusMsg}</Text>
               </View>
             ) : null}
-            {errorMsg ? (
+            {errorMsg && effectiveTab !== 'create' ? (
               <View accessibilityLiveRegion="polite" style={styles.statusErrBox}>
                 <Text style={styles.statusErrText}>{errorMsg}</Text>
               </View>
@@ -1006,8 +1244,8 @@ export function ProjectStudioScreen({
                 recentProjects={recentProjects}
                 loadingProjects={loadingProjects}
                 onOpenProject={handleOpenProject}
-                onDeleteProject={id => void handleDeleteProject(id)}
-                onRefreshProjects={() => void refreshRecentProjects()}
+                onDeleteProject={handleDeleteProject}
+                onRefreshProjects={refreshRecentProjects}
                 onStartNewProject={handleStartNewProject}
                 busy={busy}
                 creationProgress={creationProgress}
@@ -1105,7 +1343,7 @@ export function ProjectStudioScreen({
                     selectedPlatforms={selectedPlatforms}
                     onTogglePlatform={togglePlatform}
                     autoSaveGallery={autoSaveGallery}
-                    onToggleAutoSaveGallery={() => setAutoSaveGallery(v => !v)}
+                    onToggleAutoSaveGallery={handleToggleAutoSaveGallery}
                     savingJobId={savingJobId}
                     savedPaths={savedPaths}
                     rendering={rendering}
@@ -1118,7 +1356,7 @@ export function ProjectStudioScreen({
               </View>
             )}
           </ScrollView>
-        )}
+        ) : null}
       </KeyboardAvoidingView>
       <PlanUpgradeModal
         visible={upgradeModal.visible}
@@ -1180,6 +1418,22 @@ const createStyles = (t: ThemePalette) =>
     },
     planHeaderPillText: { fontSize: 8.5, fontWeight: '900', letterSpacing: 0.5 },
     brand: { color: t.textPrimary, fontSize: 17, fontWeight: '900', letterSpacing: 1.2 },
+    clipSyncBanner: {
+      marginHorizontal: SPACING.md,
+      marginTop: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: RADII.pill,
+      backgroundColor: t.primarySoft,
+      borderWidth: 1,
+      borderColor: t.primary,
+      alignSelf: 'center',
+    },
+    clipSyncText: {
+      color: t.primary,
+      fontSize: 11,
+      fontWeight: '800',
+    },
     brandSub: { color: t.textMuted, fontSize: 10, fontWeight: '700', letterSpacing: 0.2 },
     topRight: { flexDirection: 'row', alignItems: 'center', gap: 7 },
     modeTrack: {
@@ -1188,16 +1442,21 @@ const createStyles = (t: ThemePalette) =>
       borderRadius: RADII.pill,
       borderWidth: 1,
       borderColor: t.border,
-      padding: 3,
+      padding: 3.5,
       gap: 2,
     },
     modePill: {
-      paddingHorizontal: 9,
+      paddingHorizontal: 10.5,
       paddingVertical: 5,
       borderRadius: RADII.pill,
     },
     modePillActive: {
       backgroundColor: t.primary,
+      shadowColor: t.primary,
+      shadowOffset: { width: 0, height: 1 },
+      shadowOpacity: 0.3,
+      shadowRadius: 4,
+      elevation: 2,
     },
     modePillText: { color: t.textMuted, fontSize: 10, fontWeight: '800' },
     modePillTextActive: { color: t.onPrimary, fontWeight: '900' },
@@ -1283,6 +1542,9 @@ const createStyles = (t: ThemePalette) =>
       paddingHorizontal: SPACING.sm,
       paddingTop: SPACING.xs,
     },
+    hiddenTabHost: {
+      display: 'none',
+    },
     floatingErrBanner: {
       backgroundColor: t.dangerBg,
       paddingHorizontal: SPACING.md,
@@ -1316,12 +1578,17 @@ const createStyles = (t: ThemePalette) =>
     secondaryActionText: { color: t.textPrimary, fontSize: 14, fontWeight: '800' },
     emptyCard: {
       backgroundColor: t.surface,
-      borderRadius: RADII.lg,
+      borderRadius: RADII.xl,
       padding: SPACING.xl,
       borderWidth: 1,
       borderColor: t.border,
       alignItems: 'center',
       gap: 12,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.22,
+      shadowRadius: 10,
+      elevation: 3,
     },
     emptyMockStage: {
       width: 72,
@@ -1358,9 +1625,14 @@ const createStyles = (t: ThemePalette) =>
       gap: 8,
       minHeight: 46,
       backgroundColor: t.primary,
-      borderRadius: RADII.md,
+      borderRadius: 14,
       paddingHorizontal: 22,
       justifyContent: 'center',
+      shadowColor: t.primary,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: 0.28,
+      shadowRadius: 8,
+      elevation: 3,
     },
     emptyPrimaryBtnText: { color: t.onPrimary, fontSize: 14, fontWeight: '900' },
     secondaryBtn: {
@@ -1417,7 +1689,8 @@ const createStyles = (t: ThemePalette) =>
       backgroundColor: t.surface,
       borderTopWidth: 1,
       borderTopColor: t.border,
-      paddingVertical: 6,
+      paddingTop: 7,
+      paddingBottom: 5,
       paddingHorizontal: SPACING.sm,
     },
     bottomTab: {
@@ -1428,8 +1701,8 @@ const createStyles = (t: ThemePalette) =>
       gap: 3,
     },
     navIndicator: {
-      paddingHorizontal: 16,
-      paddingVertical: 4,
+      paddingHorizontal: 18,
+      paddingVertical: 5,
       borderRadius: RADII.pill,
       overflow: 'hidden',
     },

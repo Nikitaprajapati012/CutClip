@@ -14,6 +14,11 @@ import {
 } from 'react-native';
 import Video from 'react-native-video';
 import {
+  hasPlanAccess,
+  type PlanFeatureKey,
+  type PlanTierId,
+} from '../data/plans';
+import {
   AUDIO_MIX_PRESETS,
   SFX_OPTIONS,
   SONG_LIBRARY,
@@ -71,6 +76,8 @@ export interface AudioStudioScreenProps {
   showGuide: boolean;
   onToggleGuide: () => void;
   openModalRequest?: { tab: AudioScreenTab; seq: number } | null;
+  planId?: PlanTierId;
+  onRequestUpgrade?: (featureKey?: PlanFeatureKey, label?: string) => void;
 }
 
 const GENRE_ACCENTS: Record<string, string> = {
@@ -174,7 +181,7 @@ function DraggableSfxCuePin({
  * Multi-track waveform strip with Solo/Mute + Music Library search/import/trim +
  * Categorized SFX cue manager + Live Mic Voiceover Recorder + 5-band EQ/Pitch/Ducking mixer.
  */
-export function AudioStudioScreen({
+export const AudioStudioScreen = React.memo(function AudioStudioScreen({
   theme,
   apiBase = '',
   projectId = '',
@@ -194,12 +201,22 @@ export function AudioStudioScreen({
   showGuide,
   onToggleGuide,
   openModalRequest = null,
+  planId = 'pro_studio',
+  onRequestUpgrade,
 }: AudioStudioScreenProps): React.JSX.Element {
   const styles = useMemo(() => createAudioStyles(theme), [theme]);
-
+  const canNoiseCancel = hasPlanAccess(planId, 'noise_cancellation');
+  const canAudioMaster = hasPlanAccess(planId, 'audio_duck_master');
   const [audioModalOpen, setAudioModalOpen] = useState(false);
+
+  function triggerAudioUpgrade(featureKey: PlanFeatureKey, label: string) {
+    if (audioModalOpen) {
+      setAudioModalOpen(false);
+    }
+    onRequestUpgrade?.(featureKey, label);
+  }
   const [modalTab, setModalTab] = useState<AudioScreenTab>('music');
-  const [showModalWaveform, setShowModalWaveform] = useState(false);
+  const [showModalWaveform, setShowModalWaveform] = useState(true);
   const lastHandledReqSeqRef = useRef<number>(0);
 
   useEffect(() => {
@@ -217,6 +234,7 @@ export function AudioStudioScreen({
   const [songCat, setSongCat] = useState<SongCategory>('All');
   const [bpmFilter, setBpmFilter] = useState<BpmFilter>('all');
   const [musicSearch, setMusicSearch] = useState('');
+  const [sfxSearch, setSfxSearch] = useState('');
   const [sfxCat, setSfxCat] = useState<SfxCategory>('All');
   const [auditionNote, setAuditionNote] = useState<string>('');
   const [favoriteSongIds, setFavoriteSongIds] = useState<string[]>(['lofi_indie_01', 'trap_hype_02']);
@@ -930,17 +948,33 @@ export function AudioStudioScreen({
           onInc={() => updateBgMusic({ base_volume: Number(Math.min(1.0, songVol + 0.1).toFixed(2)) })}
         />
 
-        <StudioProgressSlider
-          sliderTestID="denoise-strength-slider"
-          label="AI Denoise"
-          valueText={`${Math.round(noiseStrength * 100)}%`}
-          fraction={noiseStrength}
-          defaultFraction={0.75}
-          theme={theme}
-          onChangeFraction={f => updateVocalChain({ noise_reduction_strength: Number(f.toFixed(2)) })}
-        />
+        {canNoiseCancel ? (
+          <StudioProgressSlider
+            sliderTestID="denoise-strength-slider"
+            label="AI Denoise"
+            valueText={`${Math.round(noiseStrength * 100)}%`}
+            fraction={noiseStrength}
+            defaultFraction={0.75}
+            theme={theme}
+            onChangeFraction={f => updateVocalChain({ noise_reduction_strength: Number(f.toFixed(2)) })}
+          />
+        ) : (
+          <Pressable
+            testID="denoise-locked-row"
+            onPress={() => triggerAudioUpgrade('noise_cancellation', 'AI Noise Cancellation & De-Reverb')}
+            style={[styles.timingBox, styles.lockedControlRow]}
+          >
+            <View>
+              <Text style={styles.timingMeta}>AI Noise Cancellation</Text>
+              <Text style={styles.fadeDurLabel}>Remove wind, crowd & room hum</Text>
+            </View>
+            <View style={styles.planLockBadge}>
+              <Text style={styles.planLockBadgeText}>CREATOR 🔒</Text>
+            </View>
+          </Pressable>
+        )}
 
-        {duckEnabled && (
+        {duckEnabled && canAudioMaster && (
           <StudioProgressSlider
             sliderTestID="duck-depth-slider"
             label="Auto-Duck"
@@ -996,21 +1030,41 @@ export function AudioStudioScreen({
 
           <Pressable
             testID="audio-ducking-toggle"
-            onPress={() => updateBgMusic({ duck_enabled: !duckEnabled })}
-            style={[styles.miniPill, duckEnabled && styles.miniPillActive]}
+            onPress={() => {
+              if (!canAudioMaster) {
+                triggerAudioUpgrade('audio_duck_master', 'AI Auto-Ducking');
+                return;
+              }
+              updateBgMusic({ duck_enabled: !duckEnabled });
+            }}
+            style={[
+              styles.miniPill,
+              duckEnabled && canAudioMaster && styles.miniPillActive,
+              !canAudioMaster && styles.miniPillLocked,
+            ]}
           >
-            <Text style={[styles.miniPillText, duckEnabled && styles.miniPillTextActive]}>
-              Ducking {duckEnabled ? 'ON' : 'OFF'}
+            <Text style={[styles.miniPillText, duckEnabled && canAudioMaster && styles.miniPillTextActive]}>
+              Ducking {canAudioMaster ? (duckEnabled ? 'ON' : 'OFF') : 'PRO 🔒'}
             </Text>
           </Pressable>
 
           <Pressable
             testID="de-reverb-toggle"
-            onPress={() => updateVocalChain({ de_reverb: !deReverbEnabled })}
-            style={[styles.miniPill, deReverbEnabled && styles.miniPillActive]}
+            onPress={() => {
+              if (!canNoiseCancel) {
+                triggerAudioUpgrade('noise_cancellation', 'AI De-Reverb');
+                return;
+              }
+              updateVocalChain({ de_reverb: !deReverbEnabled });
+            }}
+            style={[
+              styles.miniPill,
+              deReverbEnabled && canNoiseCancel && styles.miniPillActive,
+              !canNoiseCancel && styles.miniPillLocked,
+            ]}
           >
-            <Text style={[styles.miniPillText, deReverbEnabled && styles.miniPillTextActive]}>
-              De-Reverb {deReverbEnabled ? 'ON' : 'OFF'}
+            <Text style={[styles.miniPillText, deReverbEnabled && canNoiseCancel && styles.miniPillTextActive]}>
+              De-Reverb {canNoiseCancel ? (deReverbEnabled ? 'ON' : 'OFF') : 'CREATOR 🔒'}
             </Text>
           </Pressable>
 
@@ -1112,6 +1166,63 @@ export function AudioStudioScreen({
     const eqFreqLabels = ['60Hz', '250Hz', '1kHz', '4kHz', '12kHz'];
     return (
       <View style={styles.sectionStack}>
+        <View style={styles.audioInfoCard}>
+          <View style={styles.flexOne}>
+            <Text style={styles.audioTitle}>AI Voice Enhance</Text>
+            <Text style={styles.audioVal}>
+              {vocalChain.voice_enhance_enabled
+                ? `${(vocalChain.voice_enhance_mode || 'studio_crisp').replace(/_/g, ' ').toUpperCase()} · De-Noise Active`
+                : 'Off · Tap to boost vocal clarity & cut room noise'}
+            </Text>
+          </View>
+          <Pressable
+            testID="voice-enhance-toggle"
+            onPress={() =>
+              updateVocalChain({
+                voice_enhance_enabled: !vocalChain.voice_enhance_enabled,
+                voice_enhance_mode: vocalChain.voice_enhance_mode || 'studio_crisp',
+              })
+            }
+            style={[styles.actionPill, vocalChain.voice_enhance_enabled && styles.miniPillActive]}
+          >
+            <Text style={[styles.actionPillText, vocalChain.voice_enhance_enabled && styles.miniPillTextActive]}>
+              {vocalChain.voice_enhance_enabled ? 'Enhance ON' : 'Enhance OFF'}
+            </Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.pillWrap}>
+          {(
+            [
+              { id: 'studio_crisp', label: 'Studio Crisp' },
+              { id: 'podcast_warm', label: 'Podcast Warm' },
+              { id: 'de_noise', label: 'De-Noise' },
+              { id: 'broadcast', label: 'Broadcast' },
+            ] as const
+          ).map(mode => {
+            const active =
+              Boolean(vocalChain.voice_enhance_enabled) &&
+              (vocalChain.voice_enhance_mode || 'studio_crisp') === mode.id;
+            return (
+              <Pressable
+                key={mode.id}
+                testID={`voice-enhance-mode-${mode.id}`}
+                onPress={() =>
+                  updateVocalChain({
+                    voice_enhance_enabled: true,
+                    voice_enhance_mode: mode.id,
+                  })
+                }
+                style={[styles.miniPill, active && styles.miniPillActive]}
+              >
+                <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
+                  {mode.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
         <Text style={styles.sectionLabel}>Vocal EQ Mastering &amp; 5-Band Curve</Text>
         <View testID="audio-5band-eq-viz" style={styles.eqVizBox}>
           {activeEq.bands.map((lvl, idx) => (
@@ -1127,54 +1238,81 @@ export function AudioStudioScreen({
         <View style={styles.pillWrap}>
           {VOICE_EQ_PRESETS.map(eq => {
             const active = vocalChain.eq_preset === eq.id;
+            const eqLocked = eq.id !== 'natural' && !canAudioMaster;
             return (
               <Pressable
                 key={eq.id}
                 testID={`voice-eq-${eq.id}`}
-                onPress={() => updateVocalChain({ eq_preset: eq.id })}
-                style={[styles.miniPill, active && styles.miniPillActive]}
+                onPress={() => {
+                  if (eqLocked) {
+                    triggerAudioUpgrade('audio_duck_master', `5-Band Vocal EQ (${eq.label})`);
+                    return;
+                  }
+                  updateVocalChain({ eq_preset: eq.id });
+                }}
+                style={[styles.miniPill, active && styles.miniPillActive, eqLocked && styles.miniPillLocked]}
               >
                 <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
-                  {eq.label}
+                  {eq.label}{eqLocked ? ' 🔒' : ''}
                 </Text>
               </Pressable>
             );
           })}
         </View>
 
-        <StudioProgressSlider
-          sliderTestID="voice-pitch-slider"
-          decTestID="voice-pitch-dec"
-          incTestID="voice-pitch-inc"
-          label="Voice Pitch"
-          valueText={`${pitchSemis > 0 ? '+' : ''}${pitchSemis.toFixed(1)} st`}
-          fraction={(pitchSemis + 6) / 12}
-          defaultFraction={0.5}
-          theme={theme}
-          onChangeFraction={f =>
-            updateVocalChain({ pitch_semitones: Number((f * 12 - 6).toFixed(1)) })
-          }
-          onDec={() =>
-            updateVocalChain({ pitch_semitones: Number(Math.max(-6, pitchSemis - 1).toFixed(1)) })
-          }
-          onInc={() =>
-            updateVocalChain({ pitch_semitones: Number(Math.min(6, pitchSemis + 1).toFixed(1)) })
-          }
-        />
+        {canAudioMaster ? (
+          <StudioProgressSlider
+            sliderTestID="voice-pitch-slider"
+            decTestID="voice-pitch-dec"
+            incTestID="voice-pitch-inc"
+            label="Voice Pitch"
+            valueText={`${pitchSemis > 0 ? '+' : ''}${pitchSemis.toFixed(1)} st`}
+            fraction={(pitchSemis + 6) / 12}
+            defaultFraction={0.5}
+            theme={theme}
+            onChangeFraction={f =>
+              updateVocalChain({ pitch_semitones: Number((f * 12 - 6).toFixed(1)) })
+            }
+            onDec={() =>
+              updateVocalChain({ pitch_semitones: Number(Math.max(-6, pitchSemis - 1).toFixed(1)) })
+            }
+            onInc={() =>
+              updateVocalChain({ pitch_semitones: Number(Math.min(6, pitchSemis + 1).toFixed(1)) })
+            }
+          />
+        ) : (
+          <Pressable
+            testID="voice-pitch-locked-row"
+            onPress={() => triggerAudioUpgrade('audio_duck_master', 'Voice Pitch & Mastering EQ')}
+            style={[styles.timingBox, styles.lockedControlRow]}
+          >
+            <Text style={styles.timingMeta}>Voice Pitch Shifter (-6 to +6 st)</Text>
+            <View style={styles.planLockBadge}>
+              <Text style={styles.planLockBadgeText}>PRO 🔒</Text>
+            </View>
+          </Pressable>
+        )}
 
         <Text style={styles.sectionLabel}>Voice Changer FX</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.horizontalRow}>
           {VOICE_FX_OPTIONS.map(vfx => {
             const active = (vocalChain.voice_fx ?? 'original') === vfx.id;
+            const vfxLocked = vfx.id !== 'original' && !canAudioMaster;
             return (
               <Pressable
                 key={vfx.id}
                 testID={`voice-fx-${vfx.id}`}
-                onPress={() => updateVocalChain({ voice_fx: vfx.id })}
-                style={[styles.miniPill, active && styles.miniPillActive]}
+                onPress={() => {
+                  if (vfxLocked) {
+                    triggerAudioUpgrade('audio_duck_master', `${vfx.label} Voice FX`);
+                    return;
+                  }
+                  updateVocalChain({ voice_fx: vfx.id });
+                }}
+                style={[styles.miniPill, active && styles.miniPillActive, vfxLocked && styles.miniPillLocked]}
               >
                 <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
-                  {vfx.badge} {vfx.label}
+                  {vfx.badge} {vfx.label}{vfxLocked ? ' 🔒' : ''}
                 </Text>
               </Pressable>
             );
@@ -1390,6 +1528,19 @@ export function AudioStudioScreen({
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.horizontalRow}>
           <Pressable
+            testID="song-latest-filter"
+            onPress={() => {
+              setSavedOnlySongs(false);
+              setSongCat('All');
+              setBpmFilter('all');
+            }}
+            style={[styles.miniPill, !savedOnlySongs && songCat === 'All' && bpmFilter === 'all' && styles.miniPillActive]}
+          >
+            <Text style={[styles.miniPillText, !savedOnlySongs && songCat === 'All' && bpmFilter === 'all' && styles.miniPillTextActive]}>
+              ✨ Latest
+            </Text>
+          </Pressable>
+          <Pressable
             testID="song-saved-filter"
             onPress={() => setSavedOnlySongs(s => !s)}
             style={[styles.miniPill, savedOnlySongs && styles.miniPillActive]}
@@ -1537,11 +1688,34 @@ export function AudioStudioScreen({
   }
 
   function renderEffectsSection() {
+    const qSfx = sfxSearch.trim().toLowerCase();
+    const visibleSfx = qSfx
+      ? filteredSfx.filter(
+          s =>
+            s.label.toLowerCase().includes(qSfx) ||
+            s.cat.toLowerCase().includes(qSfx),
+        )
+      : filteredSfx;
     return (
       <View style={styles.sectionStack}>
         <Text style={styles.sectionLabel}>
-          Sound Effects ({filteredSfx.length}) · Tap to place at {currentTime.toFixed(1)}s
+          Sound Effects ({visibleSfx.length}) · Tap to place at {currentTime.toFixed(1)}s
         </Text>
+        <View style={styles.searchBarRow}>
+          <TextInput
+            testID="sfx-search-input"
+            value={sfxSearch}
+            onChangeText={setSfxSearch}
+            placeholder="Search whoosh, pop, bass, riser..."
+            placeholderTextColor={theme.textMuted}
+            style={styles.searchInput}
+          />
+          {sfxSearch.length > 0 && (
+            <Pressable onPress={() => setSfxSearch('')} style={styles.clearSearchBtn}>
+              <Text style={styles.clearSearchText}>Clear</Text>
+            </Pressable>
+          )}
+        </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.horizontalRow}>
           {(['All', 'Transitions', 'Pop & UI', 'Impacts'] as const).map(cat => (
             <Pressable
@@ -1557,7 +1731,7 @@ export function AudioStudioScreen({
         </ScrollView>
 
         <View style={styles.pillWrap}>
-          {filteredSfx.map(sfx => {
+          {visibleSfx.map(sfx => {
             const active = (selectedSegment?.sfx_cue ?? null) === sfx.id;
             return (
               <Pressable
@@ -1784,11 +1958,21 @@ export function AudioStudioScreen({
         </Pressable>
         <Pressable
           testID="audio-quick-duck-btn"
-          onPress={() => updateBgMusic({ duck_enabled: !(bgMusic.duck_enabled ?? true) })}
-          style={[styles.miniPill, (bgMusic.duck_enabled ?? true) && styles.miniPillActive]}
+          onPress={() => {
+            if (!canAudioMaster) {
+              triggerAudioUpgrade('audio_duck_master', 'AI Auto-Ducking');
+              return;
+            }
+            updateBgMusic({ duck_enabled: !(bgMusic.duck_enabled ?? true) });
+          }}
+          style={[
+            styles.miniPill,
+            (bgMusic.duck_enabled ?? true) && canAudioMaster && styles.miniPillActive,
+            !canAudioMaster && styles.miniPillLocked,
+          ]}
         >
-          <Text style={[styles.miniPillText, (bgMusic.duck_enabled ?? true) && styles.miniPillTextActive]}>
-            {(bgMusic.duck_enabled ?? true) ? 'Auto-Duck ON' : 'Auto-Duck OFF'}
+          <Text style={[styles.miniPillText, (bgMusic.duck_enabled ?? true) && canAudioMaster && styles.miniPillTextActive]}>
+            {canAudioMaster ? ((bgMusic.duck_enabled ?? true) ? 'Auto-Duck ON' : 'Auto-Duck OFF') : 'Auto-Duck PRO 🔒'}
           </Text>
         </Pressable>
         <Pressable
@@ -1810,6 +1994,15 @@ export function AudioStudioScreen({
         >
           <Text style={styles.miniPillText}>Voice FX ({vocalChain.voice_fx || 'Natural'})</Text>
         </Pressable>
+        {modalTab !== 'music' && (
+          <Pressable
+            testID="import-local-audio-btn"
+            onPress={() => void handleImportLocalAudio()}
+            style={styles.miniPill}
+          >
+            <Text style={styles.miniPillText}>+ Local Audio</Text>
+          </Pressable>
+        )}
       </ScrollView>
 
       {auditionNote ? (
@@ -2004,7 +2197,12 @@ export function AudioStudioScreen({
               contentContainerStyle={styles.modalScrollContent}
               showsVerticalScrollIndicator={false}
             >
-              {modalTab === 'mixer' && renderMixerSection()}
+              {modalTab === 'mixer' && (
+                <>
+                  {renderMixerSection()}
+                  {renderVoiceFxSection()}
+                </>
+              )}
               {modalTab === 'music' && renderMusicSection()}
               {modalTab === 'effects' && renderEffectsSection()}
               {modalTab === 'record' && renderRecordSection()}
@@ -2015,7 +2213,7 @@ export function AudioStudioScreen({
       </Modal>
     </View>
   );
-}
+});
 
 function createAudioStyles(t: ThemePalette) {
   return StyleSheet.create({
@@ -2265,6 +2463,21 @@ function createAudioStyles(t: ThemePalette) {
     miniPillText: { color: t.textSecondary, fontSize: 11, fontWeight: '700' },
     miniPillTextActive: { color: t.primary, fontWeight: '800' },
     miniPillDangerText: { color: t.dangerText, fontWeight: '800' },
+    miniPillLocked: { opacity: 0.68 },
+    lockedControlRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    planLockBadge: {
+      backgroundColor: 'rgba(245,158,11,0.16)',
+      borderColor: 'rgba(245,158,11,0.45)',
+      borderWidth: 1,
+      borderRadius: RADII.pill,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+    },
+    planLockBadgeText: { color: '#f59e0b', fontSize: 10, fontWeight: '900' },
     fadeDurRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
     fadeDurLabel: { color: t.textSecondary, fontSize: 11, fontWeight: '700' },
     timingBox: {

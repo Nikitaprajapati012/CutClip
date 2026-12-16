@@ -86,7 +86,7 @@ function buildFallbackStyles(theme?: ThemePalette): StudioSliderStyles {
 /**
  * Shared horizontal scrubbable slider with optional `-` / `+` steppers and default-value notch.
  */
-export function StudioProgressSlider({
+export const StudioProgressSlider = React.memo(function StudioProgressSlider({
   sliderTestID,
   decTestID,
   incTestID,
@@ -196,4 +196,4 @@ export function StudioProgressSlider({
       <Text style={s.sliderVal}>{valueText}</Text>
     </View>
   );
-}
+});

@@ -18,7 +18,7 @@ interface Props {
   testID?: string;
 }
 
-export function GradientButton({
+export const GradientButton = React.memo(function GradientButton({
   label,
   loadingLabel,
   onPress,
@@ -29,9 +29,10 @@ export function GradientButton({
   testID,
 }: Props): React.JSX.Element {
   const pal = theme ?? resolveTheme('obsidian_cyan');
-  const bg = variant === 'export' ? pal.primary : pal.surfaceElevated;
-  const fg = variant === 'export' ? pal.onPrimary : pal.textPrimary;
-  const borderColor = variant === 'export' ? pal.primary : pal.border;
+  const isExport = variant === 'export';
+  const bg = isExport ? pal.primary : pal.surfaceElevated;
+  const fg = isExport ? pal.onPrimary : pal.textPrimary;
+  const borderColor = isExport ? pal.primary : pal.border;
 
   return (
     <Pressable
@@ -43,6 +44,7 @@ export function GradientButton({
       style={({ pressed }) => [
         styles.wrapper,
         { backgroundColor: bg, borderColor },
+        isExport && { shadowColor: bg, shadowOpacity: 0.28, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 3 },
         (disabled || loading) && styles.disabled,
         pressed && styles.pressed,
       ]}
@@ -59,23 +61,23 @@ export function GradientButton({
       )}
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   wrapper: {
     minHeight: 46,
-    borderRadius: RADII.md,
+    borderRadius: 14,
     borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 16,
+    paddingHorizontal: 18,
   },
   label: {
     fontSize: 13.5,
     fontWeight: '800',
-    letterSpacing: 0.2,
+    letterSpacing: 0.3,
   },
   disabled: { opacity: 0.45 },
-  pressed: { opacity: 0.84, transform: [{ scale: 0.99 }] },
+  pressed: { opacity: 0.86, transform: [{ scale: 0.985 }] },
 });

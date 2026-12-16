@@ -13,12 +13,14 @@ export type PlanFeatureKey =
   | 'pro_adjust'
   | 'ai_auto_master'
   | 'clip_animations'
+  | 'transitions_pro'
   | 'mask_pip'
   | 'camera_keyframes'
   | 'speed_10x'
   | 'speed_20x'
   | 'stickers_gif'
   | 'text_styles_pro'
+  | 'noise_cancellation'
   | 'audio_studio_pro'
   | 'audio_duck_master'
   | 'ai_story_video'
@@ -61,9 +63,9 @@ export const PLAN_CATALOG: PlanDefinition[] = [
     allowMasterBitrate: false,
     highlights: [
       'Up to 1080p · 30 FPS export (H.264)',
-      'Edit, Trim, Split, Rotate & Canvas studio',
-      'Speed up to 4x, Starter LUTs & Emojis',
-      'Core timeline text & starter music tracks',
+      'Basic Trim, Split, Speed (up to 4x) & Canvas',
+      'Basic Fade/Slide Animations & 12 Starter Filters',
+      'Basic Audio (Volume/Fade) & Free Seasonal Reels',
     ],
   },
   {
@@ -71,7 +73,7 @@ export const PLAN_CATALOG: PlanDefinition[] = [
     name: 'Creator Plus',
     shortBadge: 'CREATOR',
     priceLabel: '$9 / mo',
-    tagline: '2K 60fps, Visual FX, Masks, PIP & GIFs',
+    tagline: '2K 60fps, Visual FX, Noise Cancellation & Pro Reels',
     accentHex: '#38bdf8',
     maxResolution: '2k',
     maxFps: 60,
@@ -80,10 +82,10 @@ export const PLAN_CATALOG: PlanDefinition[] = [
     allowMasterBitrate: false,
     highlights: [
       '2K QHD · 60 FPS silky export',
-      'All 36 Filters + 18 Visual FX & Strength slider',
-      'Masks, Picture-in-Picture & Pro Color Adjust',
-      'Designer Stickers, 29 GIFs, Text Styles & 10x Speed',
-      '30 Live Music Tracks, SFX Cues & Voiceover Mic',
+      'AI Noise Cancellation (De-Noise + De-Reverb) & Voiceover',
+      'All 36 Filters, 18 Visual FX, Pro Animations & Whip Transitions',
+      'Masks, Picture-in-Picture, Designer Stickers & 29 GIFs',
+      'Creator & Seasonal Pro Templates + 30 Music Tracks',
     ],
   },
   {
@@ -91,7 +93,7 @@ export const PLAN_CATALOG: PlanDefinition[] = [
     name: 'Studio Pro',
     shortBadge: 'STUDIO PRO',
     priceLabel: '$19 / mo',
-    tagline: '4K60 HEVC Master, AI Story Video & Keyframes',
+    tagline: '4K60 HEVC Master, AI Mastering, Keyframes & All Templates',
     accentHex: '#f59e0b',
     maxResolution: '4k',
     maxFps: 60,
@@ -100,10 +102,10 @@ export const PLAN_CATALOG: PlanDefinition[] = [
     allowMasterBitrate: true,
     highlights: [
       '4K Ultra HD · 60 FPS · H.265 HEVC & Master CRF 15',
-      'AI Storyteller Motion Video & AI Director Mode',
+      'AI Auto-Ducking, 5-Band Vocal EQ & Voice Changer FX',
       '1-Tap AI Auto Master + Dynamic Camera Keyframes',
-      'Speed up to 20x + Optical Smooth + Auto-Ducking',
-      'All 10 Luxury UI Themes & Pro Creator Templates',
+      'Speed up to 20x + Optical Smooth + AI Director Mode',
+      'All 10 Luxury UI Themes & Every Pro/Festival Template',
     ],
   },
 ];
@@ -118,15 +120,17 @@ export const FEATURE_MIN_PLAN: Record<PlanFeatureKey, { minPlan: PlanTierId; tit
   all_filters: { minPlan: 'creator', title: 'Full 36 Cinema Color LUT Library' },
   pro_adjust: { minPlan: 'creator', title: 'Pro Color Grading Adjustments' },
   ai_auto_master: { minPlan: 'pro_studio', title: '1-Tap AI Auto Master' },
-  clip_animations: { minPlan: 'creator', title: '32 Motion Clip Animations' },
+  clip_animations: { minPlan: 'creator', title: 'Pro Clip Motion Animations' },
+  transitions_pro: { minPlan: 'creator', title: 'Pro Whip, Glitch & Beat Transitions' },
   mask_pip: { minPlan: 'creator', title: 'Shape Masks & PIP Multi-Cam' },
   camera_keyframes: { minPlan: 'pro_studio', title: 'Dynamic Camera Motion Keyframes' },
   speed_10x: { minPlan: 'creator', title: 'High-Speed Ramp up to 10x' },
   speed_20x: { minPlan: 'pro_studio', title: 'Hyper Speed up to 20x & Optical Smooth' },
   stickers_gif: { minPlan: 'creator', title: 'Designer Stickers & Animated GIFs' },
   text_styles_pro: { minPlan: 'creator', title: 'Creative Text Templates & Motion' },
+  noise_cancellation: { minPlan: 'creator', title: 'AI Noise Cancellation & De-Reverb' },
   audio_studio_pro: { minPlan: 'creator', title: 'Audio Studio SFX, Voiceover & 30 Tracks' },
-  audio_duck_master: { minPlan: 'pro_studio', title: 'AI Auto-Ducking & Broadcast Mastering' },
+  audio_duck_master: { minPlan: 'pro_studio', title: 'AI Auto-Ducking, 5-Band EQ & Voice FX' },
   ai_story_video: { minPlan: 'pro_studio', title: 'AI Storyteller Motion Video & AI Mode' },
   pro_templates: { minPlan: 'creator', title: 'Pro Ready-Made Reel Templates' },
   all_themes: { minPlan: 'creator', title: 'Luxury Studio UI Themes' },

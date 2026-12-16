@@ -402,54 +402,300 @@ function rgbStr([r, g, b]: [number, number, number]): string {
   return `rgb(${r},${g},${b})`;
 }
 
-async function renderSceneCardPng(
+type VisualWorld =
+  | 'ocean_sunset'
+  | 'cyber_neon'
+  | 'cosmic_space'
+  | 'nature_mountain'
+  | 'culinary_studio'
+  | 'stage_beat'
+  | 'beauty_silk'
+  | 'speed_street';
+
+interface PromptVisualPlan {
+  world: VisualWorld;
+  palette: [[number, number, number], [number, number, number], [number, number, number]];
+  energy: number;
+}
+
+const WORLD_PALETTES: Record<
+  VisualWorld,
+  [[number, number, number], [number, number, number], [number, number, number]]
+> = {
+  ocean_sunset: [
+    [24, 14, 42],
+    [249, 115, 22],
+    [250, 204, 21],
+  ],
+  cyber_neon: [
+    [6, 14, 38],
+    [59, 130, 246],
+    [34, 211, 238],
+  ],
+  cosmic_space: [
+    [9, 8, 32],
+    [139, 92, 246],
+    [56, 189, 248],
+  ],
+  nature_mountain: [
+    [8, 28, 36],
+    [16, 185, 129],
+    [251, 191, 36],
+  ],
+  culinary_studio: [
+    [30, 14, 8],
+    [234, 88, 12],
+    [250, 204, 21],
+  ],
+  stage_beat: [
+    [20, 6, 44],
+    [168, 85, 247],
+    [244, 63, 94],
+  ],
+  beauty_silk: [
+    [38, 12, 48],
+    [236, 72, 153],
+    [253, 186, 116],
+  ],
+  speed_street: [
+    [10, 14, 28],
+    [239, 68, 68],
+    [56, 189, 248],
+  ],
+};
+
+function parsePromptVisualPlan(
+  prompt: string,
+  niche: string,
+  tplPreset: TemplateStylePreset | null,
+): PromptVisualPlan {
+  const lower = prompt.toLowerCase();
+  const rules: Array<[VisualWorld, RegExp]> = [
+    ['cosmic_space', /\b(space|galaxy|star|stars|moon|planet|rocket|universe|astro|cosmos|meteor|nebula)\b/],
+    ['ocean_sunset', /\b(sunset|sunrise|beach|ocean|sea|wave|waves|coast|bali|tropical|island|sun|horizon)\b/],
+    ['cyber_neon', /\b(cyber|neon|tech|ai|robot|future|code|coding|hologram|digital|matrix|synth|sci-fi)\b/],
+    ['speed_street', /\b(car|cars|drift|race|bike|road|street|drive|highway|train|flight|speed)\b/],
+    ['culinary_studio', /\b(food|cook|cooking|kitchen|coffee|tea|pizza|pasta|cake|chef|sizzle|recipe|bake|meal)\b/],
+    ['stage_beat', /\b(dance|dancing|music|party|club|concert|beat|gym|workout|fitness|run|sport|stage|dj)\b/],
+    ['beauty_silk', /\b(fashion|glow|beauty|skincare|makeup|mirror|luxury|grwm|pastel|aesthetic|outfit)\b/],
+    ['nature_mountain', /\b(mountain|forest|hike|nature|camp|river|lake|tree|trees|park|morning|cloud|valley)\b/],
+  ];
+
+  let world: VisualWorld | null = null;
+  for (const [candidate, rx] of rules) {
+    if (rx.test(lower)) {
+      world = candidate;
+      break;
+    }
+  }
+
+  if (!world) {
+    if (niche === 'cooking_food') world = 'culinary_studio';
+    else if (niche === 'travel') world = 'ocean_sunset';
+    else if (niche === 'dancing') world = 'stage_beat';
+    else if (niche === 'grwm_gurwm' || niche === 'fashion') world = 'beauty_silk';
+    else if (niche === 'corporate_explainer') world = 'cyber_neon';
+    else world = 'nature_mountain';
+  }
+
+  const palette = tplPreset
+    ? tplPreset.palette
+    : NICHE_PALETTES[niche] ?? WORLD_PALETTES[world];
+  const energy = /\b(fast|rush|hype|drift|party|beat|energy|action|explode|fire)\b/.test(lower)
+    ? 1.35
+    : 1.0;
+  return { world, palette, energy };
+}
+
+function buildWavePath(
+  w: number,
+  baseY: number,
+  amp: number,
+  freq: number,
+  phase: number,
+  bottomY: number,
+): string {
+  const steps = 16;
+  const pts: string[] = [`M 0,${bottomY}`, `L 0,${baseY.toFixed(1)}`];
+  for (let i = 1; i <= steps; i += 1) {
+    const x = (w * i) / steps;
+    const y = baseY + Math.sin(phase + (i / steps) * Math.PI * 2 * freq) * amp;
+    pts.push(`L ${x.toFixed(1)},${y.toFixed(1)}`);
+  }
+  pts.push(`L ${w},${bottomY} Z`);
+  return pts.join(' ');
+}
+
+function buildWorldSvgElements(
+  w: number,
+  h: number,
+  plan: PromptVisualPlan,
+  sceneIdx: number,
+  t: number,
+): string {
+  const [bgDark, accentA, accentB] = plan.palette;
+  const colA = rgbStr(accentA);
+  const colB = rgbStr(accentB);
+  const phase = (sceneIdx * 1.4 + t * Math.PI * 2) * plan.energy;
+
+  switch (plan.world) {
+    case 'ocean_sunset': {
+      const sunY = h * (0.44 - sceneIdx * 0.04 + t * 0.05);
+      const sunR = Math.min(w, h) * (0.15 + 0.02 * Math.sin(phase));
+      const wave1 = buildWavePath(w, h * 0.62, 16, 2.0, phase, h);
+      const wave2 = buildWavePath(w, h * 0.72, 20, 1.5, -phase * 0.8 + 1.2, h);
+      const wave3 = buildWavePath(w, h * 0.83, 14, 2.4, phase * 1.2 + 2.1, h);
+      const birdX = w * (0.18 + ((sceneIdx * 0.25 + t * 0.55) % 0.75));
+      const birdY = h * (0.24 + 0.03 * Math.sin(phase * 2));
+      return `
+        <circle cx="${(w * 0.5).toFixed(1)}" cy="${sunY.toFixed(1)}" r="${(sunR * 1.65).toFixed(1)}" fill="${colB}" fill-opacity="0.22"/>
+        <circle cx="${(w * 0.5).toFixed(1)}" cy="${sunY.toFixed(1)}" r="${sunR.toFixed(1)}" fill="${colB}" fill-opacity="0.92"/>
+        <path d="${wave1}" fill="${colA}" fill-opacity="0.45"/>
+        <path d="${wave2}" fill="${rgbStr(bgDark)}" fill-opacity="0.68"/>
+        <path d="${wave3}" fill="${colB}" fill-opacity="0.28"/>
+        <path d="M ${(birdX - 18).toFixed(1)},${birdY.toFixed(1)} Q ${(birdX - 9).toFixed(1)},${(birdY - 10).toFixed(1)} ${birdX.toFixed(1)},${birdY.toFixed(1)} Q ${(birdX + 9).toFixed(1)},${(birdY - 10).toFixed(1)} ${(birdX + 18).toFixed(1)},${birdY.toFixed(1)}" stroke="#f8fafc" stroke-width="3" fill="none" stroke-opacity="0.78" stroke-linecap="round"/>
+      `;
+    }
+    case 'cyber_neon': {
+      const horizonY = h * 0.56;
+      const gridLines = Array.from({ length: 8 }, (_, gi) => {
+        const frac = ((gi / 8) + t * 0.5) % 1;
+        const y = horizonY + frac * frac * (h - horizonY);
+        return `<line x1="0" y1="${y.toFixed(1)}" x2="${w}" y2="${y.toFixed(1)}" stroke="${colB}" stroke-opacity="${(0.18 + frac * 0.55).toFixed(2)}" stroke-width="2"/>`;
+      }).join('');
+      const rays = [-0.45, -0.25, -0.08, 0.08, 0.25, 0.45]
+        .map(
+          off =>
+            `<line x1="${(w * 0.5).toFixed(1)}" y1="${horizonY.toFixed(1)}" x2="${(w * (0.5 + off * 2.2)).toFixed(1)}" y2="${h}" stroke="${colA}" stroke-opacity="0.45" stroke-width="2"/>`,
+        )
+        .join('');
+      const ringR = Math.min(w, h) * (0.16 + 0.03 * Math.sin(phase));
+      return `
+        <circle cx="${(w * 0.5).toFixed(1)}" cy="${(h * 0.34).toFixed(1)}" r="${(ringR * 1.4).toFixed(1)}" stroke="${colA}" stroke-opacity="0.35" stroke-width="4" fill="none"/>
+        <circle cx="${(w * 0.5).toFixed(1)}" cy="${(h * 0.34).toFixed(1)}" r="${ringR.toFixed(1)}" stroke="${colB}" stroke-opacity="0.88" stroke-width="6" fill="none"/>
+        <rect x="${(w * 0.12).toFixed(1)}" y="${(horizonY - 95).toFixed(1)}" width="54" height="95" fill="#0f172a" fill-opacity="0.85"/>
+        <rect x="${(w * 0.28).toFixed(1)}" y="${(horizonY - 140).toFixed(1)}" width="68" height="140" fill="#0f172a" fill-opacity="0.9"/>
+        <rect x="${(w * 0.62).toFixed(1)}" y="${(horizonY - 120).toFixed(1)}" width="64" height="120" fill="#0f172a" fill-opacity="0.9"/>
+        <rect x="${(w * 0.78).toFixed(1)}" y="${(horizonY - 82).toFixed(1)}" width="50" height="82" fill="#0f172a" fill-opacity="0.85"/>
+        ${rays}
+        ${gridLines}
+      `;
+    }
+    case 'cosmic_space': {
+      const stars = Array.from({ length: 18 }, (_, si) => {
+        const sx = ((si * 137) % 100) / 100 * w;
+        const sy = ((si * 73) % 78) / 100 * h;
+        const sr = 2 + ((si + sceneIdx) % 3) * 1.4 + Math.sin(phase + si) * 1.1;
+        return `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="${Math.max(1.2, sr).toFixed(1)}" fill="#f8fafc" fill-opacity="${(0.45 + 0.45 * Math.abs(Math.sin(phase + si))).toFixed(2)}"/>`;
+      }).join('');
+      const planetX = w * (0.28 + t * 0.14);
+      const planetY = h * (0.34 - t * 0.04);
+      const rocketX = w * (0.68 - t * 0.18);
+      const rocketY = h * (0.72 - t * 0.26);
+      return `
+        ${stars}
+        <circle cx="${planetX.toFixed(1)}" cy="${planetY.toFixed(1)}" r="${(Math.min(w, h) * 0.14).toFixed(1)}" fill="${colA}" fill-opacity="0.86"/>
+        <ellipse cx="${planetX.toFixed(1)}" cy="${planetY.toFixed(1)}" rx="${(Math.min(w, h) * 0.24).toFixed(1)}" ry="${(Math.min(w, h) * 0.055).toFixed(1)}" transform="rotate(-18 ${planetX.toFixed(1)} ${planetY.toFixed(1)})" stroke="${colB}" stroke-width="5" fill="none" stroke-opacity="0.78"/>
+        <line x1="${(rocketX + 42).toFixed(1)}" y1="${(rocketY + 62).toFixed(1)}" x2="${rocketX.toFixed(1)}" y2="${rocketY.toFixed(1)}" stroke="${colB}" stroke-width="8" stroke-linecap="round" stroke-opacity="0.65"/>
+        <circle cx="${rocketX.toFixed(1)}" cy="${rocketY.toFixed(1)}" r="12" fill="#f8fafc"/>
+      `;
+    }
+    case 'culinary_studio': {
+      const steam = [-1, 0, 1]
+        .map(idx => {
+          const sx = w * 0.5 + idx * 46;
+          const drift = Math.sin(phase + idx * 1.3) * 18;
+          const rise = t * 38;
+          return `<path d="M ${sx.toFixed(1)},${(h * 0.58 - rise).toFixed(1)} Q ${(sx + drift).toFixed(1)},${(h * 0.48 - rise).toFixed(1)} ${(sx - drift * 0.6).toFixed(1)},${(h * 0.36 - rise).toFixed(1)}" stroke="#f8fafc" stroke-width="6" stroke-linecap="round" fill="none" stroke-opacity="${(0.55 - t * 0.25).toFixed(2)}"/>`;
+        })
+        .join('');
+      const embers = Array.from({ length: 10 }, (_, ei) => {
+        const ex = w * (0.2 + (ei * 0.07));
+        const ey = h * (0.78 - ((t * 0.35 + ei * 0.11) % 0.45));
+        return `<circle cx="${ex.toFixed(1)}" cy="${ey.toFixed(1)}" r="${(3 + (ei % 3) * 2).toFixed(1)}" fill="${colB}" fill-opacity="0.75"/>`;
+      }).join('');
+      return `
+        ${embers}
+        ${steam}
+        <path d="M ${(w * 0.24).toFixed(1)},${(h * 0.62).toFixed(1)} Q ${(w * 0.5).toFixed(1)},${(h * 0.84).toFixed(1)} ${(w * 0.76).toFixed(1)},${(h * 0.62).toFixed(1)} Z" fill="${colA}" fill-opacity="0.88"/>
+        <ellipse cx="${(w * 0.5).toFixed(1)}" cy="${(h * 0.62).toFixed(1)}" rx="${(w * 0.26).toFixed(1)}" ry="18" fill="${colB}" fill-opacity="0.82"/>
+      `;
+    }
+    case 'stage_beat': {
+      const beamOffset = Math.sin(phase) * w * 0.26;
+      const pulseR = Math.min(w, h) * (0.14 + 0.08 * Math.abs(Math.sin(phase * 1.5)));
+      const bars = Array.from({ length: 14 }, (_, bi) => {
+        const amp = 0.25 + 0.75 * Math.abs(Math.sin(phase * 1.6 + bi * 0.55));
+        const bh = 24 + amp * (h * 0.16);
+        const bw = Math.max(10, Math.trunc((w * 0.68) / 22));
+        const bx = w * 0.16 + bi * ((w * 0.68) / 14);
+        return `<rect x="${bx.toFixed(1)}" y="${(h * 0.84 - bh).toFixed(1)}" width="${bw}" height="${bh.toFixed(1)}" rx="${Math.trunc(bw / 2)}" fill="${bi % 2 === 0 ? colA : colB}" fill-opacity="0.88"/>`;
+      }).join('');
+      return `
+        <polygon points="${(w * 0.2).toFixed(1)},0 ${(w * 0.5 + beamOffset - 90).toFixed(1)},${h} ${(w * 0.5 + beamOffset + 90).toFixed(1)},${h}" fill="${colA}" fill-opacity="0.24"/>
+        <polygon points="${(w * 0.8).toFixed(1)},0 ${(w * 0.5 - beamOffset - 90).toFixed(1)},${h} ${(w * 0.5 - beamOffset + 90).toFixed(1)},${h}" fill="${colB}" fill-opacity="0.22"/>
+        <circle cx="${(w * 0.5).toFixed(1)}" cy="${(h * 0.42).toFixed(1)}" r="${(pulseR * 1.5).toFixed(1)}" stroke="${colA}" stroke-width="4" fill="none" stroke-opacity="0.5"/>
+        <circle cx="${(w * 0.5).toFixed(1)}" cy="${(h * 0.42).toFixed(1)}" r="${pulseR.toFixed(1)}" fill="${colB}" fill-opacity="0.35"/>
+        ${bars}
+      `;
+    }
+    case 'beauty_silk': {
+      const silk1 = buildWavePath(w, h * 0.45, 36, 1.2, phase, h);
+      const silk2 = buildWavePath(w, h * 0.62, 28, 1.6, -phase + 1.1, h);
+      const orbs = Array.from({ length: 8 }, (_, oi) => {
+        const ox = w * (0.14 + ((oi * 0.13 + t * 0.12) % 0.78));
+        const oy = h * (0.2 + ((oi * 0.17) % 0.55) + 0.04 * Math.sin(phase + oi));
+        const or = 14 + (oi % 4) * 12;
+        return `<circle cx="${ox.toFixed(1)}" cy="${oy.toFixed(1)}" r="${or}" fill="${oi % 2 === 0 ? colB : '#ffffff'}" fill-opacity="0.22"/>`;
+      }).join('');
+      return `
+        ${orbs}
+        <path d="${silk1}" fill="${colA}" fill-opacity="0.32"/>
+        <path d="${silk2}" fill="${colB}" fill-opacity="0.26"/>
+      `;
+    }
+    case 'speed_street': {
+      const horizonY = h * 0.48;
+      const road = `<polygon points="${(w * 0.44).toFixed(1)},${horizonY.toFixed(1)} ${(w * 0.56).toFixed(1)},${horizonY.toFixed(1)} ${(w * 0.96).toFixed(1)},${h} ${(w * 0.04).toFixed(1)},${h}" fill="#090d16" fill-opacity="0.88"/>`;
+      const dashes = Array.from({ length: 5 }, (_, di) => {
+        const f = ((di / 5) + t * 0.85) % 1;
+        const y1 = horizonY + f * f * (h - horizonY);
+        const len = 14 + f * 48;
+        return `<line x1="${(w * 0.5).toFixed(1)}" y1="${y1.toFixed(1)}" x2="${(w * 0.5).toFixed(1)}" y2="${(y1 + len).toFixed(1)}" stroke="${colB}" stroke-width="${(3 + f * 5).toFixed(1)}" stroke-linecap="round"/>`;
+      }).join('');
+      return `
+        <circle cx="${(w * 0.5).toFixed(1)}" cy="${(horizonY - 24).toFixed(1)}" r="${(Math.min(w, h) * 0.14).toFixed(1)}" fill="${colA}" fill-opacity="0.35"/>
+        ${road}
+        ${dashes}
+        <circle cx="${(w * 0.36).toFixed(1)}" cy="${(h * 0.72).toFixed(1)}" r="16" fill="${colA}" fill-opacity="0.85"/>
+        <circle cx="${(w * 0.64).toFixed(1)}" cy="${(h * 0.72).toFixed(1)}" r="16" fill="${colA}" fill-opacity="0.85"/>
+      `;
+    }
+    case 'nature_mountain':
+    default: {
+      const sunX = w * (0.28 + (sceneIdx * 0.22 + t * 0.16));
+      const sunY = h * (0.34 - Math.sin(t * Math.PI) * 0.06);
+      const mist1 = buildWavePath(w, h * 0.68, 12, 1.4, phase * 0.7, h);
+      return `
+        <circle cx="${sunX.toFixed(1)}" cy="${sunY.toFixed(1)}" r="${(Math.min(w, h) * 0.11).toFixed(1)}" fill="${colB}" fill-opacity="0.88"/>
+        <polygon points="0,${(h * 0.72).toFixed(1)} ${(w * 0.28).toFixed(1)},${(h * 0.44).toFixed(1)} ${(w * 0.58).toFixed(1)},${(h * 0.72).toFixed(1)}" fill="${colA}" fill-opacity="0.52"/>
+        <polygon points="${(w * 0.36).toFixed(1)},${(h * 0.74).toFixed(1)} ${(w * 0.72).toFixed(1)},${(h * 0.4).toFixed(1)} ${w},${(h * 0.74).toFixed(1)}" fill="${rgbStr(bgDark)}" fill-opacity="0.78"/>
+        <path d="${mist1}" fill="#f8fafc" fill-opacity="0.16"/>
+      `;
+    }
+  }
+}
+
+async function renderAnimatedSceneFramePng(
   outPath: string,
   w: number,
   h: number,
-  scene: PromptScene,
-  roleBadge: string,
-  palette: [[number, number, number], [number, number, number], [number, number, number]],
+  plan: PromptVisualPlan,
+  sceneIdx: number,
+  frameProgress: number,
 ): Promise<void> {
-  const [bgDark, accentA, accentB] = palette;
-  const pillW = Math.min(360, Math.trunc(w * 0.62));
-  const pillX = Math.trunc((w - pillW) / 2);
-  const pillY = Math.trunc(h * 0.07);
-  const cardX = Math.trunc(w * 0.08);
-  const cardW = Math.trunc(w * 0.84);
-  const cardY = Math.trunc(h * 0.22);
-  const cardH = Math.trunc(h * 0.36);
-
-  const lines = wrapLines(scene.text, w > h ? 34 : 22, 3);
-  const headlineSize = Math.max(24, Math.trunc(Math.min(w, h) * 0.044));
-  const badgeSize = Math.max(14, Math.trunc(Math.min(w, h) * 0.022));
-  const lineHeight = Math.trunc(headlineSize * 1.32);
-  const textStartY = Math.trunc(cardY + cardH * 0.42 - ((lines.length - 1) * lineHeight) / 2);
-
-  const textElements = lines
-    .map(
-      (ln, idx) =>
-        `<text x="${Math.trunc(w / 2)}" y="${textStartY + idx * lineHeight}" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="${headlineSize}" fill="#f8fafc">${escapeXml(ln)}</text>`,
-    )
-    .join('');
-
-  const barCount = 16;
-  const specW = Math.trunc(w * 0.56);
-  const specX0 = Math.trunc((w - specW) / 2);
-  const specBaseY = Math.trunc(h * 0.89);
-  const bw = Math.max(5, Math.trunc(specW / (barCount * 2)));
-  const gap = Math.trunc(specW / barCount);
-  const bars = Array.from({ length: barCount }, (_, bi) => {
-    const amp = 0.35 + 0.65 * Math.abs(Math.sin(scene.index * 1.3 + bi * 0.6));
-    const bh = Math.trunc(8 + amp * 28);
-    const bx = specX0 + bi * gap + Math.trunc((gap - bw) / 2);
-    const col = bi % 2 === 0 ? rgbStr(accentA) : rgbStr(accentB);
-    return `<rect x="${bx}" y="${specBaseY - bh}" width="${bw}" height="${bh}" rx="${Math.max(2, Math.trunc(bw / 2))}" fill="${col}" fill-opacity="0.88"/>`;
-  }).join('');
-
-  const progressRatio = scene.index / 3;
-  const barX = Math.trunc(w * 0.16);
-  const barTotalW = Math.trunc(w * 0.68);
-  const barY = Math.trunc(h * 0.925);
+  const [bgDark, accentA, accentB] = plan.palette;
+  const worldSvg = buildWorldSvgElements(w, h, plan, sceneIdx, frameProgress);
 
   const svg = `
   <svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
@@ -459,25 +705,58 @@ async function renderSceneCardPng(
         <stop offset="55%" stop-color="${rgbStr(accentA)}" stop-opacity="0.45"/>
         <stop offset="100%" stop-color="${rgbStr(accentB)}" stop-opacity="0.35"/>
       </linearGradient>
-      <radialGradient id="glow" cx="50%" cy="32%" r="48%">
-        <stop offset="0%" stop-color="${rgbStr(accentB)}" stop-opacity="0.45"/>
+      <radialGradient id="glow" cx="50%" cy="32%" r="52%">
+        <stop offset="0%" stop-color="${rgbStr(accentB)}" stop-opacity="0.38"/>
         <stop offset="100%" stop-color="${rgbStr(bgDark)}" stop-opacity="0"/>
       </radialGradient>
     </defs>
     <rect width="${w}" height="${h}" fill="${rgbStr(bgDark)}"/>
     <rect width="${w}" height="${h}" fill="url(#bgGrad)"/>
     <rect width="${w}" height="${h}" fill="url(#glow)"/>
-    <rect x="${pillX}" y="${pillY}" width="${pillW}" height="34" rx="17" fill="#080e1e" fill-opacity="0.82" stroke="${rgbStr(accentB)}" stroke-width="2"/>
-    <text x="${Math.trunc(w / 2)}" y="${pillY + 22}" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="${badgeSize}" fill="#f8fafc">${escapeXml(`${scene.badge} · ${roleBadge}`)}</text>
-    <rect x="${cardX}" y="${cardY}" width="${cardW}" height="${cardH}" rx="24" fill="#0b1224" fill-opacity="0.72" stroke="${rgbStr(accentA)}" stroke-opacity="0.65" stroke-width="2"/>
-    ${textElements}
-    <text x="${Math.trunc(w / 2)}" y="${cardY + cardH - 28}" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="600" font-size="${badgeSize}" fill="${rgbStr(accentB)}">CUTCLIP AI STORYTELLER</text>
-    ${bars}
-    <rect x="${barX}" y="${barY}" width="${barTotalW}" height="5" rx="3" fill="#1e293b" fill-opacity="0.8"/>
-    <rect x="${barX}" y="${barY}" width="${Math.max(8, Math.trunc(barTotalW * progressRatio))}" height="5" rx="3" fill="${rgbStr(accentB)}"/>
+    ${worldSvg}
   </svg>`;
 
   await sharp(Buffer.from(svg)).png().toFile(outPath);
+}
+
+function buildSceneVisualPrompts(prompt: string, niche: string): [string, string, string] {
+  const clean = prompt.replace(/\s+/g, ' ').trim() || 'cinematic nature landscape';
+  const nicheStyle =
+    niche && niche !== 'auto_detect' && niche !== 'mini_vlog'
+      ? `, ${niche.replace(/_/g, ' ')} aesthetic`
+      : '';
+  const suffix = `${nicheStyle}, cinematic lighting, ultra detailed, vivid colors, no text, no words, no letters, no watermark`;
+  return [
+    `Wide establishing shot of ${clean}${suffix}`,
+    `Dynamic mid-action close-up of ${clean}${suffix}`,
+    `Dramatic golden-hour finale shot of ${clean}${suffix}`,
+  ];
+}
+
+async function fetchOpenSourceAiKeyframePng(
+  scenePrompt: string,
+  w: number,
+  h: number,
+  seed: number,
+  outPath: string,
+): Promise<boolean> {
+  try {
+    const aiW = w > h ? 768 : 512;
+    const aiH = w > h ? 432 : w === h ? 512 : 896;
+    const encoded = encodeURIComponent(scenePrompt.slice(0, 280));
+    const url = `https://image.pollinations.ai/prompt/${encoded}?width=${aiW}&height=${aiH}&model=flux&nologo=true&seed=${seed}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(22000) });
+    if (!res.ok) return false;
+    const arr = await res.arrayBuffer();
+    if (arr.byteLength < 2048) return false;
+    await sharp(Buffer.from(arr))
+      .resize(w, h, { fit: 'cover', position: 'centre' })
+      .png()
+      .toFile(outPath);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function synthesizePromptVideoMp4(params: {
@@ -502,10 +781,7 @@ export async function synthesizePromptVideoMp4(params: {
   } = params;
 
   const tplPreset = getTemplatePreset(templateId);
-  const roleBadge = tplPreset
-    ? tplPreset.role_badge
-    : niche.replace(/_/g, ' ').toUpperCase();
-  const palette = tplPreset ? tplPreset.palette : NICHE_PALETTES[niche] ?? DEFAULT_PALETTE;
+  const plan = parsePromptVisualPlan(prompt, niche, tplPreset);
   const [scenes, words] = buildPromptScenesAndWords(prompt, niche, durationSec);
 
   const [w, h] =
@@ -515,6 +791,7 @@ export async function synthesizePromptVideoMp4(params: {
         ? [720, 900]
         : [720, 1280];
   const fps = 24;
+  const framesPerScene = 10;
 
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cutclip_prompt_'));
@@ -535,23 +812,67 @@ export async function synthesizePromptVideoMp4(params: {
       Math.max(6.0, durationSec),
     );
 
-    const cardPaths: string[] = [];
+    const allowRemoteAi =
+      !process.env.NODE_TEST_CONTEXT &&
+      process.env.NODE_ENV !== 'test' &&
+      process.env.CUTCLIP_OFFLINE_AI !== '1';
+
+    let usedAiKeyframes = false;
+    const aiPaths = scenes.map((_, idx) => path.join(tmpDir, `ai_scene_${idx}.png`));
+    if (allowRemoteAi) {
+      const scenePrompts = buildSceneVisualPrompts(prompt, niche);
+      const baseSeed = Math.floor(Date.now() % 100000);
+      const results = await Promise.all(
+        scenes.map((_, idx) =>
+          fetchOpenSourceAiKeyframePng(
+            scenePrompts[idx] ?? scenePrompts[0],
+            w,
+            h,
+            baseSeed + idx * 17,
+            aiPaths[idx],
+          ),
+        ),
+      );
+      usedAiKeyframes = results.every(Boolean);
+    }
+
     const args: string[] = ['-y'];
     const filterParts: string[] = [];
     const concatInputs: string[] = [];
 
-    for (let i = 0; i < scenes.length; i += 1) {
-      const sc = scenes[i];
-      const scDur = Math.max(0.5, roundN(sc.end - sc.start, 3));
-      const cardPath = path.join(tmpDir, `scene_${i}.png`);
-      await renderSceneCardPng(cardPath, w, h, sc, roleBadge, palette);
-      cardPaths.push(cardPath);
-      args.push('-loop', '1', '-framerate', String(fps), '-t', scDur.toFixed(3), '-i', cardPath);
-      const nFrames = Math.max(12, Math.round(scDur * fps));
-      filterParts.push(
-        `[${i}:v]scale=${w}:${h},zoompan=z='1.0+0.05*min(1\\,on/${nFrames})':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${w}x${h}:fps=${fps},setsar=1[sv${i}]`,
-      );
-      concatInputs.push(`[sv${i}]`);
+    if (usedAiKeyframes) {
+      for (let i = 0; i < scenes.length; i += 1) {
+        const sc = scenes[i];
+        const scDur = Math.max(0.5, roundN(sc.end - sc.start, 3));
+        const nFrames = Math.max(12, Math.round(scDur * fps));
+        args.push('-loop', '1', '-framerate', String(fps), '-t', scDur.toFixed(3), '-i', aiPaths[i]);
+        const motionExpr =
+          i === 0
+            ? `z='1.0+0.12*min(1\\,on/${nFrames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`
+            : i === 1
+              ? `z='1.10':x='(iw-iw/zoom)*(0.2+0.6*min(1\\,on/${nFrames}))':y='ih/2-(ih/zoom/2)'`
+              : `z='1.12-0.10*min(1\\,on/${nFrames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`;
+        filterParts.push(
+          `[${i}:v]scale=${w}:${h},zoompan=${motionExpr}:d=1:s=${w}x${h}:fps=${fps},setsar=1[sv${i}]`,
+        );
+        concatInputs.push(`[sv${i}]`);
+      }
+    } else {
+      for (let i = 0; i < scenes.length; i += 1) {
+        const sc = scenes[i];
+        const scDur = Math.max(0.5, roundN(sc.end - sc.start, 3));
+        const seqPattern = path.join(tmpDir, `scene_${i}_%02d.png`);
+        for (let f = 0; f < framesPerScene; f += 1) {
+          const framePath = path.join(tmpDir, `scene_${i}_${String(f).padStart(2, '0')}.png`);
+          await renderAnimatedSceneFramePng(framePath, w, h, plan, i, f / Math.max(1, framesPerScene - 1));
+        }
+        const inRate = Math.max(0.5, framesPerScene / scDur);
+        args.push('-framerate', inRate.toFixed(4), '-i', seqPattern);
+        filterParts.push(
+          `[${i}:v]scale=${w}:${h},fps=${fps},setsar=1[sv${i}]`,
+        );
+        concatInputs.push(`[sv${i}]`);
+      }
     }
 
     const audioInIdx = scenes.length;

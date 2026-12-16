@@ -116,13 +116,14 @@ export function PlatformBifurcationCard({
         {(['youtube', 'instagram', 'facebook'] as PlatformKey[]).map(key => {
           const selected = activePlatform === key;
           const accent = PLATFORM_ALGO_RULES[key].accentColor;
+          const tabLabel = key === 'instagram' ? 'REELS' : key.toUpperCase();
           return (
             <Pressable
               key={key}
               testID={`platform-tab-${key}`}
               accessibilityRole="tab"
               accessibilityState={{ selected }}
-              accessibilityLabel={`${key} platform package`}
+              accessibilityLabel={`${tabLabel} platform package`}
               android_ripple={{ color: theme.ripple }}
               onPress={() => setActivePlatform(key)}
               style={({ pressed }) => [
@@ -136,7 +137,7 @@ export function PlatformBifurcationCard({
             >
               <View style={[styles.tabDot, { backgroundColor: accent }]} />
               <Text style={[styles.tabText, selected && styles.tabTextActive]}>
-                {key.toUpperCase()}
+                {tabLabel}
               </Text>
             </Pressable>
           );
@@ -232,7 +233,7 @@ export function PlatformBifurcationCard({
           </View>
           <TextInput
             multiline
-            accessibilityLabel="Instagram Reels caption"
+            accessibilityLabel="Vertical Reels caption"
             value={ig?.caption ?? ''}
             onChangeText={updateInstagramCaption}
             style={styles.textArea}

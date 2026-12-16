@@ -1,6 +1,7 @@
 import type {
   AspectRatioOption,
   BitrateTier,
+  CompositionBlueprint,
   ContentCategory,
   ExportFps,
   PlatformKey,
@@ -8,6 +9,7 @@ import type {
   TargetPlatform,
   VideoCodec,
 } from '../types/cutclip';
+import type { LottiePresetId } from './lottieAnimations';
 
 export interface NicheCardPreset {
   id: ContentCategory;
@@ -643,6 +645,8 @@ export type StickerTab = 'emojis' | 'stickers' | 'gif';
 export type EmojiSubGroup = 'All' | 'Faces' | 'Hands' | 'Vibes' | 'Creator' | 'Travel';
 export type StickerCategory =
   | 'Emojis'
+  | 'IG Stories'
+  | 'Seasonal'
   | 'CTA'
   | 'Social'
   | 'Comic FX'
@@ -651,15 +655,46 @@ export type StickerCategory =
   | 'Shapes'
   | 'GIF';
 
+export type StickerRenderStyle =
+  | 'editorial'
+  | 'glass'
+  | 'neon'
+  | 'comic'
+  | 'cta'
+  | 'studio'
+  | 'ig_location'
+  | 'ig_music'
+  | 'ig_mention'
+  | 'ig_poll'
+  | 'ig_time'
+  | 'polaroid'
+  | 'festive';
+
+export type GifVectorStyle =
+  | 'vinyl_spin'
+  | 'sparkle_burst'
+  | 'neon_arrow'
+  | 'rec_reticle'
+  | 'eq_bars'
+  | 'heart_aura'
+  | 'fire_flame'
+  | 'confetti_pop'
+  | 'glitch_scan'
+  | 'bell_shake'
+  | 'crown_glow'
+  | 'swipe_hand';
+
 export interface StudioStickerPreset {
   id: string;
   emoji: string;
   label: string;
   badgeText: string;
+  subText?: string;
   category: StickerCategory;
   subGroup?: string;
   emojiGroup?: Exclude<EmojiSubGroup, 'All'>;
-  subStyle?: 'editorial' | 'glass' | 'neon' | 'comic' | 'cta' | 'studio';
+  subStyle?: StickerRenderStyle;
+  gifStyle?: GifVectorStyle;
   variant: 'cta' | 'badge' | 'neon' | 'comic' | 'emoji' | 'gif';
   loopMotion?: 'pulse' | 'bounce' | 'float' | 'flash' | 'swing';
   bgHex: string;
@@ -670,7 +705,27 @@ export interface StudioStickerPreset {
 export const EMOJI_SUBGROUPS: EmojiSubGroup[] = ['All', 'Faces', 'Hands', 'Vibes', 'Creator', 'Travel'];
 
 export const STICKER_PACK: StudioStickerPreset[] = [
-  // Sleek Editorial & Creator CTA Badges (7)
+  // Creator Story Interactive-Style Stickers (10)
+  { id: 'ig_location_city', emoji: '📍', label: 'LOCATION PIN', badgeText: '📍 GOLDEN HOUR SPOT', subText: 'CREATOR PIN', category: 'IG Stories', subStyle: 'ig_location', variant: 'badge', bgHex: '#ffffff', accentHex: '#7c3aed', keywords: ['reels', 'location', 'pin', 'place', 'travel'] },
+  { id: 'ig_location_mumbai', emoji: '📍', label: 'CITY PIN', badgeText: '📍 MUMBAI · IN', subText: 'STORY LOCATION', category: 'IG Stories', subStyle: 'ig_location', variant: 'badge', bgHex: '#f8fafc', accentHex: '#e11d48', keywords: ['mumbai', 'india', 'city', 'location', 'reels'] },
+  { id: 'ig_music_widget', emoji: '♫', label: 'MUSIC CARD', badgeText: 'NOW PLAYING', subText: 'Midnight Lo-Fi · Studio Audio', category: 'IG Stories', subStyle: 'ig_music', variant: 'neon', bgHex: '#111827', accentHex: '#34d399', keywords: ['music', 'song', 'spotify', 'reels', 'audio'] },
+  { id: 'ig_mention_tag', emoji: '@', label: '@MENTION', badgeText: '@CREATOR.REEL', subText: 'STORY MENTION', category: 'IG Stories', subStyle: 'ig_mention', variant: 'badge', bgHex: '#fdf2f8', accentHex: '#db2777', keywords: ['mention', 'tag', 'reels', 'profile', 'user'] },
+  { id: 'ig_hashtag_reel', emoji: '#', label: '#HASHTAG', badgeText: '#REELS2027', subText: 'TRENDING TAG', category: 'IG Stories', subStyle: 'ig_mention', variant: 'neon', bgHex: '#fff7ed', accentHex: '#ea580c', keywords: ['hashtag', 'reels', 'viral', 'shorts'] },
+  { id: 'ig_rate_slider', emoji: '😍', label: 'EMOJI SLIDER', badgeText: 'RATE THIS FIT 😍', subText: '───●── 100%', category: 'IG Stories', subStyle: 'ig_poll', variant: 'badge', bgHex: '#1e1b4b', accentHex: '#f472b6', keywords: ['slider', 'rate', 'reels', 'poll', 'reaction'] },
+  { id: 'ig_poll_card', emoji: '📊', label: 'STORY POLL', badgeText: 'VIBE CHECK?', subText: '🔥 OBSESSED  |  ✨ YES', category: 'IG Stories', subStyle: 'ig_poll', variant: 'badge', bgHex: '#0f172a', accentHex: '#38bdf8', keywords: ['poll', 'vote', 'reels', 'yes', 'question'] },
+  { id: 'ig_time_clock', emoji: '🕒', label: 'TIME STAMP', badgeText: '07:45 PM', subText: 'DEC 2026 · LIVE', category: 'IG Stories', subStyle: 'ig_time', variant: 'badge', bgHex: '#090d16', accentHex: '#f8fafc', keywords: ['time', 'clock', 'hour', 'stamp', 'reels'] },
+  { id: 'ig_polaroid_stamp', emoji: '📷', label: 'INSTANT FILM', badgeText: 'MEMORIES // 01', subText: 'KODAK PORTRA 400', category: 'IG Stories', subStyle: 'polaroid', variant: 'badge', bgHex: '#f8fafc', accentHex: '#18181b', keywords: ['polaroid', 'frame', 'photo', 'aesthetic', 'film'] },
+  { id: 'ig_qna_box', emoji: '💬', label: 'ASK BOX', badgeText: 'DROP A THOUGHT', subText: 'Type something...', category: 'IG Stories', subStyle: 'ig_poll', variant: 'badge', bgHex: '#312e81', accentHex: '#e0e7ff', keywords: ['ask', 'question', 'qna', 'comment', 'reels'] },
+
+  // Seasonal & Festival Designer Stickers (7)
+  { id: 'seas_xmas_glow', emoji: '🎄', label: 'XMAS 2026', badgeText: '🎄 MERRY & BRIGHT', subText: 'DECEMBER 25', category: 'Seasonal', subStyle: 'festive', variant: 'neon', bgHex: '#450a0a', accentHex: '#fbbf24', keywords: ['christmas', 'xmas', 'december', 'holiday', 'winter'] },
+  { id: 'seas_nye_2027', emoji: '🎆', label: 'HELLO 2027', badgeText: '🎆 2027 ERA', subText: 'MIDNIGHT DROP', category: 'Seasonal', subStyle: 'festive', variant: 'neon', bgHex: '#1e1b4b', accentHex: '#facc15', keywords: ['new year', '2027', 'party', 'countdown', 'nye'] },
+  { id: 'seas_uttarayan', emoji: '🪁', label: 'KAI PO CHE', badgeText: '🪁 KAI PO CHE!', subText: 'UTTARAYAN JAN 14', category: 'Seasonal', subStyle: 'festive', variant: 'badge', bgHex: '#0c4a6e', accentHex: '#fbbf24', keywords: ['uttarayan', 'kite', 'makar sankranti', 'festival'] },
+  { id: 'seas_diwali_diya', emoji: '🪔', label: 'SHUBH DIWALI', badgeText: '🪔 LIGHTS & GLOW', subText: 'FESTIVE NIGHTS', category: 'Seasonal', subStyle: 'festive', variant: 'neon', bgHex: '#451a03', accentHex: '#fde047', keywords: ['diwali', 'diya', 'festive', 'lights'] },
+  { id: 'seas_holi_color', emoji: '🎨', label: 'HOLI HAI', badgeText: '🎨 COLOR SPLASH', subText: 'SPRING FEST', category: 'Seasonal', subStyle: 'festive', variant: 'badge', bgHex: '#831843', accentHex: '#22d3ee', keywords: ['holi', 'color', 'spring', 'festival'] },
+  { id: 'seas_winter_cozy', emoji: '❄️', label: 'WINTER COZY', badgeText: '❄️ SNOW SEASON', subText: 'CHAI & HOODIES', category: 'Seasonal', subStyle: 'glass', variant: 'badge', bgHex: '#0f172a', accentHex: '#bae6fd', keywords: ['winter', 'snow', 'cold', 'cozy', 'december'] },
+
+  // Sleek Editorial & Creator CTA Badges (8)
   { id: 'subscribe', emoji: '▶', label: 'SUBSCRIBE', badgeText: '▶ SUBSCRIBE', category: 'CTA', subStyle: 'cta', variant: 'cta', bgHex: '#dc2626', accentHex: '#ffffff', keywords: ['subscribe', 'youtube', 'bell', 'channel', 'follow'] },
   { id: 'follow', emoji: '+', label: 'FOLLOW +', badgeText: '+ FOLLOW', category: 'CTA', subStyle: 'glass', variant: 'cta', bgHex: '#312e81', accentHex: '#e0e7ff', keywords: ['follow', 'social', 'profile', 'creator'] },
   { id: 'save_post', emoji: '★', label: 'SAVE REEL', badgeText: '★ SAVE THIS', category: 'CTA', subStyle: 'neon', variant: 'neon', bgHex: '#0f172a', accentHex: '#38bdf8', keywords: ['save', 'bookmark', 'star', 'reel', 'tips'] },
@@ -797,36 +852,31 @@ export const STICKER_PACK: StudioStickerPreset[] = [
   { id: 'em_bento', emoji: '🍱', label: 'Foodie', badgeText: '🍱', category: 'Emojis', emojiGroup: 'Travel', variant: 'emoji', bgHex: '#141720', accentHex: '#ffffff', keywords: ['food', 'sushi', 'lunch', 'restaurant'] },
   { id: 'em_car', emoji: '🏎️', label: 'Drive', badgeText: '🏎️', category: 'Emojis', emojiGroup: 'Travel', variant: 'emoji', bgHex: '#141720', accentHex: '#ffffff', keywords: ['car', 'drive', 'speed', 'roadtrip'] },
 
-  // Animated Loop Motion GIFs (24 — sleek creator animations with rich keywords)
-  { id: 'gif_live_pulse', emoji: '🔴', label: 'LIVE PULSE', badgeText: 'LIVE · ON AIR', category: 'GIF', subGroup: 'Motion Loops', variant: 'gif', loopMotion: 'pulse', bgHex: '#7f1d1d', accentHex: '#fca5a5', keywords: ['live', 'pulse', 'stream', 'on air'] },
-  { id: 'gif_sparkle', emoji: '✨', label: 'SPARKLE FX', badgeText: 'SPARKLE LOOP', category: 'GIF', subGroup: 'Motion Loops', variant: 'gif', loopMotion: 'flash', bgHex: '#1e1b4b', accentHex: '#93c5fd', keywords: ['sparkle', 'glitter', 'glow', 'stars'] },
-  { id: 'gif_fire_loop', emoji: '🔥', label: 'FIRE BOOST', badgeText: 'TRENDING', category: 'GIF', subGroup: 'Reactions', variant: 'gif', loopMotion: 'bounce', bgHex: '#7c2d12', accentHex: '#fdba74', keywords: ['fire', 'trending', 'viral', 'hot'] },
-  { id: 'gif_heart_pop', emoji: '💖', label: 'HEART POP', badgeText: 'LOVE IT', category: 'GIF', subGroup: 'Reactions', variant: 'gif', loopMotion: 'pulse', bgHex: '#831843', accentHex: '#f9a8d4', keywords: ['heart', 'love', 'like', 'cute'] },
-  { id: 'gif_clapper', emoji: '🎬', label: 'ACTION TAKE', badgeText: 'ACTION', category: 'GIF', subGroup: 'Creator HUD', variant: 'gif', loopMotion: 'swing', bgHex: '#141720', accentHex: '#e2e8f0', keywords: ['action', 'cinema', 'movie', 'clapper'] },
-  { id: 'gif_swipe_up', emoji: '⬆️', label: 'SWIPE UP', badgeText: 'SWIPE UP', category: 'GIF', subGroup: 'CTAs', variant: 'gif', loopMotion: 'float', bgHex: '#1e3a8a', accentHex: '#93c5fd', keywords: ['swipe', 'up', 'arrow', 'link'] },
-  { id: 'gif_neon_bolt', emoji: '⚡', label: 'ENERGY FLASH', badgeText: 'HIGH ENERGY', category: 'GIF', subGroup: 'Motion Loops', variant: 'gif', loopMotion: 'flash', bgHex: '#713f12', accentHex: '#fde047', keywords: ['energy', 'bolt', 'flash', 'fast'] },
-  { id: 'gif_confetti', emoji: '🎉', label: 'CELEBRATE', badgeText: 'PARTY FX', category: 'GIF', subGroup: 'Reactions', variant: 'gif', loopMotion: 'bounce', bgHex: '#064e3b', accentHex: '#6ee7b7', keywords: ['confetti', 'party', 'happy', 'win'] },
-  { id: 'gif_bell_ring', emoji: '🔔', label: 'NOTIFY BELL', badgeText: 'SUBSCRIBE', category: 'GIF', subGroup: 'CTAs', variant: 'gif', loopMotion: 'swing', bgHex: '#991b1b', accentHex: '#fef08a', keywords: ['bell', 'subscribe', 'notify', 'youtube'] },
-  { id: 'gif_eyes_blink', emoji: '👀', label: 'WATCH CLOSE', badgeText: 'LOOK HERE', category: 'GIF', subGroup: 'Reactions', variant: 'gif', loopMotion: 'bounce', bgHex: '#1c202b', accentHex: '#f8fafc', keywords: ['eyes', 'look', 'watch', 'attention'] },
-  { id: 'gif_rec_blink', emoji: '⭕', label: 'REC [BLINK]', badgeText: 'REC · 4K', category: 'GIF', subGroup: 'Creator HUD', variant: 'gif', loopMotion: 'flash', bgHex: '#090b10', accentHex: '#ef4444', keywords: ['rec', 'camera', 'record', '4k'] },
-  { id: 'gif_rocket', emoji: '🚀', label: 'LAUNCH FLY', badgeText: 'VIRAL BOOST', category: 'GIF', subGroup: 'Motion Loops', variant: 'gif', loopMotion: 'float', bgHex: '#172554', accentHex: '#38bdf8', keywords: ['rocket', 'launch', 'viral', 'fly'] },
-  { id: 'gif_hundred', emoji: '💯', label: '100 BOUNCE', badgeText: '100% REAL', category: 'GIF', subGroup: 'Reactions', variant: 'gif', loopMotion: 'pulse', bgHex: '#065f46', accentHex: '#a7f3d0', keywords: ['100', 'real', 'true', 'bounce'] },
-  { id: 'gif_dm_bounce', emoji: '💬', label: 'COMMENT', badgeText: 'COMMENT NOW', category: 'GIF', subGroup: 'CTAs', variant: 'gif', loopMotion: 'float', bgHex: '#312e81', accentHex: '#c7d2fe', keywords: ['comment', 'dm', 'chat', 'reply'] },
-  { id: 'gif_music_vibe', emoji: '🎵', label: 'BEAT WAVE', badgeText: 'AUDIO VIBE', category: 'GIF', subGroup: 'Creator HUD', variant: 'gif', loopMotion: 'swing', bgHex: '#134e4a', accentHex: '#5eead4', keywords: ['music', 'audio', 'song', 'vibe'] },
-  { id: 'gif_arrow_tap', emoji: '👇', label: 'TAP LINK', badgeText: 'CLICK BELOW', category: 'GIF', subGroup: 'CTAs', variant: 'gif', loopMotion: 'bounce', bgHex: '#1e293b', accentHex: '#60a5fa', keywords: ['tap', 'link', 'below', 'arrow'] },
-  { id: 'gif_glitch_cam', emoji: '📺', label: 'GLITCH CAM', badgeText: 'GLITCH FX', category: 'GIF', subGroup: 'Aesthetic FX', variant: 'gif', loopMotion: 'flash', bgHex: '#164e63', accentHex: '#22d3ee', keywords: ['glitch', 'tv', 'cyber', 'retro'] },
-  { id: 'gif_beat_bars', emoji: '📶', label: 'BEAT EQ', badgeText: 'BEAT SYNC', category: 'GIF', subGroup: 'Aesthetic FX', variant: 'gif', loopMotion: 'bounce', bgHex: '#312e81', accentHex: '#a5b4fc', keywords: ['beat', 'eq', 'equalizer', 'music'] },
-  { id: 'gif_halo_spin', emoji: '💫', label: 'HALO AURA', badgeText: 'GLOW AURA', category: 'GIF', subGroup: 'Aesthetic FX', variant: 'gif', loopMotion: 'swing', bgHex: '#4a044e', accentHex: '#f0abfc', keywords: ['halo', 'glow', 'star', 'aura'] },
-  { id: 'gif_countdown', emoji: '⏱️', label: '3-2-1 DROP', badgeText: '3 · 2 · 1 GO', category: 'GIF', subGroup: 'Motion Loops', variant: 'gif', loopMotion: 'pulse', bgHex: '#7f1d1d', accentHex: '#fde047', keywords: ['countdown', '321', 'timer', 'drop'] },
-  { id: 'gif_star_burst', emoji: '🌟', label: 'STAR BURST', badgeText: 'STARLIGHT', category: 'GIF', subGroup: 'Aesthetic FX', variant: 'gif', loopMotion: 'flash', bgHex: '#713f12', accentHex: '#fef08a', keywords: ['star', 'shine', 'gold', 'sparkle'] },
-  { id: 'gif_verified', emoji: '💠', label: 'PRO BADGE', badgeText: 'VERIFIED PRO', category: 'GIF', subGroup: 'Creator HUD', variant: 'gif', loopMotion: 'pulse', bgHex: '#0c4a6e', accentHex: '#7dd3fc', keywords: ['verified', 'pro', 'badge', 'diamond'] },
-  { id: 'gif_swipe_next', emoji: '👉', label: 'SWIPE NEXT', badgeText: 'NEXT PART →', category: 'GIF', subGroup: 'CTAs', variant: 'gif', loopMotion: 'float', bgHex: '#4c1d95', accentHex: '#ddd6fe', keywords: ['swipe', 'next', 'arrow', 'part'] },
-  { id: 'gif_clap_hype', emoji: '👏', label: 'APPLAUSE', badgeText: 'BRAVO !!', category: 'GIF', subGroup: 'Reactions', variant: 'gif', loopMotion: 'bounce', bgHex: '#065f46', accentHex: '#6ee7b7', keywords: ['clap', 'bravo', 'happy', 'win'] },
-  { id: 'gif_spectrum', emoji: '〰', label: 'AUDIO WAVE', badgeText: 'SPECTRUM', category: 'GIF', subGroup: 'Aesthetic FX', variant: 'gif', loopMotion: 'pulse', bgHex: '#0f172a', accentHex: '#2dd4bf', keywords: ['audio', 'wave', 'sound', 'spectrum'] },
-  { id: 'gif_sub_bell', emoji: '🔔', label: 'SUB + BELL', badgeText: 'SUB + BELL', category: 'GIF', subGroup: 'CTAs', variant: 'gif', loopMotion: 'bounce', bgHex: '#b91c1c', accentHex: '#ffffff', keywords: ['subscribe', 'bell', 'channel'] },
-  { id: 'gif_ffwd', emoji: '⏩', label: 'FAST FWD', badgeText: '>> SPEED 2X', category: 'GIF', subGroup: 'Creator HUD', variant: 'gif', loopMotion: 'flash', bgHex: '#1e293b', accentHex: '#38bdf8', keywords: ['fast', 'speed', '2x', 'forward'] },
-  { id: 'gif_flash_rec', emoji: '●', label: 'CAM REC', badgeText: '● REC 60FPS', category: 'GIF', subGroup: 'Creator HUD', variant: 'gif', loopMotion: 'flash', bgHex: '#090b10', accentHex: '#f87171', keywords: ['camera', 'rec', '60fps'] },
-  { id: 'gif_save_pin', emoji: '📌', label: 'SAVE REEL', badgeText: '📌 SAVE REEL', category: 'GIF', subGroup: 'CTAs', variant: 'gif', loopMotion: 'pulse', bgHex: '#064e3b', accentHex: '#6ee7b7', keywords: ['save', 'pin', 'reel', 'bookmark'] },
+  // Animated Vector Loop GIFs (24 — Instagram/InShot crisp SVG animated motion stickers)
+  { id: 'gif_live_pulse', emoji: '🔴', label: 'LIVE PULSE', badgeText: 'LIVE · ON AIR', subText: 'VECTOR PULSE', category: 'GIF', subGroup: 'Creator HUD', gifStyle: 'rec_reticle', variant: 'gif', loopMotion: 'pulse', bgHex: '#7f1d1d', accentHex: '#fca5a5', keywords: ['live', 'pulse', 'stream', 'on air'] },
+  { id: 'gif_sparkle', emoji: '✨', label: 'SPARKLE FX', badgeText: 'SPARKLE AURA', subText: 'GLOW BURST', category: 'GIF', subGroup: 'Motion Loops', gifStyle: 'sparkle_burst', variant: 'gif', loopMotion: 'flash', bgHex: '#1e1b4b', accentHex: '#93c5fd', keywords: ['sparkle', 'glitter', 'glow', 'stars'] },
+  { id: 'gif_fire_loop', emoji: '🔥', label: 'FIRE BOOST', badgeText: 'TRENDING', subText: 'VIRAL FLAME', category: 'GIF', subGroup: 'Reactions', gifStyle: 'fire_flame', variant: 'gif', loopMotion: 'bounce', bgHex: '#7c2d12', accentHex: '#fdba74', keywords: ['fire', 'trending', 'viral', 'hot'] },
+  { id: 'gif_heart_pop', emoji: '💖', label: 'HEART POP', badgeText: 'LOVE IT', subText: 'DOUBLE TAP', category: 'GIF', subGroup: 'Reactions', gifStyle: 'heart_aura', variant: 'gif', loopMotion: 'pulse', bgHex: '#831843', accentHex: '#f9a8d4', keywords: ['heart', 'love', 'like', 'cute'] },
+  { id: 'gif_clapper', emoji: '🎬', label: 'VINYL SPIN', badgeText: 'NOW PLAYING', subText: 'VINYL LOOP', category: 'GIF', subGroup: 'Creator HUD', gifStyle: 'vinyl_spin', variant: 'gif', loopMotion: 'swing', bgHex: '#141720', accentHex: '#34d399', keywords: ['music', 'vinyl', 'audio', 'playing', 'action'] },
+  { id: 'gif_swipe_up', emoji: '⬆️', label: 'NEON ARROW', badgeText: 'LOOK HERE', subText: 'HAND DRAWN', category: 'GIF', subGroup: 'CTAs', gifStyle: 'neon_arrow', variant: 'gif', loopMotion: 'float', bgHex: '#1e3a8a', accentHex: '#93c5fd', keywords: ['swipe', 'up', 'arrow', 'link', 'scribble'] },
+  { id: 'gif_neon_bolt', emoji: '⚡', label: 'ENERGY FLASH', badgeText: 'HIGH ENERGY', subText: 'ELECTRIC FX', category: 'GIF', subGroup: 'Motion Loops', gifStyle: 'sparkle_burst', variant: 'gif', loopMotion: 'flash', bgHex: '#713f12', accentHex: '#fde047', keywords: ['energy', 'bolt', 'flash', 'fast'] },
+  { id: 'gif_confetti', emoji: '🎉', label: 'CONFETTI POP', badgeText: 'PARTY FX', subText: 'FESTIVE BURST', category: 'GIF', subGroup: 'Reactions', gifStyle: 'confetti_pop', variant: 'gif', loopMotion: 'bounce', bgHex: '#064e3b', accentHex: '#6ee7b7', keywords: ['confetti', 'party', 'happy', 'win', 'celebrate'] },
+  { id: 'gif_bell_ring', emoji: '🔔', label: 'NOTIFY BELL', badgeText: 'SUBSCRIBE', subText: 'RING SWING', category: 'GIF', subGroup: 'CTAs', gifStyle: 'bell_shake', variant: 'gif', loopMotion: 'swing', bgHex: '#991b1b', accentHex: '#fef08a', keywords: ['bell', 'subscribe', 'notify', 'youtube'] },
+  { id: 'gif_eyes_blink', emoji: '👀', label: 'WATCH CLOSE', badgeText: 'WAIT FOR IT', subText: 'REACTION FX', category: 'GIF', subGroup: 'Reactions', gifStyle: 'heart_aura', variant: 'gif', loopMotion: 'bounce', bgHex: '#1c202b', accentHex: '#f8fafc', keywords: ['eyes', 'look', 'watch', 'attention'] },
+  { id: 'gif_rec_blink', emoji: '⭕', label: 'CAM RETICLE', badgeText: 'REC · 4K', subText: 'VIEWFINDER', category: 'GIF', subGroup: 'Creator HUD', gifStyle: 'rec_reticle', variant: 'gif', loopMotion: 'flash', bgHex: '#090b10', accentHex: '#ef4444', keywords: ['rec', 'camera', 'record', '4k'] },
+  { id: 'gif_rocket', emoji: '🚀', label: 'LAUNCH FLY', badgeText: 'VIRAL BOOST', subText: 'FLOAT TRAIL', category: 'GIF', subGroup: 'Motion Loops', gifStyle: 'neon_arrow', variant: 'gif', loopMotion: 'float', bgHex: '#172554', accentHex: '#38bdf8', keywords: ['rocket', 'launch', 'viral', 'fly'] },
+  { id: 'gif_hundred', emoji: '💯', label: 'CROWN VIP', badgeText: '100% REAL', subText: 'GOLD HALO', category: 'GIF', subGroup: 'Reactions', gifStyle: 'crown_glow', variant: 'gif', loopMotion: 'pulse', bgHex: '#065f46', accentHex: '#a7f3d0', keywords: ['100', 'real', 'true', 'bounce', 'crown'] },
+  { id: 'gif_dm_bounce', emoji: '💬', label: 'COMMENT', badgeText: 'COMMENT NOW', subText: 'IG PROMPT', category: 'GIF', subGroup: 'CTAs', gifStyle: 'swipe_hand', variant: 'gif', loopMotion: 'float', bgHex: '#312e81', accentHex: '#c7d2fe', keywords: ['comment', 'dm', 'chat', 'reply'] },
+  { id: 'gif_music_vibe', emoji: '🎵', label: 'SOUNDWAVE', badgeText: 'AUDIO VIBE', subText: 'LIVE BARS', category: 'GIF', subGroup: 'Creator HUD', gifStyle: 'eq_bars', variant: 'gif', loopMotion: 'swing', bgHex: '#134e4a', accentHex: '#5eead4', keywords: ['music', 'audio', 'song', 'vibe'] },
+  { id: 'gif_arrow_tap', emoji: '👇', label: 'TAP LINK', badgeText: 'CLICK BELOW', subText: 'BOUNCE POINTER', category: 'GIF', subGroup: 'CTAs', gifStyle: 'swipe_hand', variant: 'gif', loopMotion: 'bounce', bgHex: '#1e293b', accentHex: '#60a5fa', keywords: ['tap', 'link', 'below', 'arrow'] },
+  { id: 'gif_glitch_cam', emoji: '📺', label: 'GLITCH SCAN', badgeText: 'GLITCH FX', subText: 'RGB PRISM', category: 'GIF', subGroup: 'Aesthetic FX', gifStyle: 'glitch_scan', variant: 'gif', loopMotion: 'flash', bgHex: '#164e63', accentHex: '#22d3ee', keywords: ['glitch', 'tv', 'cyber', 'retro'] },
+  { id: 'gif_beat_bars', emoji: '📶', label: 'BEAT EQ', badgeText: 'BEAT SYNC', subText: 'SPECTRUM', category: 'GIF', subGroup: 'Aesthetic FX', gifStyle: 'eq_bars', variant: 'gif', loopMotion: 'bounce', bgHex: '#312e81', accentHex: '#a5b4fc', keywords: ['beat', 'eq', 'equalizer', 'music'] },
+  { id: 'gif_halo_spin', emoji: '💫', label: 'HALO AURA', badgeText: 'GLOW AURA', subText: 'SHIMMER', category: 'GIF', subGroup: 'Aesthetic FX', gifStyle: 'sparkle_burst', variant: 'gif', loopMotion: 'swing', bgHex: '#4a044e', accentHex: '#f0abfc', keywords: ['halo', 'glow', 'star', 'aura'] },
+  { id: 'gif_countdown', emoji: '⏱️', label: '3-2-1 DROP', badgeText: '3 · 2 · 1 GO', subText: 'BEAT DROP', category: 'GIF', subGroup: 'Motion Loops', gifStyle: 'rec_reticle', variant: 'gif', loopMotion: 'pulse', bgHex: '#7f1d1d', accentHex: '#fde047', keywords: ['countdown', '321', 'timer', 'drop'] },
+  { id: 'gif_star_burst', emoji: '🌟', label: 'STAR BURST', badgeText: 'STARLIGHT', subText: 'SPARKLE', category: 'GIF', subGroup: 'Aesthetic FX', gifStyle: 'sparkle_burst', variant: 'gif', loopMotion: 'flash', bgHex: '#713f12', accentHex: '#fef08a', keywords: ['star', 'shine', 'gold', 'sparkle'] },
+  { id: 'gif_verified', emoji: '💠', label: 'PRO CROWN', badgeText: 'CREATOR PRO', subText: 'VERIFIED', category: 'GIF', subGroup: 'Creator HUD', gifStyle: 'crown_glow', variant: 'gif', loopMotion: 'pulse', bgHex: '#0c4a6e', accentHex: '#7dd3fc', keywords: ['verified', 'pro', 'badge', 'diamond'] },
+  { id: 'gif_swipe_next', emoji: '👉', label: 'SWIPE NEXT', badgeText: 'NEXT PART →', subText: 'ARROW LOOP', category: 'GIF', subGroup: 'CTAs', gifStyle: 'neon_arrow', variant: 'gif', loopMotion: 'float', bgHex: '#4c1d95', accentHex: '#ddd6fe', keywords: ['swipe', 'next', 'arrow', 'part'] },
+  { id: 'gif_spectrum', emoji: '〰', label: 'AUDIO WAVE', badgeText: 'SPECTRUM', subText: 'BASS PULSE', category: 'GIF', subGroup: 'Aesthetic FX', gifStyle: 'vinyl_spin', variant: 'gif', loopMotion: 'pulse', bgHex: '#0f172a', accentHex: '#2dd4bf', keywords: ['audio', 'wave', 'sound', 'spectrum'] },
 ];
 
 export const AI_CHARACTER_TEMPLATES: Array<{
@@ -1092,7 +1142,7 @@ export const TARGET_PLATFORM_OPTIONS: Array<{
 }> = [
   { id: 'youtube_shorts', emoji: '▶️', label: 'YT Shorts', ratio: '9:16' },
   { id: 'youtube_long', emoji: '📺', label: 'YT Long', ratio: '16:9' },
-  { id: 'instagram_reels', emoji: '📸', label: 'IG Reels', ratio: '9:16' },
+  { id: 'instagram_reels', emoji: '📸', label: 'Reels 9:16', ratio: '9:16' },
   { id: 'facebook_reels', emoji: '📘', label: 'FB Reels', ratio: '9:16' },
   { id: 'facebook_watch', emoji: '🎞️', label: 'FB Watch', ratio: '4:5' },
 ];
@@ -1123,8 +1173,8 @@ export const PLATFORM_ALGO_RULES: Record<
     ],
   },
   instagram: {
-    name: 'Instagram Reels',
-    badge: 'INSTAGRAM',
+    name: 'Vertical Reels 9:16',
+    badge: 'REELS',
     accentColor: '#ec4899',
     aspectSpec: '9:16 Clean 4K Master (Zero Watermarks)',
     safeZoneSpec: 'Top 14% · Bottom 22% · Right 18% strictly clear',
@@ -1152,7 +1202,10 @@ export const PLATFORM_ALGO_RULES: Record<
 
 export type ReadyTemplateCategory =
   | 'All'
+  | 'Seasonal'
   | 'Trending'
+  | 'Free'
+  | 'My Templates'
   | 'Aesthetic'
   | 'Beat Sync'
   | 'Cinematic'
@@ -1162,10 +1215,26 @@ export type ReadyTemplateCategory =
   | 'Tutorial'
   | 'Gaming';
 
+export type TemplateVisualArchetype =
+  | 'festive_bokeh'
+  | 'midnight_neon'
+  | 'editorial_magazine'
+  | 'split_glowup'
+  | 'film_polaroid'
+  | 'velocity_rush';
+
 export interface ReadyVideoTemplate {
   id: string;
   title: string;
   emoji: string;
+  requiredPlan?: 'free' | 'creator' | 'pro_studio';
+  seasonEvent?: 'christmas' | 'new_year' | 'uttarayan' | 'diwali' | 'holi' | 'winter' | 'valentine' | 'summer';
+  seasonLabel?: string;
+  seasonMonths?: number[];
+  seasonMonthDay?: [number, number];
+  visualArchetype?: TemplateVisualArchetype;
+  trendRankLabel?: string;
+  contextPillText?: string;
   styleBadge?: string;
   typographyStyle?: string;
   cutPacing?: string;
@@ -1174,6 +1243,10 @@ export interface ReadyVideoTemplate {
   useGuide?: string;
   featured?: boolean;
   trending?: boolean;
+  isCustom?: boolean;
+  sourceType?: 'builtin' | 'opensource_feed' | 'user_custom';
+  sourceLicense?: string;
+  lottiePresetId?: LottiePresetId;
   backdropHex: [string, string];
   category: Exclude<ReadyTemplateCategory, 'All' | 'Trending'>;
   contentCategory: ContentCategory;
@@ -1190,17 +1263,524 @@ export interface ReadyVideoTemplate {
   captionStyle: string;
   visualizer: 'bars' | 'none';
   hookText: string;
+  subOverlayText?: string;
+  ctaOverlayText?: string;
+  stickerBadge?: {
+    emoji: string;
+    label: string;
+    subStyle?: StickerRenderStyle;
+    bgHex: string;
+    accentHex: string;
+  };
+  gradeAdjust?: {
+    brightness?: number;
+    contrast?: number;
+    saturation?: number;
+    warmth?: number;
+    vignette?: number;
+    fade_matte?: number;
+    highlights?: number;
+  };
   subtitle: string;
   accent: string;
   prompt: string;
-  slots: Array<{ label: string; sec: number; speed: number; transition: string }>;
+  slots: Array<{
+    label: string;
+    sec: number;
+    speed: number;
+    transition: string;
+    animationIn?: string;
+    zoomScale?: number;
+    sfxCue?: string;
+  }>;
+}
+
+export function getSeasonCountdownBadge(
+  tpl: ReadyVideoTemplate,
+  now: Date = new Date(),
+): string {
+  if (tpl.seasonMonthDay) {
+    const [m, d] = tpl.seasonMonthDay;
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    let target = new Date(now.getFullYear(), m - 1, d);
+    if (target.getTime() < today.getTime()) {
+      target = new Date(now.getFullYear() + 1, m - 1, d);
+    }
+    const diffDays = Math.round((target.getTime() - today.getTime()) / 86400000);
+    if (diffDays === 0) return `${tpl.seasonLabel || 'TODAY'} · LIVE`;
+    if (diffDays <= 45) return `${tpl.seasonLabel || 'UPCOMING'} · ${diffDays}d`;
+  }
+  return tpl.seasonLabel || tpl.styleBadge || 'SEASONAL';
+}
+
+export function isUpcomingSeasonalTemplate(
+  tpl: ReadyVideoTemplate,
+  now: Date = new Date(),
+): boolean {
+  if (tpl.category !== 'Seasonal' || !tpl.seasonMonths || tpl.seasonMonths.length === 0) {
+    return false;
+  }
+  const curMonth = now.getMonth() + 1;
+  const nextMonth = curMonth === 12 ? 1 : curMonth + 1;
+  return tpl.seasonMonths.includes(curMonth) || tpl.seasonMonths.includes(nextMonth);
+}
+
+export function getSeasonalSpotlightCopy(now: Date = new Date()): {
+  title: string;
+  eventsLabel: string;
+} {
+  const m = now.getMonth() + 1;
+  if (m === 12) {
+    return {
+      title: 'Upcoming Festival & Seasonal Reels',
+      eventsLabel: '🎄 Christmas · 🎆 New Year 2027 · 🪁 Uttarayan',
+    };
+  }
+  if (m === 1) {
+    return {
+      title: 'January Festival & New Year Reels',
+      eventsLabel: '🎆 New Year · 🪁 Uttarayan (Makar Sankranti)',
+    };
+  }
+  if (m === 2 || m === 3) {
+    return {
+      title: 'Spring & Festival Reels',
+      eventsLabel: '🎨 Holi Color Splash · 🌸 Spring Glow',
+    };
+  }
+  if (m === 10 || m === 11) {
+    return {
+      title: 'Festive & Holiday Reels',
+      eventsLabel: '🪔 Diwali Glow · ✨ Festive Nights',
+    };
+  }
+  return {
+    title: 'Seasonal & Trending Studio Reels',
+    eventsLabel: '✨ Aesthetic · Beat Sync · Festival Cuts',
+  };
 }
 
 export const READY_VIDEO_TEMPLATES: ReadyVideoTemplate[] = [
   {
+    id: 'tpl_christmas_cozy',
+    title: 'Christmas Cozy Glow',
+    emoji: '🎄',
+    requiredPlan: 'free',
+    seasonEvent: 'christmas',
+    seasonLabel: '🎄 Dec 25',
+    seasonMonths: [12],
+    seasonMonthDay: [12, 25],
+    visualArchetype: 'festive_bokeh',
+    contextPillText: '📍 DEC 25 · WINTER MAGIC',
+    styleBadge: 'FESTIVAL DROP',
+    typographyStyle: 'EDITORIAL SERIF',
+    cutPacing: '0.8x -> 1.25x -> 0.85x',
+    gradeSwatches: ['#7f1d1d', '#14532d', '#fbbf24'],
+    fontPreset: 'serif',
+    useGuide: 'Add 1-3 raw clips (lights, tree, gifts, cocoa) for a warm editorial Christmas Reel.',
+    featured: true,
+    trending: false,
+    backdropHex: ['#2c0b12', '#102a1e'],
+    category: 'Seasonal',
+    contentCategory: 'mini_vlog',
+    clipCount: 3,
+    durationSec: 12,
+    aspect: '9:16',
+    bpm: 90,
+    songId: 'lofi_morning_03',
+    songTitle: 'Warm Cassette',
+    songGenre: 'Warm Acoustic',
+    filterId: 'golden_hour.cube',
+    filterLabel: 'Golden Hour',
+    videoFx: 'sparkle_bokeh',
+    captionStyle: 'aesthetic_minimal',
+    visualizer: 'none',
+    hookText: 'DECEMBER MAGIC ✨',
+    subOverlayText: 'Cozy lights · Holiday warmth',
+    ctaOverlayText: 'MERRY & BRIGHT 🎄',
+    stickerBadge: {
+      emoji: '🎄',
+      label: '🎄 MERRY & BRIGHT',
+      subStyle: 'festive',
+      bgHex: '#7f1d1d',
+      accentHex: '#fbbf24',
+    },
+    gradeAdjust: {
+      brightness: 0.04,
+      contrast: 1.09,
+      saturation: 1.14,
+      warmth: 0.24,
+      vignette: 0.28,
+      fade_matte: 0.08,
+    },
+    subtitle: 'Golden bokeh lights, 0.8x cozy slow-mo opener & editorial serif titles',
+    accent: '#fbbf24',
+    prompt: 'Warm holiday Reel with golden fairy lights, cozy slow-motion reveal, and festive serif titles.',
+    slots: [
+      { label: 'Lights Opener', sec: 3.5, speed: 0.8, transition: 'crossfade_100ms', animationIn: 'fade_in', zoomScale: 1.1, sfxCue: 'pop' },
+      { label: 'Festive Moment', sec: 4.5, speed: 1.25, transition: 'light_leak', animationIn: 'ken_burns', zoomScale: 1.16, sfxCue: 'whoosh' },
+      { label: 'Warm Finale', sec: 4.0, speed: 0.85, transition: 'zoom_in_pop', animationIn: 'zoom_pop', zoomScale: 1.06 },
+    ],
+  },
+  {
+    id: 'tpl_new_year_2027',
+    title: 'New Year 2027 Recap',
+    emoji: '🎆',
+    requiredPlan: 'creator',
+    seasonEvent: 'new_year',
+    seasonLabel: '🎆 Dec 31',
+    seasonMonths: [12, 1],
+    seasonMonthDay: [12, 31],
+    visualArchetype: 'midnight_neon',
+    contextPillText: '2026 -> 2027 · RECAP',
+    styleBadge: 'NYE COUNTDOWN',
+    typographyStyle: 'BOLD KINETIC',
+    cutPacing: '0.8x -> 1.6x Beat Drop',
+    gradeSwatches: ['#1e1b4b', '#ec4899', '#facc15'],
+    fontPreset: 'bold_sans',
+    useGuide: 'Drop 1-4 raw clips of your favorite 2026 nights — syncs into a 2027 midnight drop.',
+    featured: true,
+    trending: false,
+    backdropHex: ['#170d33', '#420a5c'],
+    category: 'Seasonal',
+    contentCategory: 'travel',
+    clipCount: 3,
+    durationSec: 12,
+    aspect: '9:16',
+    bpm: 134,
+    songId: 'club_hype_07',
+    songTitle: 'Stadium Drop',
+    songGenre: 'Future Bass',
+    filterId: 'vivid_stage_pop.cube',
+    filterLabel: 'Vivid Pop',
+    videoFx: 'light_leak',
+    captionStyle: 'hormozi_punch',
+    visualizer: 'bars',
+    hookText: '2026 → 2027 RECAP',
+    subOverlayText: 'Moments that made the year',
+    ctaOverlayText: 'HELLO 2027 🥂',
+    stickerBadge: {
+      emoji: '🎆',
+      label: '🎆 2027 ERA',
+      subStyle: 'festive',
+      bgHex: '#312e81',
+      accentHex: '#facc15',
+    },
+    gradeAdjust: {
+      brightness: 0.03,
+      contrast: 1.15,
+      saturation: 1.2,
+      warmth: 0.08,
+      vignette: 0.24,
+    },
+    subtitle: 'Midnight beat velocity ramp, golden light leaks & kinetic 2027 countdown drop',
+    accent: '#facc15',
+    prompt: 'High-energy New Year recap Reel transitioning from nostalgic opener into beat-synced highlights.',
+    slots: [
+      { label: '2026 Flashback', sec: 3.2, speed: 0.8, transition: 'hard_cut', animationIn: 'slide_up', zoomScale: 1.08, sfxCue: 'whoosh' },
+      { label: 'Midnight Blitz', sec: 4.8, speed: 1.6, transition: 'flash_cut', animationIn: 'flash_in', zoomScale: 1.18, sfxCue: 'pop' },
+      { label: '2027 Reveal', sec: 4.0, speed: 1.0, transition: 'zoom_in_pop', animationIn: 'zoom_pop', zoomScale: 1.12 },
+    ],
+  },
+  {
+    id: 'tpl_uttarayan_kites',
+    title: 'Uttarayan Terrace Vibes',
+    emoji: '🪁',
+    requiredPlan: 'free',
+    seasonEvent: 'uttarayan',
+    seasonLabel: '🪁 Jan 14',
+    seasonMonths: [12, 1],
+    seasonMonthDay: [1, 14],
+    visualArchetype: 'velocity_rush',
+    contextPillText: '📍 ROOFTOP · JAN 14',
+    styleBadge: 'KITE FESTIVAL',
+    typographyStyle: 'BOLD KINETIC',
+    cutPacing: '1.0x -> 1.55x -> 0.8x',
+    gradeSwatches: ['#0284c7', '#f59e0b', '#fb7185'],
+    fontPreset: 'bold_sans',
+    useGuide: 'Add 1-3 terrace, kite-flying, or golden sky clips for a vibrant Uttarayan Reel.',
+    featured: true,
+    trending: false,
+    backdropHex: ['#0a2e4d', '#7c2d12'],
+    category: 'Seasonal',
+    contentCategory: 'travel',
+    clipCount: 3,
+    durationSec: 12,
+    aspect: '9:16',
+    bpm: 106,
+    songId: 'afro_lagos_24',
+    songTitle: 'Lagos Sunlight',
+    songGenre: 'Upbeat Groove',
+    filterId: 'tropical_boost.cube',
+    filterLabel: 'Tropical',
+    videoFx: 'sunbeam',
+    captionStyle: 'hormozi_punch',
+    visualizer: 'bars',
+    hookText: 'KAI PO CHE! 🪁',
+    subOverlayText: 'Rooftop kites · Golden sky',
+    ctaOverlayText: 'HAPPY UTTARAYAN ☀️',
+    stickerBadge: {
+      emoji: '🪁',
+      label: '🪁 KAI PO CHE!',
+      subStyle: 'festive',
+      bgHex: '#0369a1',
+      accentHex: '#fbbf24',
+    },
+    gradeAdjust: {
+      brightness: 0.05,
+      contrast: 1.12,
+      saturation: 1.24,
+      warmth: 0.16,
+      highlights: 0.12,
+    },
+    subtitle: 'Sunlit sky color boost, terrace whip cuts & sunset slow-mo kite finish',
+    accent: '#38bdf8',
+    prompt: 'Vibrant Makar Sankranti / Uttarayan rooftop kite festival Reel with sunny sky pop and joyful beat cuts.',
+    slots: [
+      { label: 'Terrace Intro', sec: 3.5, speed: 1.0, transition: 'hard_cut', animationIn: 'slide_up', zoomScale: 1.08, sfxCue: 'whoosh' },
+      { label: 'Sky Whip', sec: 4.5, speed: 1.55, transition: 'whip_pan', animationIn: 'zoom_pop', zoomScale: 1.18, sfxCue: 'pop' },
+      { label: 'Sunset Slow-Mo', sec: 4.0, speed: 0.8, transition: 'crossfade_100ms', animationIn: 'ken_burns', zoomScale: 1.06 },
+    ],
+  },
+  {
+    id: 'tpl_winter_cozy_cafe',
+    title: 'Winter Snow & Matcha',
+    emoji: '❄️',
+    requiredPlan: 'free',
+    seasonEvent: 'winter',
+    seasonLabel: '❄️ Winter · Dec–Jan',
+    seasonMonths: [12, 1],
+    visualArchetype: 'film_polaroid',
+    contextPillText: '❄️ DEC MORNING · 04°C',
+    styleBadge: 'WINTER DIARY',
+    typographyStyle: 'EDITORIAL SERIF',
+    cutPacing: '0.85x Soft Matte',
+    gradeSwatches: ['#0f172a', '#64748b', '#bae6fd'],
+    fontPreset: 'serif',
+    useGuide: 'Add 1-3 winter walk, sweater, or hot coffee clips for an aesthetic winter story.',
+    trending: false,
+    backdropHex: ['#0f172a', '#1e293b'],
+    category: 'Seasonal',
+    contentCategory: 'mini_vlog',
+    clipCount: 3,
+    durationSec: 12,
+    aspect: '9:16',
+    bpm: 84,
+    songId: 'lofi_rain_06',
+    songTitle: 'Rainy Studio',
+    songGenre: 'Chillhop',
+    filterId: 'nordic_cool.cube',
+    filterLabel: 'Nordic Frost',
+    videoFx: 'cinema_grain',
+    captionStyle: 'aesthetic_minimal',
+    visualizer: 'none',
+    hookText: 'WINTER IN FRAME ❄️',
+    subOverlayText: 'Crisp air · Warm cup · Slow days',
+    ctaOverlayText: 'STAY COZY ☕',
+    stickerBadge: {
+      emoji: '❄️',
+      label: '❄️ SNOW SEASON',
+      subStyle: 'ig_time',
+      bgHex: '#0f172a',
+      accentHex: '#bae6fd',
+    },
+    gradeAdjust: {
+      brightness: 0.02,
+      contrast: 1.06,
+      saturation: 0.96,
+      warmth: -0.06,
+      fade_matte: 0.12,
+      vignette: 0.22,
+    },
+    subtitle: 'Nordic matte film grade, grain texture & serene winter coffee diary pacing',
+    accent: '#bae6fd',
+    prompt: 'Aesthetic winter morning Reel with film grain, warm coffee steam, and calm serif typography.',
+    slots: [
+      { label: 'Cold Morning', sec: 4.0, speed: 0.85, transition: 'crossfade_100ms', animationIn: 'fade_in', zoomScale: 1.08, sfxCue: 'whoosh' },
+      { label: 'Warm Pour', sec: 4.0, speed: 1.0, transition: 'crossfade_100ms', animationIn: 'ken_burns', zoomScale: 1.14 },
+      { label: 'Cozy Outro', sec: 4.0, speed: 0.9, transition: 'crossfade_100ms', animationIn: 'fade_in', zoomScale: 1.04 },
+    ],
+  },
+  {
+    id: 'tpl_diwali_lights',
+    title: 'Festive Diya & Lights',
+    emoji: '🪔',
+    requiredPlan: 'creator',
+    seasonEvent: 'diwali',
+    seasonLabel: '🪔 Festive Glow',
+    seasonMonths: [10, 11],
+    visualArchetype: 'festive_bokeh',
+    contextPillText: '🪔 NIGHTS OF LIGHT',
+    styleBadge: 'FESTIVE REEL',
+    typographyStyle: 'EDITORIAL SERIF',
+    cutPacing: '0.85x Golden Slow-Mo',
+    gradeSwatches: ['#78350f', '#f59e0b', '#fef08a'],
+    fontPreset: 'serif',
+    useGuide: 'Add 1-3 festive outfit, diya, or night-light clips for a luxury studio glow.',
+    trending: false,
+    backdropHex: ['#291306', '#451a03'],
+    category: 'Seasonal',
+    contentCategory: 'fashion',
+    clipCount: 3,
+    durationSec: 12,
+    aspect: '9:16',
+    bpm: 96,
+    songId: 'lofi_tokyo_09',
+    songTitle: 'Shibuya Drift',
+    songGenre: 'Warm Chill',
+    filterId: 'kodak_2383.cube',
+    filterLabel: 'Amber Print',
+    videoFx: 'sparkle_bokeh',
+    captionStyle: 'aesthetic_minimal',
+    visualizer: 'none',
+    hookText: 'NIGHTS FULL OF LIGHT ✨',
+    subOverlayText: 'Festive glow · Golden hour',
+    ctaOverlayText: 'FESTIVE VIBES 🪔',
+    stickerBadge: {
+      emoji: '🪔',
+      label: '🪔 LIGHTS & GLOW',
+      subStyle: 'festive',
+      bgHex: '#78350f',
+      accentHex: '#fde047',
+    },
+    gradeAdjust: {
+      brightness: 0.04,
+      contrast: 1.1,
+      saturation: 1.15,
+      warmth: 0.25,
+      vignette: 0.3,
+    },
+    subtitle: 'Golden amber film print, bokeh shimmer & graceful slow-motion outfit reveal',
+    accent: '#f59e0b',
+    prompt: 'Luxury festive night Reel with warm diya highlights, serif typography, and soft shimmer bokeh.',
+    slots: [
+      { label: 'Glow Detail', sec: 3.5, speed: 0.85, transition: 'crossfade_100ms', animationIn: 'fade_in', zoomScale: 1.1 },
+      { label: 'Outfit Turn', sec: 4.5, speed: 0.9, transition: 'zoom_in_pop', animationIn: 'ken_burns', zoomScale: 1.14, sfxCue: 'whoosh' },
+      { label: 'Lights Wide', sec: 4.0, speed: 1.0, transition: 'crossfade_100ms', animationIn: 'zoom_pop', zoomScale: 1.04 },
+    ],
+  },
+  {
+    id: 'tpl_holi_splash',
+    title: 'Color Splash Slow-Mo',
+    emoji: '🎨',
+    requiredPlan: 'pro_studio',
+    seasonEvent: 'holi',
+    seasonLabel: '🎨 Holi · Spring',
+    seasonMonths: [2, 3],
+    visualArchetype: 'velocity_rush',
+    contextPillText: '🎨 SPRING COLOR DROP',
+    styleBadge: 'COLOR BURST',
+    typographyStyle: 'BOLD KINETIC',
+    cutPacing: '1.4x -> 0.55x Slow Drop',
+    gradeSwatches: ['#db2777', '#facc15', '#06b6d4'],
+    fontPreset: 'bold_sans',
+    useGuide: 'Pick 1-3 outdoor action clips — snaps from fast build into crisp 0.55x slow-mo burst.',
+    trending: false,
+    backdropHex: ['#3b0764', '#083344'],
+    category: 'Seasonal',
+    contentCategory: 'dancing',
+    clipCount: 3,
+    durationSec: 10,
+    aspect: '9:16',
+    bpm: 138,
+    songId: 'trap_hype_02',
+    songTitle: 'Creator Bounce',
+    songGenre: 'Hip-Hop Trap',
+    filterId: 'vivid_stage_pop.cube',
+    filterLabel: 'Vivid Pop',
+    videoFx: 'rgb_split',
+    captionStyle: 'hormozi_punch',
+    visualizer: 'bars',
+    hookText: 'WAIT FOR THE COLOR DROP 🎨',
+    subOverlayText: 'Spring celebration · 0.55x slow-mo',
+    ctaOverlayText: 'HAPPY HOLI ✨',
+    stickerBadge: {
+      emoji: '🎨',
+      label: '🎨 COLOR SPLASH',
+      subStyle: 'festive',
+      bgHex: '#be185d',
+      accentHex: '#facc15',
+    },
+    gradeAdjust: {
+      contrast: 1.16,
+      saturation: 1.28,
+      highlights: 0.1,
+    },
+    subtitle: 'Explosive slow-mo beat drop with vivid color boost & crisp flash transitions',
+    accent: '#f472b6',
+    prompt: 'Vibrant Holi color burst Reel ramping from fast buildup into dramatic slow-motion explosion.',
+    slots: [
+      { label: 'Fast Build', sec: 3.0, speed: 1.4, transition: 'hard_cut', animationIn: 'slide_left', zoomScale: 1.08, sfxCue: 'whoosh' },
+      { label: 'Slow-Mo Splash', sec: 4.0, speed: 0.55, transition: 'flash_cut', animationIn: 'zoom_pop', zoomScale: 1.18, sfxCue: 'pop' },
+      { label: 'Party Outro', sec: 3.0, speed: 1.15, transition: 'whip_pan', animationIn: 'bounce', zoomScale: 1.05 },
+    ],
+  },
+  {
+    id: 'tpl_ig_pov_dump',
+    title: 'POV: 0.5x Aesthetic Dump',
+    emoji: '📸',
+    requiredPlan: 'free',
+    visualArchetype: 'film_polaroid',
+    trendRankLabel: '#1 VIRAL FORMAT',
+    contextPillText: 'POV // 0.5X PHOTO DUMP',
+    styleBadge: 'VIRAL POV',
+    typographyStyle: 'MINIMAL SANS',
+    cutPacing: '0.9s Rapid Beat Snap',
+    gradeSwatches: ['#18181b', '#e11d48', '#fde68a'],
+    fontPreset: 'minimal',
+    useGuide: 'Drop 1-4 raw everyday clips — auto-chops into trendy fast 4-beat Reels dump.',
+    featured: true,
+    trending: true,
+    backdropHex: ['#18141c', '#311229'],
+    category: 'Aesthetic',
+    contentCategory: 'mini_vlog',
+    clipCount: 4,
+    durationSec: 10,
+    aspect: '9:16',
+    bpm: 112,
+    songId: 'pop_ukulele_05',
+    songTitle: 'Morning Glow',
+    songGenre: 'Indie Pop',
+    filterId: 'editorial_clean.cube',
+    filterLabel: 'Film Matte',
+    videoFx: 'light_leak',
+    captionStyle: 'aesthetic_minimal',
+    visualizer: 'bars',
+    hookText: 'POV: MAIN CHARACTER WEEK ✨',
+    subOverlayText: 'Late nights · Coffee runs · Core memories',
+    ctaOverlayText: 'SAVE THIS AUDIO ♫',
+    stickerBadge: {
+      emoji: '📍',
+      label: '📍 GOLDEN HOUR SPOT',
+      subStyle: 'ig_location',
+      bgHex: '#ffffff',
+      accentHex: '#e11d48',
+    },
+    gradeAdjust: {
+      brightness: 0.03,
+      contrast: 1.08,
+      saturation: 1.08,
+      warmth: 0.08,
+      fade_matte: 0.1,
+    },
+    subtitle: 'Viral 4-cut photo-dump cadence with frosted location pin & film leak cuts',
+    accent: '#fb7185',
+    prompt: 'Trendy POV photo-dump montage with brisk beat-synced snapshots and clean aesthetic labels.',
+    slots: [
+      { label: '01 Snap', sec: 2.2, speed: 1.0, transition: 'hard_cut', animationIn: 'zoom_pop', zoomScale: 1.08, sfxCue: 'pop' },
+      { label: '02 Vibe Cut', sec: 2.5, speed: 1.25, transition: 'whip_pan', animationIn: 'slide_left', zoomScale: 1.12, sfxCue: 'whoosh' },
+      { label: '03 Hero Slow', sec: 3.0, speed: 0.85, transition: 'light_leak', animationIn: 'ken_burns', zoomScale: 1.16 },
+      { label: '04 Dump End', sec: 2.3, speed: 1.1, transition: 'flash_cut', animationIn: 'bounce', zoomScale: 1.05 },
+    ],
+  },
+  {
     id: 'tpl_travel_beat',
     title: 'Kinetic Travel Montage',
     emoji: '01',
+    requiredPlan: 'creator',
+    visualArchetype: 'velocity_rush',
+    trendRankLabel: '#2 VELOCITY SYNC',
+    contextPillText: '📍 WANDER · 128 BPM',
     styleBadge: 'VELOCITY RAMP',
     typographyStyle: 'BOLD KINETIC',
     cutPacing: '1.0x -> 1.5x Whip',
@@ -1225,19 +1805,38 @@ export const READY_VIDEO_TEMPLATES: ReadyVideoTemplate[] = [
     captionStyle: 'aesthetic_minimal',
     visualizer: 'bars',
     hookText: 'THE ROUTE NOBODY SHOWS',
+    subOverlayText: 'Teal & Amber · Speed Whip',
+    ctaOverlayText: 'ADD TO BUCKET LIST ✈️',
+    stickerBadge: {
+      emoji: '♫',
+      label: '♫ Creator Bounce · 128 BPM',
+      subStyle: 'ig_music',
+      bgHex: '#0f172a',
+      accentHex: '#2dd4bf',
+    },
+    gradeAdjust: {
+      contrast: 1.12,
+      saturation: 1.16,
+      warmth: 0.1,
+      vignette: 0.18,
+    },
     subtitle: 'Beat-synced teal & amber travel edit with velocity whip ramp',
     accent: '#2dd4bf',
     prompt: 'Golden hour travel story showing departure, scenic mountain pass whip transition, and sunset horizon payoff.',
     slots: [
-      { label: 'Opener Shot', sec: 3.5, speed: 1.0, transition: 'hard_cut' },
-      { label: 'Speed Whip', sec: 4.5, speed: 1.5, transition: 'whip_pan' },
-      { label: 'Horizon Hold', sec: 4.0, speed: 1.0, transition: 'crossfade_100ms' },
+      { label: 'Opener Shot', sec: 3.5, speed: 1.0, transition: 'hard_cut', animationIn: 'slide_up', zoomScale: 1.06, sfxCue: 'whoosh' },
+      { label: 'Speed Whip', sec: 4.5, speed: 1.5, transition: 'whip_pan', animationIn: 'zoom_pop', zoomScale: 1.18, sfxCue: 'pop' },
+      { label: 'Horizon Hold', sec: 4.0, speed: 1.0, transition: 'crossfade_100ms', animationIn: 'ken_burns', zoomScale: 1.08 },
     ],
   },
   {
     id: 'tpl_before_after',
     title: 'Bass-Drop Reveal Cut',
     emoji: '02',
+    requiredPlan: 'free',
+    visualArchetype: 'split_glowup',
+    trendRankLabel: '#3 GLOW-UP DROP',
+    contextPillText: 'BEFORE ⇆ AFTER FLIP',
     styleBadge: 'BEAT SWITCH',
     typographyStyle: 'PRO CAPS',
     cutPacing: '3.5s Build -> Drop',
@@ -1260,19 +1859,37 @@ export const READY_VIDEO_TEMPLATES: ReadyVideoTemplate[] = [
     videoFx: 'sparkle_bokeh',
     captionStyle: 'hormozi_punch',
     visualizer: 'bars',
-    hookText: 'WAIT FOR THE SHIFT',
+    hookText: 'WAIT FOR THE SHIFT ⚡',
+    subOverlayText: '0.5s beat switch · Glow-up reveal',
+    ctaOverlayText: 'WHICH LOOK WINS? 🔥',
+    stickerBadge: {
+      emoji: '😍',
+      label: 'RATE THIS FIT 😍',
+      subStyle: 'ig_poll',
+      bgHex: '#1e1b4b',
+      accentHex: '#f472b6',
+    },
+    gradeAdjust: {
+      contrast: 1.14,
+      saturation: 1.16,
+      highlights: 0.08,
+    },
     subtitle: 'Clean 3.5s tension build into sharp zoom-pop transformation',
     accent: '#ec4899',
     prompt: 'Clean transformation story building suspense before cutting sharply on the bass drop to reveal the finished look.',
     slots: [
-      { label: 'Before Setup', sec: 3.5, speed: 1.0, transition: 'hard_cut' },
-      { label: 'After Reveal', sec: 6.5, speed: 1.0, transition: 'zoom_in_pop' },
+      { label: 'Before Setup', sec: 3.5, speed: 1.0, transition: 'hard_cut', animationIn: 'fade_in', zoomScale: 1.06, sfxCue: 'whoosh' },
+      { label: 'After Reveal', sec: 6.5, speed: 1.0, transition: 'zoom_in_pop', animationIn: 'zoom_pop', zoomScale: 1.16, sfxCue: 'pop' },
     ],
   },
   {
     id: 'tpl_tokyo_drift',
     title: 'Midnight Neo-Cinema',
     emoji: '03',
+    requiredPlan: 'pro_studio',
+    visualArchetype: 'midnight_neon',
+    trendRankLabel: '#4 NIGHT REEL',
+    contextPillText: '02:14 AM · ANAMORPHIC',
     styleBadge: 'ANAMORPHIC',
     typographyStyle: 'NEON HUD',
     cutPacing: '0.85x -> 1.6x Surge',
@@ -1296,19 +1913,34 @@ export const READY_VIDEO_TEMPLATES: ReadyVideoTemplate[] = [
     captionStyle: 'neon_glow',
     visualizer: 'bars',
     hookText: '02:14 AM // TOKYO',
+    subOverlayText: 'Midnight neon · Synthwave rush',
+    ctaOverlayText: 'DRIVE WITH SOUND ON 🎧',
+    stickerBadge: {
+      emoji: '🕒',
+      label: '02:14 AM · LIVE',
+      subStyle: 'ig_time',
+      bgHex: '#090d16',
+      accentHex: '#22d3ee',
+    },
+    gradeAdjust: {
+      contrast: 1.18,
+      saturation: 1.2,
+      vignette: 0.3,
+    },
     subtitle: 'Midnight neon street LUT + synthwave rhythmic speed surge',
     accent: '#22d3ee',
     prompt: 'Late-night Tokyo visual story with illuminated neon streets, crisp motion titles, and synthwave pacing.',
     slots: [
-      { label: 'Street Intro', sec: 3.5, speed: 0.85, transition: 'hard_cut' },
-      { label: 'Neon Rush', sec: 4.5, speed: 1.6, transition: 'whip_pan' },
-      { label: 'Skyline Hold', sec: 4.0, speed: 1.0, transition: 'crossfade_100ms' },
+      { label: 'Street Intro', sec: 3.5, speed: 0.85, transition: 'hard_cut', animationIn: 'slide_up', zoomScale: 1.08, sfxCue: 'whoosh' },
+      { label: 'Neon Rush', sec: 4.5, speed: 1.6, transition: 'whip_pan', animationIn: 'flash_in', zoomScale: 1.18, sfxCue: 'pop' },
+      { label: 'Skyline Hold', sec: 4.0, speed: 1.0, transition: 'crossfade_100ms', animationIn: 'ken_burns', zoomScale: 1.06 },
     ],
   },
   {
     id: 'tpl_product_ad',
     title: 'Studio Product Launch',
     emoji: '04',
+    requiredPlan: 'creator',
     styleBadge: 'COMMERCIAL',
     typographyStyle: 'MINIMAL SANS',
     cutPacing: 'Clean 2-Beat',
@@ -1343,6 +1975,10 @@ export const READY_VIDEO_TEMPLATES: ReadyVideoTemplate[] = [
     id: 'tpl_gym_velocity',
     title: 'Hard-Cut Velocity 2x',
     emoji: '05',
+    requiredPlan: 'pro_studio',
+    visualArchetype: 'velocity_rush',
+    trendRankLabel: '#5 VELOCITY PHONK',
+    contextPillText: '2X BEAT DROP // GYM',
     styleBadge: 'BEAT DUMP',
     typographyStyle: 'BOLD KINETIC',
     cutPacing: '0.75x -> 2.0x Flash',
@@ -1366,19 +2002,30 @@ export const READY_VIDEO_TEMPLATES: ReadyVideoTemplate[] = [
     captionStyle: 'neon_glow',
     visualizer: 'bars',
     hookText: 'ZERO EXCUSES // 2X',
+    subOverlayText: 'Slow tension -> 2x flash drop',
+    ctaOverlayText: 'LOCKED IN ⚡',
+    stickerBadge: {
+      emoji: '⚡',
+      label: 'HIGH ENERGY // 2X',
+      subStyle: 'neon',
+      bgHex: '#2e1065',
+      accentHex: '#e879f9',
+    },
+    gradeAdjust: { contrast: 1.18, saturation: 1.15, vignette: 0.28 },
     subtitle: 'Slow-to-2x velocity curve synced with crisp flash cut',
     accent: '#a855f7',
     prompt: 'High-intensity athletic velocity edit contrasting focused preparation against explosive 2x momentum.',
     slots: [
-      { label: 'Slow Tension', sec: 3.0, speed: 0.75, transition: 'hard_cut' },
-      { label: '2x Velocity', sec: 3.5, speed: 2.0, transition: 'flash_cut' },
-      { label: 'Final Punch', sec: 3.5, speed: 1.0, transition: 'whip_pan' },
+      { label: 'Slow Tension', sec: 3.0, speed: 0.75, transition: 'hard_cut', animationIn: 'fade_in', zoomScale: 1.06, sfxCue: 'whoosh' },
+      { label: '2x Velocity', sec: 3.5, speed: 2.0, transition: 'flash_cut', animationIn: 'flash_in', zoomScale: 1.2, sfxCue: 'pop' },
+      { label: 'Final Punch', sec: 3.5, speed: 1.0, transition: 'whip_pan', animationIn: 'zoom_pop', zoomScale: 1.08 },
     ],
   },
   {
     id: 'tpl_kinetic_ad',
     title: '4:5 Feed Explainer Reel',
     emoji: '06',
+    requiredPlan: 'free',
     styleBadge: 'EXPLAINER',
     typographyStyle: 'PRO CAPS',
     cutPacing: '3-Beat Hook',
@@ -1414,6 +2061,7 @@ export const READY_VIDEO_TEMPLATES: ReadyVideoTemplate[] = [
     id: 'tpl_recipe_quick',
     title: 'Chef ASMR 3-Step Cut',
     emoji: '07',
+    requiredPlan: 'free',
     styleBadge: 'ASMR STORY',
     typographyStyle: 'EDITORIAL SERIF',
     cutPacing: '1.25x Prep -> Plated',
@@ -1449,6 +2097,7 @@ export const READY_VIDEO_TEMPLATES: ReadyVideoTemplate[] = [
     id: 'tpl_morning_vlog',
     title: '06:00 AM Reset Vlog',
     emoji: '08',
+    requiredPlan: 'free',
     styleBadge: 'CLEAN VLOG',
     typographyStyle: 'MINIMAL SANS',
     cutPacing: 'Soft 6s/6s Crossfade',
@@ -1483,6 +2132,7 @@ export const READY_VIDEO_TEMPLATES: ReadyVideoTemplate[] = [
     id: 'tpl_film_diary',
     title: '2.35:1 Monochrome Letterbox',
     emoji: '09',
+    requiredPlan: 'creator',
     styleBadge: 'LETTERBOX',
     typographyStyle: 'EDITORIAL SERIF',
     cutPacing: '0.9x Slow Cinema',
@@ -1517,6 +2167,7 @@ export const READY_VIDEO_TEMPLATES: ReadyVideoTemplate[] = [
     id: 'tpl_podcast_clip',
     title: 'Talking-Head Retention Cut',
     emoji: '10',
+    requiredPlan: 'creator',
     styleBadge: 'AUTO-DUCK',
     typographyStyle: 'PRO CAPS',
     cutPacing: 'Voice First + Duck',
@@ -1550,6 +2201,10 @@ export const READY_VIDEO_TEMPLATES: ReadyVideoTemplate[] = [
     id: 'tpl_magazine_cover',
     title: 'Editorial Cover Freeze',
     emoji: '11',
+    requiredPlan: 'free',
+    visualArchetype: 'editorial_magazine',
+    trendRankLabel: '#6 EDITORIAL REEL',
+    contextPillText: 'VOGUE // ISSUE NO. 26',
     styleBadge: 'EDITORIAL FX',
     typographyStyle: 'EDITORIAL SERIF',
     cutPacing: '0.5x Freeze -> Flash',
@@ -1574,18 +2229,32 @@ export const READY_VIDEO_TEMPLATES: ReadyVideoTemplate[] = [
     captionStyle: 'aesthetic_minimal',
     visualizer: 'bars',
     hookText: 'ISSUE NO. 26 // RUNWAY',
+    subOverlayText: '0.5x Freeze Cover -> Runway Drop',
+    ctaOverlayText: 'LOOKBOOK EDITION ✨',
+    stickerBadge: {
+      emoji: '📷',
+      label: 'MEMORIES // 01',
+      subStyle: 'polaroid',
+      bgHex: '#f8fafc',
+      accentHex: '#18181b',
+    },
+    gradeAdjust: { contrast: 1.1, warmth: 0.14, fade_matte: 0.1, vignette: 0.25 },
     subtitle: 'High-fashion editorial freeze frame dropping into runway motion',
     accent: '#fbbf24',
     prompt: 'Luxury fashion editorial story opening on a poised lookbook frame before flowing into dynamic runway motion.',
     slots: [
-      { label: 'Freeze Cover', sec: 2.5, speed: 0.5, transition: 'flash_cut' },
-      { label: 'Motion Reveal', sec: 7.5, speed: 1.15, transition: 'zoom_in_pop' },
+      { label: 'Freeze Cover', sec: 2.5, speed: 0.5, transition: 'flash_cut', animationIn: 'fade_in', zoomScale: 1.06, sfxCue: 'pop' },
+      { label: 'Motion Reveal', sec: 7.5, speed: 1.15, transition: 'zoom_in_pop', animationIn: 'ken_burns', zoomScale: 1.14, sfxCue: 'whoosh' },
     ],
   },
   {
     id: 'tpl_glass_hud',
     title: 'Frosted Minimalist Log',
     emoji: '12',
+    requiredPlan: 'creator',
+    visualArchetype: 'film_polaroid',
+    trendRankLabel: '#7 GLASS VLOG',
+    contextPillText: '09:00 AM · DEEP WORK',
     styleBadge: 'GLASS HUD',
     typographyStyle: 'MINIMAL SANS',
     cutPacing: 'Smooth 3-Scene',
@@ -1610,19 +2279,33 @@ export const READY_VIDEO_TEMPLATES: ReadyVideoTemplate[] = [
     captionStyle: 'corporate_clean',
     visualizer: 'bars',
     hookText: 'DEEP WORK SESSION // 09:00',
+    subOverlayText: 'Nordic matte · Frosted HUD',
+    ctaOverlayText: 'ROUTINE CHECK ☕',
+    stickerBadge: {
+      emoji: '@',
+      label: '@CREATOR.REEL',
+      subStyle: 'ig_mention',
+      bgHex: '#fdf2f8',
+      accentHex: '#818cf8',
+    },
+    gradeAdjust: { contrast: 1.06, warmth: -0.04, fade_matte: 0.1 },
     subtitle: 'Nordic cool color grade + clean glass HUD & Tokyo Jazzhop',
     accent: '#818cf8',
     prompt: 'Clean minimalist productivity story tracking morning desk flow, espresso break, and evening reflection.',
     slots: [
-      { label: 'Desk Setup', sec: 4.0, speed: 1.0, transition: 'hard_cut' },
-      { label: 'Coffee Pour', sec: 4.0, speed: 0.85, transition: 'crossfade_100ms' },
-      { label: 'Evening Walk', sec: 4.0, speed: 1.0, transition: 'crossfade_100ms' },
+      { label: 'Desk Setup', sec: 4.0, speed: 1.0, transition: 'hard_cut', animationIn: 'fade_in', zoomScale: 1.06 },
+      { label: 'Coffee Pour', sec: 4.0, speed: 0.85, transition: 'crossfade_100ms', animationIn: 'ken_burns', zoomScale: 1.12, sfxCue: 'whoosh' },
+      { label: 'Evening Walk', sec: 4.0, speed: 1.0, transition: 'crossfade_100ms', animationIn: 'fade_in', zoomScale: 1.04 },
     ],
   },
   {
     id: 'tpl_afro_bounce',
     title: 'Sunset Groove Cut',
     emoji: '13',
+    requiredPlan: 'creator',
+    visualArchetype: 'velocity_rush',
+    trendRankLabel: '#8 AFRO BEAT SYNC',
+    contextPillText: 'GOLDEN COAST · 106 BPM',
     styleBadge: 'AFRO SYNC',
     typographyStyle: 'BOLD KINETIC',
     cutPacing: '1.25x Beat Flip',
@@ -1647,19 +2330,30 @@ export const READY_VIDEO_TEMPLATES: ReadyVideoTemplate[] = [
     captionStyle: 'hormozi_punch',
     visualizer: 'bars',
     hookText: 'GOLDEN COASTAL GROOVE',
+    subOverlayText: 'Afrobeats syncopated beat flip',
+    ctaOverlayText: 'SUMMER STATE OF MIND 🌴',
+    stickerBadge: {
+      emoji: '♫',
+      label: '♫ Lagos Sunlight · 106 BPM',
+      subStyle: 'ig_music',
+      bgHex: '#064e3b',
+      accentHex: '#34d399',
+    },
+    gradeAdjust: { brightness: 0.04, saturation: 1.2, warmth: 0.14 },
     subtitle: 'Syncopated Afro bounce cuts with vivid tropical sunlight boost',
     accent: '#34d399',
     prompt: 'Sunlit coastal story pulsing on an Afrobeats bounce with warm golden flare and rhythmic lifestyle cuts.',
     slots: [
-      { label: 'Warm Intro', sec: 3.5, speed: 1.0, transition: 'hard_cut' },
-      { label: 'Groove Flip', sec: 4.5, speed: 1.25, transition: 'whip_pan' },
-      { label: 'Sunset Outro', sec: 4.0, speed: 1.0, transition: 'zoom_in_pop' },
+      { label: 'Warm Intro', sec: 3.5, speed: 1.0, transition: 'hard_cut', animationIn: 'slide_up', zoomScale: 1.06, sfxCue: 'whoosh' },
+      { label: 'Groove Flip', sec: 4.5, speed: 1.25, transition: 'whip_pan', animationIn: 'zoom_pop', zoomScale: 1.15, sfxCue: 'pop' },
+      { label: 'Sunset Outro', sec: 4.0, speed: 1.0, transition: 'zoom_in_pop', animationIn: 'ken_burns', zoomScale: 1.08 },
     ],
   },
   {
     id: 'tpl_gaming_clutch',
     title: 'Hyper Clutch Montage',
     emoji: '14',
+    requiredPlan: 'pro_studio',
     styleBadge: '2X CLUTCH',
     typographyStyle: 'NEON HUD',
     cutPacing: '1.5x -> 0.6x -> 2x',
@@ -1691,5 +2385,595 @@ export const READY_VIDEO_TEMPLATES: ReadyVideoTemplate[] = [
       { label: 'Victory Run', sec: 3.5, speed: 2.0, transition: 'whip_pan' },
     ],
   },
+  {
+    id: 'tpl_velocity_pro_ramp',
+    title: 'Velocity Pro Speed-Ramp',
+    emoji: '⚡',
+    requiredPlan: 'creator',
+    visualArchetype: 'velocity_rush',
+    lottiePresetId: 'lottie_eq_wave',
+    trendRankLabel: 'PRO RAMP',
+    contextPillText: 'VELOCITY // 4-BEAT SYNC',
+    styleBadge: 'SPEED RAMP',
+    typographyStyle: 'BOLD KINETIC',
+    cutPacing: '1.8x -> 0.55x -> 1.65x -> 0.9x',
+    gradeSwatches: ['#090d16', '#06b6d4', '#f43f5e'],
+    fontPreset: 'bold_sans',
+    useGuide: 'Drop 1-4 action, travel, or sports clips — builds dynamic speed-ramp curves synced to beat hits.',
+    featured: true,
+    trending: true,
+    backdropHex: ['#090d16', '#0f2942'],
+    category: 'Beat Sync',
+    contentCategory: 'travel',
+    clipCount: 4,
+    durationSec: 12,
+    aspect: '9:16',
+    bpm: 136,
+    songId: 'trap_hype_02',
+    songTitle: 'Creator Bounce',
+    songGenre: 'Hip-Hop Trap',
+    filterId: 'teal_orange_cinema.cube',
+    filterLabel: 'Teal & Orange',
+    videoFx: 'rgb_split',
+    captionStyle: 'hormozi_punch',
+    visualizer: 'bars',
+    hookText: 'WATCH THE BEAT SWITCH ⚡',
+    subOverlayText: 'Dynamic 0.55x slow-mo impact',
+    ctaOverlayText: 'SAVE THIS EDIT',
+    stickerBadge: {
+      emoji: '⚡',
+      label: '⚡ 136 BPM SYNC',
+      subStyle: 'neon',
+      bgHex: '#0f172a',
+      accentHex: '#22d3ee',
+    },
+    gradeAdjust: {
+      brightness: 0.02,
+      contrast: 1.16,
+      saturation: 1.18,
+      warmth: 0.04,
+      vignette: 0.24,
+      highlights: 0.08,
+    },
+    subtitle: '4-stage velocity curve (1.8x rush into 0.55x impact drop), whip pans & chromatic split FX',
+    accent: '#22d3ee',
+    prompt: 'High-impact 4-beat velocity speed-ramp reel with whip-pan transitions, slow-motion drop, and teal-orange cinema grade.',
+    slots: [
+      { label: '01 Rush', sec: 2.4, speed: 1.8, transition: 'hard_cut', animationIn: 'zoom_pop', zoomScale: 1.12, sfxCue: 'whoosh' },
+      { label: '02 Impact', sec: 3.6, speed: 0.55, transition: 'flash_cut', animationIn: 'flash_in', zoomScale: 1.2, sfxCue: 'pop' },
+      { label: '03 Whip', sec: 2.8, speed: 1.65, transition: 'whip_pan', animationIn: 'slide_left', zoomScale: 1.14, sfxCue: 'whoosh' },
+      { label: '04 Lock', sec: 3.2, speed: 0.9, transition: 'zoom_in_pop', animationIn: 'ken_burns', zoomScale: 1.06 },
+    ],
+  },
+  {
+    id: 'tpl_cinema_docu_master',
+    title: 'Cinema Documentary 4K',
+    emoji: '🎬',
+    requiredPlan: 'pro_studio',
+    visualArchetype: 'film_polaroid',
+    lottiePresetId: 'lottie_rec_sweep',
+    trendRankLabel: 'FILM MASTER',
+    contextPillText: '24FPS FILM // STORY ARC',
+    styleBadge: 'DIRECTOR CUT',
+    typographyStyle: 'EDITORIAL SERIF',
+    cutPacing: '0.85x -> 1.0x -> 1.15x -> 0.8x',
+    gradeSwatches: ['#18120e', '#d97706', '#fef3c7'],
+    fontPreset: 'serif',
+    useGuide: 'Add 1-4 storytelling or B-roll clips — applies Kodak film print, letterbox bars & narrative pacing.',
+    featured: true,
+    trending: false,
+    backdropHex: ['#14100d', '#2b1d12'],
+    category: 'Cinematic',
+    contentCategory: 'mini_vlog',
+    clipCount: 4,
+    durationSec: 14,
+    aspect: '9:16',
+    bpm: 92,
+    songId: 'lofi_tokyo_09',
+    songTitle: 'Shibuya Drift',
+    songGenre: 'Cinema Chill',
+    filterId: 'kodak_2383.cube',
+    filterLabel: 'Kodak 2383',
+    videoFx: 'cinema_bars',
+    captionStyle: 'aesthetic_minimal',
+    visualizer: 'none',
+    hookText: 'THE UNTOLD CHAPTER',
+    subOverlayText: 'Shot on 24fps cinema profile',
+    ctaOverlayText: 'PART TWO NEXT →',
+    gradeAdjust: {
+      brightness: 0.01,
+      contrast: 1.12,
+      saturation: 1.06,
+      warmth: 0.14,
+      vignette: 0.32,
+      fade_matte: 0.1,
+    },
+    subtitle: 'Anamorphic letterbox bars, Kodak 2383 film print, editorial serif titles & 4-act pacing',
+    accent: '#f59e0b',
+    prompt: 'Cinematic 4-act documentary reel with film letterbox bars, warm Kodak 2383 grading, and reflective serif storytelling.',
+    slots: [
+      { label: 'Act I Setup', sec: 3.5, speed: 0.85, transition: 'crossfade_100ms', animationIn: 'fade_in', zoomScale: 1.06 },
+      { label: 'Act II Core', sec: 4.0, speed: 1.0, transition: 'crossfade_100ms', animationIn: 'ken_burns', zoomScale: 1.12, sfxCue: 'whoosh' },
+      { label: 'Act III Turn', sec: 3.5, speed: 1.15, transition: 'zoom_in_pop', animationIn: 'slide_up', zoomScale: 1.15, sfxCue: 'pop' },
+      { label: 'Act IV Close', sec: 3.0, speed: 0.8, transition: 'crossfade_100ms', animationIn: 'fade_in', zoomScale: 1.04 },
+    ],
+  },
+  {
+    id: 'tpl_3d_product_showcase',
+    title: 'Studio Product Showcase',
+    emoji: '💎',
+    requiredPlan: 'creator',
+    visualArchetype: 'split_glowup',
+    lottiePresetId: 'lottie_sparkle_burst',
+    trendRankLabel: 'COMMERCIAL',
+    contextPillText: 'STUDIO // MACRO REVEAL',
+    styleBadge: 'BRAND PRO',
+    typographyStyle: 'PRO CAPS',
+    cutPacing: '1.3x -> 0.75x -> 1.4x -> 1.0x',
+    gradeSwatches: ['#090d16', '#38bdf8', '#f8fafc'],
+    fontPreset: 'bold_sans',
+    useGuide: 'Drop 1-4 product or unboxing shots — pairs crisp HDR clarity with macro slow-mo & light leaks.',
+    featured: false,
+    trending: true,
+    backdropHex: ['#0b132b', '#172554'],
+    category: 'Product & Ad',
+    contentCategory: 'corporate_explainer',
+    clipCount: 4,
+    durationSec: 11,
+    aspect: '9:16',
+    bpm: 122,
+    songId: 'disco_funk_15',
+    songTitle: 'Golden Disco',
+    songGenre: 'Nu-Disco Funk',
+    filterId: 'ultra_hdr_clean.cube',
+    filterLabel: 'Studio HDR',
+    videoFx: 'light_leak',
+    captionStyle: 'high_contrast_fb',
+    visualizer: 'bars',
+    hookText: 'BUILT FOR CREATORS',
+    subOverlayText: 'Precision detail · Clean HDR grade',
+    ctaOverlayText: 'LINK IN DESCRIPTION',
+    gradeAdjust: {
+      brightness: 0.04,
+      contrast: 1.14,
+      saturation: 1.1,
+      highlights: 0.1,
+      vignette: 0.14,
+    },
+    subtitle: 'Commercial 4-shot product showcase with macro slow-mo reveal, light leaks & crisp HDR',
+    accent: '#38bdf8',
+    prompt: 'Clean commercial product showcase reel with fast hook snap, slow-motion macro detail reveal, and crisp HDR color.',
+    slots: [
+      { label: 'Hook Snap', sec: 2.2, speed: 1.3, transition: 'hard_cut', animationIn: 'zoom_pop', zoomScale: 1.1, sfxCue: 'pop' },
+      { label: 'Macro Slow', sec: 3.3, speed: 0.75, transition: 'light_leak', animationIn: 'ken_burns', zoomScale: 1.16, sfxCue: 'whoosh' },
+      { label: 'Feature Whip', sec: 2.8, speed: 1.4, transition: 'whip_pan', animationIn: 'slide_left', zoomScale: 1.14, sfxCue: 'pop' },
+      { label: 'CTA Hold', sec: 2.7, speed: 1.0, transition: 'crossfade_100ms', animationIn: 'fade_in', zoomScale: 1.04 },
+    ],
+  },
+  {
+    id: 'tpl_split_glowup_2027',
+    title: 'Before → After Glow-Up',
+    emoji: '✨',
+    requiredPlan: 'free',
+    visualArchetype: 'split_glowup',
+    lottiePresetId: 'lottie_sparkle_burst',
+    trendRankLabel: 'VIRAL TRANSFORM',
+    contextPillText: 'DAY 01 → FINAL REVEAL',
+    styleBadge: 'GLOW-UP',
+    typographyStyle: 'BOLD KINETIC',
+    cutPacing: '0.85x -> 1.8x Snap -> 0.65x Reveal',
+    gradeSwatches: ['#0f172a', '#ec4899', '#fbbf24'],
+    fontPreset: 'bold_sans',
+    useGuide: 'Drop 2-4 transformation clips (room, fitness, cooking, outfit) — snaps from raw tease into dramatic slow-mo reveal.',
+    featured: true,
+    trending: true,
+    backdropHex: ['#1f0a24', '#090d16'],
+    category: 'Transform',
+    contentCategory: 'fashion',
+    clipCount: 4,
+    durationSec: 11,
+    aspect: '9:16',
+    bpm: 128,
+    songId: 'club_hype_07',
+    songTitle: 'Stadium Drop',
+    songGenre: 'Future Bass',
+    filterId: 'vivid_stage_pop.cube',
+    filterLabel: 'Vivid Pop',
+    videoFx: 'light_leak',
+    captionStyle: 'hormozi_punch',
+    visualizer: 'bars',
+    hookText: 'WAIT FOR THE FINAL RESULT ✨',
+    subOverlayText: 'Raw start · Beat snap transformation',
+    ctaOverlayText: 'RATE THIS 1–10 🔥',
+    stickerBadge: {
+      emoji: '🔥',
+      label: '🔥 GLOW UP',
+      subStyle: 'neon',
+      bgHex: '#831843',
+      accentHex: '#f472b6',
+    },
+    gradeAdjust: {
+      brightness: 0.03,
+      contrast: 1.14,
+      saturation: 1.2,
+      warmth: 0.06,
+      vignette: 0.18,
+    },
+    subtitle: 'Viral transformation snap: slow tease, whip transition, and 0.65x slow-mo reveal',
+    accent: '#f472b6',
+    prompt: 'High-contrast Before and After transformation reel with beat-synced snap cut and slow-motion reveal.',
+    slots: [
+      { label: '01 Before', sec: 2.6, speed: 0.85, transition: 'hard_cut', animationIn: 'fade_in', zoomScale: 1.06, sfxCue: 'whoosh' },
+      { label: '02 Snap', sec: 2.2, speed: 1.8, transition: 'whip_pan', animationIn: 'zoom_pop', zoomScale: 1.15, sfxCue: 'pop' },
+      { label: '03 Reveal', sec: 3.4, speed: 0.65, transition: 'flash_cut', animationIn: 'flash_in', zoomScale: 1.2, sfxCue: 'pop' },
+      { label: '04 Flex', sec: 2.8, speed: 1.0, transition: 'zoom_in_pop', animationIn: 'ken_burns', zoomScale: 1.08 },
+    ],
+  },
+  {
+    id: 'tpl_35mm_editorial_diary',
+    title: '35mm Film Aesthetic Diary',
+    emoji: '🎞️',
+    requiredPlan: 'free',
+    visualArchetype: 'film_polaroid',
+    lottiePresetId: 'lottie_pulse_ring',
+    trendRankLabel: 'AESTHETIC #1',
+    contextPillText: '35MM // PORTRA DIARY',
+    styleBadge: '35MM FILM',
+    typographyStyle: 'EDITORIAL SERIF',
+    cutPacing: '0.85x Dreamy Matte',
+    gradeSwatches: ['#1c1917', '#d97706', '#fde68a'],
+    fontPreset: 'serif',
+    useGuide: 'Add 1-4 lifestyle, cafe, or travel clips — applies warm 35mm grain, matte fade & soft serif titles.',
+    featured: true,
+    trending: true,
+    backdropHex: ['#1c1917', '#292524'],
+    category: 'Aesthetic',
+    contentCategory: 'mini_vlog',
+    clipCount: 4,
+    durationSec: 12,
+    aspect: '9:16',
+    bpm: 94,
+    songId: 'lofi_morning_03',
+    songTitle: 'Warm Cassette',
+    songGenre: 'Lo-Fi Chill',
+    filterId: 'editorial_clean.cube',
+    filterLabel: '35mm Portra',
+    videoFx: 'cinema_grain',
+    captionStyle: 'aesthetic_minimal',
+    visualizer: 'none',
+    hookText: 'ROMANTICIZING THE LITTLE THINGS',
+    subOverlayText: 'Shot on 35mm · Golden light',
+    ctaOverlayText: 'SAVE FOR YOUR NEXT EDIT 🎞️',
+    stickerBadge: {
+      emoji: '🎞️',
+      label: '🎞️ 35MM FILM',
+      subStyle: 'polaroid',
+      bgHex: '#f8fafc',
+      accentHex: '#d97706',
+    },
+    gradeAdjust: {
+      brightness: 0.02,
+      contrast: 1.07,
+      saturation: 1.04,
+      warmth: 0.14,
+      vignette: 0.24,
+      fade_matte: 0.12,
+    },
+    subtitle: 'Warm analog 35mm film grain, matte highlights, soft crossfades & editorial serif typography',
+    accent: '#fbbf24',
+    prompt: 'Warm 35mm analog film aesthetic diary reel with soft matte highlights, grain, and poetic serif captions.',
+    slots: [
+      { label: 'Frame 01', sec: 2.8, speed: 0.85, transition: 'crossfade_100ms', animationIn: 'fade_in', zoomScale: 1.06 },
+      { label: 'Frame 02', sec: 3.0, speed: 0.9, transition: 'light_leak', animationIn: 'ken_burns', zoomScale: 1.12, sfxCue: 'whoosh' },
+      { label: 'Frame 03', sec: 3.2, speed: 0.85, transition: 'crossfade_100ms', animationIn: 'slide_up', zoomScale: 1.14 },
+      { label: 'Frame 04', sec: 3.0, speed: 1.0, transition: 'crossfade_100ms', animationIn: 'fade_in', zoomScale: 1.04 },
+    ],
+  },
+  {
+    id: 'tpl_neon_cyber_drop',
+    title: 'Neon Cyber Beat-Drop',
+    emoji: '⚡',
+    requiredPlan: 'creator',
+    visualArchetype: 'midnight_neon',
+    lottiePresetId: 'lottie_eq_wave',
+    trendRankLabel: '140 BPM DROP',
+    contextPillText: 'CYBER // NIGHT PULSE',
+    styleBadge: 'NEON PULSE',
+    typographyStyle: 'NEON DISPLAY',
+    cutPacing: '1.5x -> 0.5x Drop -> 1.7x Blitz',
+    gradeSwatches: ['#090d16', '#a855f7', '#22d3ee'],
+    fontPreset: 'neon',
+    useGuide: 'Drop 1-4 night, car, gaming, or dance clips — syncs RGB split & flash cuts to a 140 BPM drop.',
+    featured: true,
+    trending: true,
+    backdropHex: ['#090d16', '#2e1065'],
+    category: 'Beat Sync',
+    contentCategory: 'dancing',
+    clipCount: 4,
+    durationSec: 10,
+    aspect: '9:16',
+    bpm: 140,
+    songId: 'trap_hype_02',
+    songTitle: 'Creator Bounce',
+    songGenre: 'Hyper Trap',
+    filterId: 'neon_night_club.cube',
+    filterLabel: 'Cyber Neon',
+    videoFx: 'rgb_split',
+    captionStyle: 'neon_glow',
+    visualizer: 'bars',
+    hookText: 'TURN THE VOLUME UP 🔊',
+    subOverlayText: '140 BPM · RGB Beat Sync',
+    ctaOverlayText: 'LOOP IT AGAIN ⚡',
+    stickerBadge: {
+      emoji: '🎧',
+      label: '🎧 BEAT DROP',
+      subStyle: 'neon',
+      bgHex: '#1e1b4b',
+      accentHex: '#c084fc',
+    },
+    gradeAdjust: {
+      brightness: 0.01,
+      contrast: 1.18,
+      saturation: 1.24,
+      vignette: 0.28,
+    },
+    subtitle: 'High-energy night club grade, RGB chromatic split, flash cuts & 0.5x bass-drop slow-mo',
+    accent: '#c084fc',
+    prompt: 'High-energy 140 BPM neon cyber beat-drop reel with RGB split FX, flash cuts, and slow-motion bass drop.',
+    slots: [
+      { label: 'Build', sec: 2.2, speed: 1.5, transition: 'hard_cut', animationIn: 'zoom_pop', zoomScale: 1.1, sfxCue: 'whoosh' },
+      { label: 'Bass Drop', sec: 3.2, speed: 0.5, transition: 'flash_cut', animationIn: 'flash_in', zoomScale: 1.22, sfxCue: 'pop' },
+      { label: 'Blitz', sec: 2.4, speed: 1.7, transition: 'whip_pan', animationIn: 'slide_left', zoomScale: 1.16, sfxCue: 'whoosh' },
+      { label: 'Outro', sec: 2.2, speed: 1.0, transition: 'zoom_in_pop', animationIn: 'bounce', zoomScale: 1.06 },
+    ],
+  },
 ];
+
+export const OSS_COMMUNITY_TEMPLATES: ReadyVideoTemplate[] = [
+  {
+    id: 'oss_ugc_problem_hook',
+    title: 'UGC Brand Hook & Proof',
+    emoji: '🛍️',
+    requiredPlan: 'free',
+    visualArchetype: 'split_glowup',
+    lottiePresetId: 'lottie_sparkle_burst',
+    trendRankLabel: 'CREATOR ECONOMY',
+    contextPillText: 'UGC AD // 3-SEC HOOK',
+    styleBadge: 'FREE PACK',
+    typographyStyle: 'PRO CAPS',
+    cutPacing: '2.5s Hook -> 1.25x Demo -> Proof',
+    gradeSwatches: ['#0f172a', '#2563eb', '#38bdf8'],
+    fontPreset: 'bold_sans',
+    useGuide: 'Drop 1-3 product or talking-head clips — built for high-converting brand Reels & Shorts.',
+    featured: true,
+    trending: true,
+    sourceType: 'opensource_feed',
+    sourceLicense: 'MIT / Apache-2.0 Lottie',
+    backdropHex: ['#0b132b', '#1e293b'],
+    category: 'Product & Ad',
+    contentCategory: 'corporate_explainer',
+    clipCount: 3,
+    durationSec: 10,
+    aspect: '9:16',
+    bpm: 120,
+    songId: 'disco_funk_15',
+    songTitle: 'Golden Disco',
+    songGenre: 'Nu-Disco Funk',
+    filterId: 'ultra_hdr_clean.cube',
+    filterLabel: 'Studio HDR',
+    videoFx: 'sunbeam',
+    captionStyle: 'hormozi_punch',
+    visualizer: 'bars',
+    hookText: 'STOP BUYING THE WRONG ONE',
+    subOverlayText: 'Real test · Side-by-side results',
+    ctaOverlayText: 'SAVE BEFORE YOU SHOP 🔖',
+    stickerBadge: {
+      emoji: '★',
+      label: '★ RATED 9.8/10',
+      subStyle: 'glass',
+      bgHex: '#0f172a',
+      accentHex: '#38bdf8',
+    },
+    subtitle: 'Open-source MIT UGC script template: 2.5s scroll-stopper hook + fast demo + CTA',
+    accent: '#38bdf8',
+    prompt: 'High-converting UGC product review Reel opening on problem hook into crisp demo and honest verdict.',
+    slots: [
+      { label: '3s Pain Hook', sec: 2.5, speed: 1.0, transition: 'hard_cut', animationIn: 'zoom_pop', zoomScale: 1.1, sfxCue: 'pop' },
+      { label: 'Fast Demo', sec: 4.5, speed: 1.25, transition: 'whip_pan', animationIn: 'slide_left', zoomScale: 1.14, sfxCue: 'whoosh' },
+      { label: 'Result CTA', sec: 3.0, speed: 1.0, transition: 'zoom_in_pop', animationIn: 'fade_in', zoomScale: 1.05 },
+    ],
+  },
+  {
+    id: 'oss_faceless_loop',
+    title: 'Faceless Seamless Loop',
+    emoji: '♾️',
+    requiredPlan: 'free',
+    visualArchetype: 'film_polaroid',
+    lottiePresetId: 'lottie_pulse_ring',
+    trendRankLabel: '2027 LOOP TREND',
+    contextPillText: 'SEAMLESS LOOP · QUOTE',
+    styleBadge: 'FREE PACK',
+    typographyStyle: 'EDITORIAL SERIF',
+    cutPacing: '0.85x Atmospheric Loop',
+    gradeSwatches: ['#18181b', '#78350f', '#fde68a'],
+    fontPreset: 'serif',
+    useGuide: 'Pick any 1-2 moody city, coffee, or desk B-roll clips for a viral seamless loop.',
+    featured: true,
+    trending: true,
+    sourceType: 'opensource_feed',
+    sourceLicense: 'MIT / Apache-2.0 Lottie',
+    backdropHex: ['#181512', '#292524'],
+    category: 'Aesthetic',
+    contentCategory: 'mini_vlog',
+    clipCount: 2,
+    durationSec: 9,
+    aspect: '9:16',
+    bpm: 84,
+    songId: 'lofi_rain_06',
+    songTitle: 'Rainy Studio',
+    songGenre: 'Chillhop',
+    filterId: 'editorial_clean.cube',
+    filterLabel: 'Film Matte',
+    videoFx: 'cinema_grain',
+    captionStyle: 'aesthetic_minimal',
+    visualizer: 'bars',
+    hookText: 'READ THIS BEFORE 2027 ✨',
+    subOverlayText: 'Quiet consistency beats loud sprints',
+    ctaOverlayText: 'WATCH AGAIN TO CATCH IT ♾️',
+    stickerBadge: {
+      emoji: '♫',
+      label: '♫ Rainy Studio · Lo-Fi',
+      subStyle: 'ig_music',
+      bgHex: '#18181b',
+      accentHex: '#fde68a',
+    },
+    subtitle: 'Viral faceless Reel loop: B-roll grain + centered serif wisdom + auto-replay hook',
+    accent: '#fde68a',
+    prompt: 'Seamless faceless motivational Reel with film matte aesthetic, serif headline, and chillhop groove.',
+    slots: [
+      { label: 'Moody Opener', sec: 4.5, speed: 0.85, transition: 'crossfade_100ms', animationIn: 'fade_in', zoomScale: 1.08 },
+      { label: 'Loop Connect', sec: 4.5, speed: 0.9, transition: 'crossfade_100ms', animationIn: 'ken_burns', zoomScale: 1.14, sfxCue: 'whoosh' },
+    ],
+  },
+  {
+    id: 'oss_podcast_split_hook',
+    title: 'Podcast Retention Punch',
+    emoji: '🎙️',
+    requiredPlan: 'free',
+    visualArchetype: 'midnight_neon',
+    lottiePresetId: 'lottie_eq_wave',
+    trendRankLabel: 'CREATOR CLIPS',
+    contextPillText: '🎙️ PODCAST CLIP · -14 LUFS',
+    styleBadge: 'FREE PACK',
+    typographyStyle: 'PRO CAPS',
+    cutPacing: 'Zoom-In Every 3s',
+    gradeSwatches: ['#090d16', '#4f46e5', '#a5b4fc'],
+    fontPreset: 'bold_sans',
+    useGuide: 'Drop any talking video — adds dynamic camera punch-ins + bold retention captions.',
+    featured: true,
+    trending: true,
+    sourceType: 'opensource_feed',
+    sourceLicense: 'MIT / Apache-2.0 Lottie',
+    backdropHex: ['#090d16', '#1e1b4b'],
+    category: 'Tutorial',
+    contentCategory: 'corporate_explainer',
+    clipCount: 3,
+    durationSec: 12,
+    aspect: '9:16',
+    bpm: 96,
+    songId: 'lofi_tokyo_09',
+    songTitle: 'Shibuya Drift',
+    songGenre: 'Jazzhop',
+    filterId: 'cutclip_crystal_rec709.cube',
+    filterLabel: 'Studio Crisp',
+    videoFx: 'none',
+    captionStyle: 'high_contrast_fb',
+    visualizer: 'bars',
+    hookText: 'MOST CREATORS MISS THIS RULE',
+    subOverlayText: 'Dynamic 1.18x punch zoom · Vocal clear',
+    ctaOverlayText: 'FOLLOW FOR PART 2 🎙️',
+    stickerBadge: {
+      emoji: '@',
+      label: '@PODCAST.CLIPS',
+      subStyle: 'ig_mention',
+      bgHex: '#0f172a',
+      accentHex: '#a5b4fc',
+    },
+    subtitle: 'Multi-punch zoom cuts every 3-4s engineered for Shorts, Reels & LinkedIn retention',
+    accent: '#a5b4fc',
+    prompt: 'High-retention talking-head podcast clip with alternating punch zooms and bold highlighted captions.',
+    slots: [
+      { label: 'Hook Statement', sec: 3.5, speed: 1.0, transition: 'hard_cut', animationIn: 'fade_in', zoomScale: 1.04 },
+      { label: 'Tight Punch', sec: 4.5, speed: 1.0, transition: 'zoom_in_pop', animationIn: 'zoom_pop', zoomScale: 1.2, sfxCue: 'pop' },
+      { label: 'Takeaway', sec: 4.0, speed: 1.0, transition: 'hard_cut', animationIn: 'ken_burns', zoomScale: 1.08 },
+    ],
+  },
+];
+
+export function getTemplateLottiePreset(tpl: ReadyVideoTemplate): LottiePresetId {
+  if (tpl.lottiePresetId) return tpl.lottiePresetId;
+  if (
+    tpl.seasonEvent === 'christmas' ||
+    tpl.seasonEvent === 'new_year' ||
+    tpl.seasonEvent === 'holi'
+  ) {
+    return 'lottie_confetti_drop';
+  }
+  if (tpl.visualArchetype === 'midnight_neon' || tpl.category === 'Cinematic') {
+    return 'lottie_rec_sweep';
+  }
+  if (tpl.visualArchetype === 'velocity_rush' || tpl.category === 'Beat Sync') {
+    return 'lottie_eq_wave';
+  }
+  if (tpl.visualArchetype === 'split_glowup') {
+    return 'lottie_pulse_ring';
+  }
+  return 'lottie_sparkle_burst';
+}
+
+export function blueprintToCustomTemplateDraft(
+  bp: CompositionBlueprint,
+  title: string,
+): ReadyVideoTemplate {
+  const activeSegs = bp.timeline_segments.filter(s => !s.excluded_by_user);
+  const segList = activeSegs.length > 0 ? activeSegs : bp.timeline_segments;
+  const slots =
+    segList.length > 0
+      ? segList.slice(0, 6).map((s, idx) => ({
+          label: idx === 0 ? 'Hook Cut' : `Beat ${idx + 1}`,
+          sec: Number(Math.max(0.8, s.timeline_end_sec - s.timeline_start_sec).toFixed(1)),
+          speed: s.speed || 1.0,
+          transition: s.transition_in || 'hard_cut',
+          animationIn: s.animation_in || 'zoom_pop',
+          zoomScale: s.zoom_keyframes?.[s.zoom_keyframes.length - 1]?.scale ?? 1.1,
+          sfxCue: s.sfx_cue ?? undefined,
+        }))
+      : [
+          { label: 'Hook Cut', sec: 3.5, speed: 1.0, transition: 'hard_cut', animationIn: 'zoom_pop', zoomScale: 1.1 },
+          { label: 'Main Beat', sec: 4.5, speed: 1.25, transition: 'whip_pan', animationIn: 'ken_burns', zoomScale: 1.14 },
+        ];
+  const dur = Math.max(3, Math.round(slots.reduce((a, b) => a + b.sec, 0)));
+  const filterObj = COLOR_FILTERS.find(f => f.id === bp.profile.color_lut);
+  const songObj = SONG_LIBRARY.find(
+    s => s.id === bp.audio_mix?.bg_music?.track_id || s.title === bp.audio_mix?.bg_music?.track_title,
+  );
+  const firstOverlay = bp.overlays?.[0]?.text;
+  return {
+    id: `custom_${Date.now().toString(36)}`,
+    title: title.trim() || 'My Custom Reel',
+    emoji: '⭐',
+    requiredPlan: 'free',
+    isCustom: true,
+    sourceType: 'user_custom',
+    sourceLicense: 'Personal Creator Template',
+    visualArchetype: 'velocity_rush',
+    lottiePresetId: 'lottie_sparkle_burst',
+    styleBadge: 'MY TEMPLATE',
+    typographyStyle: 'BOLD KINETIC',
+    cutPacing: `${slots.length} Cuts · ${slots[0]?.speed ?? 1}x`,
+    contextPillText: 'CREATED IN CUTFIT',
+    backdropHex: ['#111827', '#1e1b4b'],
+    category: 'My Templates',
+    contentCategory: (bp.profile.category as ContentCategory) || 'mini_vlog',
+    clipCount: slots.length,
+    durationSec: dur,
+    aspect: (bp.canvas?.aspect_ratio as AspectRatioOption) ?? '9:16',
+    bpm: bp.audio_mix?.bg_music?.bpm ?? songObj?.bpm ?? 120,
+    songId: bp.audio_mix?.bg_music?.track_id || songObj?.id || 'trap_hype_02',
+    songTitle: bp.audio_mix?.bg_music?.track_title || songObj?.title || 'Creator Bounce',
+    songGenre: bp.audio_mix?.bg_music?.genre || songObj?.genre || 'Hip-Hop Trap',
+    filterId: bp.profile.color_lut || 'golden_hour.cube',
+    filterLabel: filterObj?.label || 'Custom LUT',
+    videoFx: bp.profile.video_fx || 'sparkle_bokeh',
+    captionStyle: bp.captions?.template_id || 'hormozi_punch',
+    visualizer: bp.profile.visualizer_style === 'none' ? 'none' : 'bars',
+    hookText: firstOverlay || `${title.trim() || 'MY CUSTOM REEL'} ✨`.toUpperCase(),
+    subOverlayText: `${filterObj?.label || 'Pro Grade'} · ${dur}s Custom Recipe`,
+    ctaOverlayText: 'FOLLOW FOR MORE 🔥',
+    subtitle: `Saved from editor (${slots.length} beat slots · ${filterObj?.label || 'Custom LUT'})`,
+    accent: '#38bdf8',
+    prompt: `Custom creator template "${title.trim() || 'My Custom Reel'}" saved from timeline.`,
+    slots,
+  };
+}
 

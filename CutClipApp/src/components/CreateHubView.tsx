@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Image,
   Keyboard,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -15,7 +16,7 @@ import {
   hasNativeOrderedVideoPicker,
   pickOrderedVideos,
 } from '../services/audioBridge';
-import { getPlanDefinition, hasPlanAccess } from '../data/plans';
+import { hasPlanAccess } from '../data/plans';
 import {
   AI_CHARACTER_TEMPLATES,
   ASPECT_OPTIONS,
@@ -400,7 +401,7 @@ export const CreateHubView = React.memo(function CreateHubView({
               )}
               {btn.testID === 'open-ready-templates-btn' && (
                 <Text style={styles.quickTileSub}>
-                  {hasPlanAccess(planId, 'pro_templates') ? 'Pro Reels' : `${getPlanDefinition(planId).shortBadge} Tier`}
+                  {hasPlanAccess(planId, 'pro_templates') ? 'Seasonal & Pro' : 'Seasonal & Free'}
                 </Text>
               )}
             </Pressable>
@@ -414,6 +415,11 @@ export const CreateHubView = React.memo(function CreateHubView({
         apiBase={apiBase}
         busy={busy}
         creationProgress={creationProgress}
+        planId={planId}
+        onRequestUpgrade={(featureKey, label) => {
+          setShowReadyTemplatesModal(false);
+          onRequestUpgrade?.(featureKey, label);
+        }}
         onClose={() => setShowReadyTemplatesModal(false)}
         onUseWithClips={(tpl, clips) => {
           setShowReadyTemplatesModal(false);
@@ -441,7 +447,7 @@ export const CreateHubView = React.memo(function CreateHubView({
         onError={onError}
       />
 
-      {/* AI CHARACTER VIDEO GENERATOR DRAWER (Shown with Templates on click) */}
+      {/* AI CHARACTER VIDEO GENERATOR DRAWER (Visual-First) */}
       {showAiPromptDrawer && (
         <View style={styles.card}>
           <View style={styles.rowBetween}>
@@ -451,7 +457,7 @@ export const CreateHubView = React.memo(function CreateHubView({
             </View>
             <View style={styles.inlineIconMeta}>
               <View testID="free-ai-engine-badge" style={styles.freeBadgePill}>
-                <Text style={styles.freeBadgeText}>Crystal-Clear Story Engine</Text>
+                <StudioIcon name="sparkles" size={11} color={theme.successText} />
               </View>
               <Pressable
                 testID="collapse-ai-prompt-btn"
@@ -464,10 +470,10 @@ export const CreateHubView = React.memo(function CreateHubView({
             </View>
           </View>
 
-          <Text style={styles.sectionMiniHeader}>Studio Pro &amp; Character Templates (Tap to Select or Generate)</Text>
           <ScrollView
             testID="ai-character-templates-strip"
             horizontal
+            removeClippedSubviews={Platform.OS === 'android'}
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.templateRow}
           >
@@ -489,19 +495,12 @@ export const CreateHubView = React.memo(function CreateHubView({
                   }}
                   style={[
                     styles.charTplCard,
-                    selected && { borderColor: tpl.accent, backgroundColor: theme.primarySoft, borderWidth: 1.8 },
+                    { borderColor: selected ? tpl.accent : theme.border, backgroundColor: selected ? theme.primarySoft : `${tpl.accent}14` },
+                    selected && { borderWidth: 2 },
                   ]}
                 >
-                  <View style={styles.charTplTop}>
-                    <Text style={styles.charTplAvatar}>{tpl.avatar}</Text>
-                    <View style={[styles.charRoleBadge, { borderColor: tpl.accent }]}>
-                      <Text numberOfLines={1} style={[styles.charRoleText, { color: tpl.accent }]}>
-                        {tpl.role}
-                      </Text>
-                    </View>
-                  </View>
+                  <Text style={styles.charTplAvatar}>{tpl.avatar}</Text>
                   <Text numberOfLines={1} style={styles.tplTitle}>{tpl.title}</Text>
-                  <Text numberOfLines={1} style={styles.tplSub}>{tpl.subtitle}</Text>
                 </Pressable>
               );
             })}
@@ -523,19 +522,12 @@ export const CreateHubView = React.memo(function CreateHubView({
                   }}
                   style={[
                     styles.tplCard,
-                    selected && { borderColor: tpl.accent, backgroundColor: theme.primarySoft, borderWidth: 1.8 },
+                    { borderColor: selected ? tpl.accent : theme.border, backgroundColor: selected ? theme.primarySoft : `${tpl.accent}14` },
+                    selected && { borderWidth: 2 },
                   ]}
                 >
-                  <View style={styles.charTplTop}>
-                    <View style={[styles.tplDot, { backgroundColor: tpl.accent }]} />
-                    <View style={[styles.charRoleBadge, { borderColor: tpl.accent }]}>
-                      <Text numberOfLines={1} style={[styles.charRoleText, { color: tpl.accent }]}>
-                        Pro Template
-                      </Text>
-                    </View>
-                  </View>
+                  <View style={[styles.tplDot, { backgroundColor: tpl.accent }]} />
                   <Text numberOfLines={1} style={styles.tplTitle}>{tpl.title}</Text>
-                  <Text numberOfLines={1} style={styles.tplSub}>{tpl.subtitle}</Text>
                 </Pressable>
               );
             })}
@@ -552,14 +544,10 @@ export const CreateHubView = React.memo(function CreateHubView({
             if (!activeTpl) return null;
             return (
               <View testID="active-template-bar" style={[styles.activeTemplateBar, { borderColor: activeTpl.accent }]}>
-                <View style={styles.flexOne}>
-                  <Text numberOfLines={1} style={styles.activeTemplateTitle}>
-                    Template: {activeTpl.title}
-                  </Text>
-                  <Text numberOfLines={1} style={styles.activeTemplateSub}>
-                    {activeTpl.subtitle} · 3D + Captions + LUT
-                  </Text>
-                </View>
+                <View style={[styles.tplDot, { backgroundColor: activeTpl.accent }]} />
+                <Text numberOfLines={1} style={[styles.activeTemplateTitle, styles.flexOne]}>
+                  {activeTpl.title}
+                </Text>
                 <Pressable
                   testID="generate-template-video-btn"
                   disabled={busy}
@@ -579,7 +567,7 @@ export const CreateHubView = React.memo(function CreateHubView({
                   {busy ? (
                     <Text style={styles.tplGoBtnText}>{progressPct}%</Text>
                   ) : (
-                    <Text style={styles.tplGoBtnText}>Generate →</Text>
+                    <Text style={styles.tplGoBtnText}>▶</Text>
                   )}
                 </Pressable>
               </View>
@@ -587,21 +575,15 @@ export const CreateHubView = React.memo(function CreateHubView({
           })()}
 
           <TextInput
-            accessibilityLabel="Project title"
-            value={title}
-            onChangeText={onChangeTitle}
-            placeholder="Video Title"
-            placeholderTextColor={theme.textMuted}
-            style={styles.input}
-          />
-
-          <TextInput
             testID="prompt-video-input"
             multiline
             accessibilityLabel="Video generation prompt"
             value={promptText}
-            onChangeText={onChangePrompt}
-            placeholder="Describe scene, hook & character story..."
+            onChangeText={val => {
+              if (selectedTemplateId) onChangeSelectedTemplateId?.(null);
+              onChangePrompt(val);
+            }}
+            placeholder="Describe your animated scene..."
             placeholderTextColor={theme.textMuted}
             style={styles.promptBox}
           />
@@ -612,29 +594,19 @@ export const CreateHubView = React.memo(function CreateHubView({
             contentContainerStyle={styles.starterRow}
           >
             {[
-              { label: '+ Viral Hook', text: 'Stop scrolling! Here is what nobody tells you' },
-              { label: '+ 3 Steps', text: 'Follow these 3 quick steps for instant results' },
-              { label: '+ Save CTA', text: 'Save this video and follow for part two' },
-            ].map(enh => (
+              { emoji: '🌅', label: 'Sunset', prompt: 'Golden sunset over ocean waves with flying birds' },
+              { emoji: '⚡', label: 'Cyber', prompt: 'Futuristic neon cyber city night with glowing rings' },
+              { emoji: '🚀', label: 'Space', prompt: 'Deep space galaxy with orbiting planet and rocket' },
+              { emoji: '🍳', label: 'Kitchen', prompt: 'Warm kitchen steam rising over glowing embers' },
+              { emoji: '✨', label: 'Glow', prompt: 'Soft pastel silk ribbons and floating bokeh lights' },
+            ].map(sc => (
               <Pressable
-                key={enh.label}
-                testID={`prompt-enhance-${enh.label.replace(/[^a-zA-Z]/g, '').toLowerCase()}`}
-                onPress={() => appendPromptBlock(enh.text)}
-                style={styles.enhanceChip}
-              >
-                <Text style={styles.enhanceText}>{enh.label}</Text>
-              </Pressable>
-            ))}
-            {PROMPT_STARTERS.map(s => (
-              <Pressable
-                key={s.label}
-                onPress={() => {
-                  onChangePrompt(s.prompt);
-                  onChangeCategory(s.category);
-                }}
+                key={sc.label}
+                testID={`prompt-scene-${sc.label.toLowerCase()}`}
+                onPress={() => appendPromptBlock(sc.prompt)}
                 style={styles.starterChip}
               >
-                <Text style={styles.starterText}>{s.label}</Text>
+                <Text style={styles.starterText}>{sc.emoji} {sc.label}</Text>
               </Pressable>
             ))}
           </ScrollView>
@@ -651,7 +623,11 @@ export const CreateHubView = React.memo(function CreateHubView({
                   key={card.id}
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
-                  onPress={() => onChangeCategory(card.id)}
+                  onPress={() =>
+                    onChangeCategory(
+                      selected && card.id !== 'auto_detect' ? 'auto_detect' : card.id,
+                    )
+                  }
                   style={[
                     styles.nicheCard,
                     selected && {
@@ -661,7 +637,9 @@ export const CreateHubView = React.memo(function CreateHubView({
                   ]}
                 >
                   <Text style={styles.nicheEmoji}>{card.emoji}</Text>
-                  <Text style={styles.nicheLabel}>{card.label}</Text>
+                  <Text numberOfLines={1} style={styles.nicheLabel}>
+                    {card.id === 'auto_detect' ? 'Auto' : card.label}
+                  </Text>
                 </Pressable>
               );
             })}
@@ -710,10 +688,6 @@ export const CreateHubView = React.memo(function CreateHubView({
             </View>
           </View>
 
-          <Text style={styles.nicheHint}>
-            {selectedNiche.emoji} {selectedNiche.editHighlight}
-          </Text>
-
           {inlineError ? (
             <View style={styles.inlineErrBox}>
               <Text style={styles.inlineErrText}>{inlineError}</Text>
@@ -731,7 +705,7 @@ export const CreateHubView = React.memo(function CreateHubView({
               Keyboard.dismiss();
               onGenerateFromPrompt();
             }}
-            label="Generate AI Story Video"
+            label="Create AI Video"
           />
         </View>
       )}
@@ -838,7 +812,12 @@ export const CreateHubView = React.memo(function CreateHubView({
                   {/* Video Frame Thumbnail Banner */}
                   <View style={styles.projThumbBox}>
                     {thumbUri ? (
-                      <Image source={{ uri: thumbUri }} style={styles.projThumbImg} resizeMode="cover" />
+                      <Image
+                        fadeDuration={0}
+                        source={{ uri: thumbUri }}
+                        style={styles.projThumbImg}
+                        resizeMode="cover"
+                      />
                     ) : (
                       <StudioIcon name="film" size={24} color={theme.textMuted} />
                     )}
@@ -898,8 +877,8 @@ const createStyles = (t: ThemePalette) =>
     flexOne: { flex: 1 },
     heroLaunchCard: {
       backgroundColor: t.surface,
-      borderRadius: RADII.lg,
-      padding: SPACING.md,
+      borderRadius: RADII.xl,
+      padding: 14,
       borderWidth: 1,
       borderColor: t.border,
       gap: 12,
@@ -908,20 +887,25 @@ const createStyles = (t: ThemePalette) =>
     newProjectHeroBtn: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 12,
+      gap: 13,
       backgroundColor: t.surfaceElevated,
-      borderWidth: 1,
-      borderColor: t.border,
+      borderWidth: 1.2,
+      borderColor: t.primarySoft,
       borderRadius: RADII.lg,
-      padding: 14,
+      padding: 15,
     },
     heroPlusCircle: {
-      width: 44,
-      height: 44,
-      borderRadius: 22,
+      width: 48,
+      height: 48,
+      borderRadius: 24,
       backgroundColor: t.primary,
       alignItems: 'center',
       justifyContent: 'center',
+      shadowColor: t.primary,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: 0.34,
+      shadowRadius: 8,
+      elevation: 4,
     },
     heroProgressPct: {
       color: t.onPrimary,
@@ -984,16 +968,17 @@ const createStyles = (t: ThemePalette) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
-    quickActionRow: { flexDirection: 'row', gap: 8 },
+    quickActionRow: { flexDirection: 'row', gap: 9 },
     quickTile: {
       flex: 1,
       backgroundColor: t.surfaceSubtle,
       borderRadius: RADII.md,
       borderWidth: 1,
       borderColor: t.border,
-      paddingVertical: 10,
+      paddingVertical: 11,
+      paddingHorizontal: 6,
       alignItems: 'center',
-      gap: 4,
+      gap: 5,
     },
     quickTileActive: {
       borderColor: t.primary,
@@ -1086,18 +1071,19 @@ const createStyles = (t: ThemePalette) =>
       gap: 8,
     },
     emptyProjectsText: { color: t.textMuted, fontSize: 12, textAlign: 'center', lineHeight: 17 },
-    projectsGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10 },
+    projectsGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 11 },
     projGridCard: {
-      width: '48.2%',
+      width: '48.4%',
       backgroundColor: t.surfaceElevated,
-      borderRadius: RADII.md,
+      borderRadius: RADII.lg,
       borderWidth: 1,
       borderColor: t.border,
       overflow: 'hidden',
     },
     projThumbBox: {
-      height: 92,
+      height: 98,
       width: '100%',
+      backgroundColor: t.surfaceSubtle,
       alignItems: 'center',
       justifyContent: 'center',
       overflow: 'hidden',
@@ -1108,9 +1094,9 @@ const createStyles = (t: ThemePalette) =>
       position: 'absolute',
       top: 7,
       left: 7,
-      backgroundColor: 'rgba(2, 6, 23, 0.78)',
+      backgroundColor: 'rgba(9, 12, 20, 0.84)',
       paddingHorizontal: 7,
-      paddingVertical: 2,
+      paddingVertical: 2.5,
       borderRadius: RADII.pill,
       borderWidth: 1,
     },
@@ -1121,13 +1107,13 @@ const createStyles = (t: ThemePalette) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: 3,
-      backgroundColor: 'rgba(2, 6, 23, 0.78)',
+      backgroundColor: 'rgba(9, 12, 20, 0.84)',
       paddingHorizontal: 6,
-      paddingVertical: 2,
+      paddingVertical: 2.5,
       borderRadius: 6,
     },
     projDurOverlayText: { color: '#f8fafc', fontSize: 9, fontWeight: '800' },
-    projBody: { padding: 10, gap: 7 },
+    projBody: { padding: 11, gap: 7 },
     projCatText: { color: '#f8fafc', fontSize: 9, fontWeight: '800' },
     projTitle: { color: t.textPrimary, fontSize: 13, fontWeight: '800', minHeight: 34, lineHeight: 17 },
     projCardFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },

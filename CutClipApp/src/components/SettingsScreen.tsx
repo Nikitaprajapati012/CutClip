@@ -52,7 +52,7 @@ const MODE_CARDS: Array<{ id: AppMode; icon: StudioIconName; title: string; desc
   { id: 'ai', icon: 'sparkles', title: 'AI', desc: '3D video & copy' },
 ];
 
-export function SettingsScreen({
+export const SettingsScreen = React.memo(function SettingsScreen({
   theme,
   themeId,
   onChangeThemeId,
@@ -367,7 +367,7 @@ export function SettingsScreen({
       </ScrollView>
     </View>
   );
-}
+});
 
 const createStyles = (t: ThemePalette) =>
   StyleSheet.create({
@@ -428,13 +428,13 @@ const createStyles = (t: ThemePalette) =>
       fontWeight: '900',
       overflow: 'hidden',
     },
-    themeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    themeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
     themeCardGrid: {
       width: '48.3%',
-      padding: 11,
-      borderRadius: RADII.md,
+      padding: 12,
+      borderRadius: RADII.lg,
       borderWidth: 1.5,
-      gap: 4,
+      gap: 5,
     },
     themePreviewStrip: {
       flexDirection: 'row',

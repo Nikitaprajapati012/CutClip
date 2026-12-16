@@ -80,6 +80,31 @@ export function PlanUpgradeModal({
           )}
 
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.cardsList}>
+            {/* Clean Feature Matrix Differentiating Plans (InShot-Style) */}
+            <View testID="plan-feature-matrix" style={styles.matrixCard}>
+              <Text style={styles.matrixTitle}>Feature Comparison by Plan</Text>
+              <View style={styles.matrixHeaderRow}>
+                <Text style={[styles.matrixColLabel, styles.flexFeature]}>Feature</Text>
+                <Text style={styles.matrixColTier}>FREE</Text>
+                <Text style={[styles.matrixColTier, { color: '#38bdf8' }]}>CREATOR</Text>
+                <Text style={[styles.matrixColTier, { color: '#f59e0b' }]}>PRO</Text>
+              </View>
+              {[
+                { label: 'Animations', f: 'Fade/Slide', c: '32 Motion', p: 'All + 3D' },
+                { label: 'Filters & FX', f: '12 LUTs', c: '36 + 18 FX', p: 'All + AI' },
+                { label: 'Noise Cancel', f: 'Mute/Vol', c: 'AI Denoise', p: '+5-Band EQ' },
+                { label: 'Templates', f: 'Starter', c: 'Seasonal', p: 'All Pro' },
+                { label: 'Export', f: '1080p 30', c: '2K 60fps', p: '4K60 HEVC' },
+              ].map(row => (
+                <View key={row.label} style={styles.matrixRow}>
+                  <Text style={[styles.matrixCellLabel, styles.flexFeature]}>{row.label}</Text>
+                  <Text style={styles.matrixCellVal}>{row.f}</Text>
+                  <Text style={styles.matrixCellVal}>{row.c}</Text>
+                  <Text style={[styles.matrixCellVal, { color: '#f59e0b', fontWeight: '800' }]}>{row.p}</Text>
+                </View>
+              ))}
+            </View>
+
             {PLAN_CATALOG.map(plan => {
               const isCurrent = currentPlan === plan.id;
               const isRecommended = Boolean(lockedFeatureKey) && recommendedPlanId === plan.id;
@@ -203,6 +228,32 @@ function createStyles(t: ThemePalette) {
     lockedPlanHighlight: { color: '#f59e0b', fontWeight: '900' },
     subtitle: { color: t.textSecondary, fontSize: 12, lineHeight: 17 },
     cardsList: { gap: 10, paddingBottom: 4 },
+    matrixCard: {
+      backgroundColor: t.surfaceSubtle,
+      borderRadius: RADII.md,
+      borderWidth: 1,
+      borderColor: t.border,
+      padding: 10,
+      gap: 6,
+    },
+    matrixTitle: { color: t.textPrimary, fontSize: 12, fontWeight: '900' },
+    matrixHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      borderBottomWidth: 1,
+      borderBottomColor: t.border,
+      paddingBottom: 4,
+    },
+    matrixRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 2,
+    },
+    flexFeature: { flex: 1.3 },
+    matrixColLabel: { color: t.textMuted, fontSize: 9.5, fontWeight: '900' },
+    matrixColTier: { flex: 1, color: t.textMuted, fontSize: 9.5, fontWeight: '900', textAlign: 'center' },
+    matrixCellLabel: { color: t.textPrimary, fontSize: 10.5, fontWeight: '700' },
+    matrixCellVal: { flex: 1, color: t.textSecondary, fontSize: 10, fontWeight: '600', textAlign: 'center' },
     planCard: {
       backgroundColor: t.surfaceSubtle,
       borderRadius: RADII.md,

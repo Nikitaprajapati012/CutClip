@@ -30,7 +30,15 @@ function whichBinary(name: string): string | null {
   return null;
 }
 
+let cachedFfmpegBinaries: FfmpegBinaries | null = null;
+let cachedFfmpegEnvKey = '';
+
 export function resolveFfmpegBinaries(): FfmpegBinaries {
+  const envKey = `${process.env.CUTCLIP_FFMPEG_BIN || ''}|${process.env.CUTCLIP_FFPROBE_BIN || ''}`;
+  if (cachedFfmpegBinaries && cachedFfmpegEnvKey === envKey) {
+    return cachedFfmpegBinaries;
+  }
+
   let ffmpegBin: string | null = process.env.CUTCLIP_FFMPEG_BIN || whichBinary('ffmpeg');
   let ffprobeBin: string | null = process.env.CUTCLIP_FFPROBE_BIN || whichBinary('ffprobe');
 
@@ -79,7 +87,10 @@ export function resolveFfmpegBinaries(): FfmpegBinaries {
     }
   }
 
-  return { ffmpegBin, ffprobeBin };
+  const resolved = { ffmpegBin, ffprobeBin };
+  cachedFfmpegBinaries = resolved;
+  cachedFfmpegEnvKey = envKey;
+  return resolved;
 }
 
 export interface CmdResult {
@@ -128,6 +139,10 @@ export async function probeVideo(
     const { stdout } = await runCmd(ffprobeBin, [
       '-v',
       'quiet',
+      '-probesize',
+      '500000',
+      '-analyzeduration',
+      '500000',
       '-print_format',
       'json',
       '-show_format',
@@ -240,7 +255,7 @@ export async function generateProxyVideo(
     '-g',
     '30',
     '-threads',
-    '0',
+    '2',
     '-pix_fmt',
     'yuv420p',
     '-c:a',

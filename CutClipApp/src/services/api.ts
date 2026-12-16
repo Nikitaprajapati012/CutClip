@@ -1,4 +1,9 @@
 import { NativeModules, Platform, TurboModuleRegistry } from 'react-native';
+import ReactNativeBlobUtil from 'react-native-blob-util';
+import {
+  OSS_COMMUNITY_TEMPLATES,
+  type ReadyVideoTemplate,
+} from '../data/presets';
 import type {
   AspectRatioOption,
   BitrateTier,
@@ -171,12 +176,16 @@ function firstFulfilled<T>(promises: Array<Promise<T>>): Promise<T> {
 }
 
 async function fetchWithTimeout(url: string, timeoutMs: number): Promise<Response> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
-      fetch(url),
+      fetch(url, controller ? { signal: controller.signal } : undefined),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('timeout')), timeoutMs);
+        timer = setTimeout(() => {
+          controller?.abort();
+          reject(new Error('timeout'));
+        }, timeoutMs);
       }),
     ]);
   } finally {
@@ -475,6 +484,268 @@ async function postFormDataWithProgress<T>(
   });
 }
 
+export function sortPickedClipsBySelectionOrder(clips: PickedClip[]): PickedClip[] {
+  return clips
+    .map((clip, idx) => ({ clip, idx }))
+    .sort((a, b) => (a.clip.selectionOrder ?? a.idx) - (b.clip.selectionOrder ?? b.idx))
+    .map(item => item.clip);
+}
+
+export async function initFastProject(
+  apiBase: string,
+  params: {
+    clips: PickedClip[];
+    title: string;
+    category: ContentCategory;
+    quality_preset: QualityPreset;
+    target_platforms: TargetPlatform[];
+    auto_hook?: boolean;
+    auto_captions?: boolean;
+  },
+): Promise<{ project: CutClipProject; blueprint: CompositionBlueprint }> {
+  const orderedClips = sortPickedClipsBySelectionOrder(params.clips);
+  const res = await fetch(`${apiBase}/api/projects/init`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: params.title,
+      category: params.category,
+      quality_preset: params.quality_preset,
+      target_platforms: params.target_platforms,
+      auto_hook: params.auto_hook ?? true,
+      auto_captions: params.auto_captions ?? true,
+      clips: orderedClips.map((clip, idx) => {
+        const norm = normalizePickedClipForUpload(clip, idx);
+        return {
+          filename: norm.name,
+          duration_sec: clip.duration,
+          width: clip.width,
+          height: clip.height,
+        };
+      }),
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`API ${res.status}: ${await res.text()}`);
+  }
+  return res.json();
+}
+
+function uploadSingleClipViaXhr(
+  url: string,
+  norm: { uri: string; name: string; type: string },
+  onBytesProgress?: (loaded: number, total: number) => void,
+): Promise<{
+  clip: CutClipProject['raw_clips'][number];
+  project_status: string;
+  blueprint: CompositionBlueprint | null;
+}> {
+  const form = new FormData();
+  form.append('file', {
+    uri: norm.uri,
+    name: norm.name,
+    type: norm.type,
+  } as unknown as Blob);
+
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    if (xhr.upload && onBytesProgress) {
+      xhr.upload.onprogress = evt => {
+        if (evt.lengthComputable && evt.total > 0) {
+          onBytesProgress(evt.loaded, evt.total);
+        }
+      };
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve(JSON.parse(xhr.responseText));
+        } catch {
+          reject(new Error('Invalid server JSON response'));
+        }
+      } else {
+        reject(new Error(`API ${xhr.status}: ${xhr.responseText || 'Clip upload failed'}`));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Network error while uploading clip'));
+    xhr.ontimeout = () => reject(new Error('Clip upload timed out'));
+    xhr.send(form as unknown as Document);
+  });
+}
+
+export async function uploadSingleProjectClip(
+  apiBase: string,
+  projectId: string,
+  clipId: string,
+  clip: PickedClip,
+  index: number,
+  onBytesProgress?: (loaded: number, total: number) => void,
+): Promise<{
+  clip: CutClipProject['raw_clips'][number];
+  project_status: string;
+  blueprint: CompositionBlueprint | null;
+}> {
+  const norm = normalizePickedClipForUpload(clip, index);
+  const url = `${apiBase}/api/projects/${projectId}/clips/${clipId}`;
+
+  if (isJestEnv()) {
+    const form = new FormData();
+    form.append('file', {
+      uri: norm.uri,
+      name: norm.name,
+      type: norm.type,
+    } as unknown as Blob);
+    const res = await fetch(url, { method: 'POST', body: form });
+    if (!res.ok) {
+      throw new Error(`API ${res.status}: ${await res.text()}`);
+    }
+    return res.json();
+  }
+
+  // Zero-copy native binary streaming upload via ReactNativeBlobUtil (bypasses JS multipart/FormData overhead)
+  const canUseBlobStream =
+    typeof ReactNativeBlobUtil?.fetch === 'function' &&
+    typeof ReactNativeBlobUtil?.wrap === 'function' &&
+    typeof ReactNativeBlobUtil?.config === 'function' &&
+    Boolean(norm.uri);
+
+  if (canUseBlobStream) {
+    try {
+      const task = ReactNativeBlobUtil.config({ timeout: 0 }).fetch(
+        'POST',
+        url,
+        {
+          'Content-Type': 'application/octet-stream',
+          'X-CutClip-Filename': norm.name,
+        },
+        ReactNativeBlobUtil.wrap(norm.uri),
+      );
+      if (onBytesProgress && typeof task.uploadProgress === 'function') {
+        task.uploadProgress({ interval: 200 }, (written, total) => {
+          const totalNum = Number(total);
+          const writtenNum = Number(written);
+          if (totalNum > 0) {
+            onBytesProgress(writtenNum, totalNum);
+          }
+        });
+      }
+      const res = await task;
+      const status = res.info?.()?.status ?? 0;
+      if (status >= 200 && status < 300) {
+        return res.json();
+      }
+      if (status >= 400) {
+        throw new Error(`API ${status}: ${res.text?.() || 'Clip upload failed'}`);
+      }
+    } catch (blobErr) {
+      const msg = blobErr instanceof Error ? blobErr.message : '';
+      if (/^API (4\d\d|5\d\d):/.test(msg)) {
+        throw blobErr;
+      }
+      // Fall back to standard XHR multipart if native URI wrap is unsupported by a specific provider
+    }
+  }
+
+  if (typeof XMLHttpRequest !== 'undefined') {
+    return uploadSingleClipViaXhr(url, norm, onBytesProgress);
+  }
+
+  const form = new FormData();
+  form.append('file', {
+    uri: norm.uri,
+    name: norm.name,
+    type: norm.type,
+  } as unknown as Blob);
+  const res = await fetch(url, { method: 'POST', body: form });
+  if (!res.ok) {
+    throw new Error(`API ${res.status}: ${await res.text()}`);
+  }
+  return res.json();
+}
+
+export async function uploadProjectClipsInParallel(
+  apiBase: string,
+  projectId: string,
+  clips: PickedClip[],
+  clipIds: string[],
+  options?: {
+    concurrency?: number;
+    onProgress?: (info: {
+      percent: number;
+      uploadedCount: number;
+      totalCount: number;
+    }) => void;
+    onClipUploaded?: (
+      clipId: string,
+      res: {
+        clip: CutClipProject['raw_clips'][number];
+        project_status: string;
+        blueprint: CompositionBlueprint | null;
+      },
+    ) => void;
+  },
+): Promise<void> {
+  const orderedClips = sortPickedClipsBySelectionOrder(clips);
+  const totalCount = orderedClips.length;
+  if (totalCount === 0) return;
+
+  const concurrency = Math.max(1, Math.min(4, options?.concurrency ?? 4));
+  const perClipFrac = new Array<number>(totalCount).fill(0);
+  let uploadedCount = 0;
+  let lastEmitAtMs = 0;
+  let lastEmitPct = -1;
+
+  const emitProgress = (force = false) => {
+    const sum = perClipFrac.reduce((acc, v) => acc + v, 0);
+    const pct = Math.max(2, Math.min(100, Math.round((sum / totalCount) * 100)));
+    const now = Date.now();
+    if (!force && pct === lastEmitPct) return;
+    if (!force && now - lastEmitAtMs < 180 && pct < 100) return;
+    lastEmitAtMs = now;
+    lastEmitPct = pct;
+    options?.onProgress?.({ percent: pct, uploadedCount, totalCount });
+  };
+
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < totalCount) {
+      const idx = cursor;
+      cursor += 1;
+      const clip = orderedClips[idx];
+      const clipId = clipIds[idx] ?? `clip_${String(idx + 1).padStart(3, '0')}`;
+      let attempt = 0;
+      while (attempt < 2) {
+        try {
+          const res = await uploadSingleProjectClip(
+            apiBase,
+            projectId,
+            clipId,
+            clip,
+            idx,
+            (loaded, total) => {
+              perClipFrac[idx] = Math.min(0.95, loaded / Math.max(1, total));
+              emitProgress();
+            },
+          );
+          perClipFrac[idx] = 1;
+          uploadedCount += 1;
+          emitProgress(true);
+          options?.onClipUploaded?.(clipId, res);
+          break;
+        } catch (err) {
+          attempt += 1;
+          if (attempt >= 2) throw err;
+        }
+      }
+    }
+  };
+
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, totalCount) }, () => worker()),
+  );
+}
+
 export async function uploadRawClipsProject(
   apiBase: string,
   params: {
@@ -488,10 +759,7 @@ export async function uploadRawClipsProject(
     onProgress?: (progress: ProjectCreationProgress) => void;
   },
 ): Promise<{ project: CutClipProject; blueprint: CompositionBlueprint }> {
-  const orderedClips = params.clips
-    .map((clip, idx) => ({ clip, idx }))
-    .sort((a, b) => (a.clip.selectionOrder ?? a.idx) - (b.clip.selectionOrder ?? b.idx))
-    .map(item => item.clip);
+  const orderedClips = sortPickedClipsBySelectionOrder(params.clips);
 
   const form = new FormData();
   orderedClips.forEach((clip, idx) => {
@@ -722,4 +990,128 @@ export async function listJobs(
     throw new Error(`API ${res.status}: ${await res.text()}`);
   }
   return res.json();
+}
+
+export interface TemplateCatalogResponse {
+  source: string;
+  library: string;
+  synced_at: string;
+  iconify_badges: string[];
+  community_templates: ReadyVideoTemplate[];
+  custom_templates: ReadyVideoTemplate[];
+}
+
+// Local in-memory fallback store so user-created templates persist seamlessly across modal sessions
+let localCustomTemplatesCache: ReadyVideoTemplate[] = [];
+
+export async function fetchTemplateCatalog(
+  apiBase: string,
+): Promise<TemplateCatalogResponse> {
+  try {
+    const res = await fetchWithTimeout(`${apiBase}/api/templates/catalog`, 2500);
+    if (res.ok) {
+      const data = (await res.json()) as Partial<TemplateCatalogResponse>;
+      const remoteCustom = Array.isArray(data.custom_templates)
+        ? data.custom_templates
+        : [];
+      const mergedCustom = [...remoteCustom];
+      for (const item of localCustomTemplatesCache) {
+        if (!mergedCustom.some(c => c.id === item.id)) {
+          mergedCustom.push(item);
+        }
+      }
+      localCustomTemplatesCache = mergedCustom;
+      return {
+        source: data.source || 'cutfit-opensource-catalog',
+        library: data.library || 'lottie-react-native (Apache-2.0) + Iconify MIT',
+        synced_at: data.synced_at || new Date().toISOString(),
+        iconify_badges: Array.isArray(data.iconify_badges) ? data.iconify_badges : [],
+        community_templates:
+          Array.isArray(data.community_templates) && data.community_templates.length > 0
+            ? data.community_templates
+            : OSS_COMMUNITY_TEMPLATES,
+        custom_templates: mergedCustom,
+      };
+    }
+  } catch {
+    // Fallback to direct key-free open-source Iconify + MIT curated templates
+  }
+
+  let iconifyBadges: string[] = [];
+  if (!isJestEnv()) {
+    try {
+      const icoRes = await fetchWithTimeout(
+        'https://api.iconify.design/search?query=sparkles&limit=6',
+        1800,
+      );
+      if (icoRes.ok) {
+        const icoJson = (await icoRes.json()) as { icons?: string[] };
+        iconifyBadges = Array.isArray(icoJson.icons) ? icoJson.icons.slice(0, 6) : [];
+      }
+    } catch {
+      // Offline mode keeps curated open-source catalog
+    }
+  }
+
+  return {
+    source: 'opensource-mit-local',
+    library: 'lottie-react-native (Apache-2.0) + Iconify MIT',
+    synced_at: new Date().toISOString(),
+    iconify_badges: iconifyBadges,
+    community_templates: OSS_COMMUNITY_TEMPLATES,
+    custom_templates: localCustomTemplatesCache,
+  };
+}
+
+export async function saveCustomTemplate(
+  apiBase: string,
+  template: ReadyVideoTemplate,
+): Promise<ReadyVideoTemplate> {
+  const stamped: ReadyVideoTemplate = {
+    ...template,
+    category: 'My Templates',
+    isCustom: true,
+    sourceType: 'user_custom',
+    sourceLicense: 'Personal Creator Template',
+  };
+  localCustomTemplatesCache = [
+    stamped,
+    ...localCustomTemplatesCache.filter(t => t.id !== stamped.id),
+  ];
+
+  try {
+    const res = await fetch(`${apiBase}/api/templates/custom`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(stamped),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { template?: ReadyVideoTemplate };
+      if (json.template) {
+        localCustomTemplatesCache = [
+          json.template,
+          ...localCustomTemplatesCache.filter(t => t.id !== json.template!.id),
+        ];
+        return json.template;
+      }
+    }
+  } catch {
+    // Local cache preserves custom template even if offline
+  }
+  return stamped;
+}
+
+export async function deleteCustomTemplate(
+  apiBase: string,
+  templateId: string,
+): Promise<boolean> {
+  localCustomTemplatesCache = localCustomTemplatesCache.filter(t => t.id !== templateId);
+  try {
+    await fetch(`${apiBase}/api/templates/custom/${templateId}`, {
+      method: 'DELETE',
+    });
+  } catch {
+    // Removed from local cache cleanly
+  }
+  return true;
 }

@@ -6,13 +6,22 @@ import React, { useState } from 'react';
 import { Platform } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import App from '../App';
+import { AudioStudioScreen } from '../src/components/AudioStudioScreen';
 import { CreateHubView } from '../src/components/CreateHubView';
 import { ExportSettingsView } from '../src/components/ExportSettingsView';
 import { PlatformBifurcationCard } from '../src/components/PlatformBifurcationCard';
 import { ProjectStudioScreen } from '../src/components/ProjectStudioScreen';
-import { applyReadyTemplateToBlueprint } from '../src/components/ReadyTemplatesView';
+import {
+  applyReadyTemplateToBlueprint,
+  ReadyTemplatesModal,
+} from '../src/components/ReadyTemplatesView';
 import { TimelineEditorView } from '../src/components/TimelineEditorView';
-import { READY_VIDEO_TEMPLATES } from '../src/data/presets';
+import {
+  getSeasonCountdownBadge,
+  getSeasonalSpotlightCopy,
+  isUpcomingSeasonalTemplate,
+  READY_VIDEO_TEMPLATES,
+} from '../src/data/presets';
 import {
   getDefaultApiBase,
   normalizePickedClipForUpload,
@@ -673,7 +682,11 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
     visBtn.props.onPress();
   });
   expect(latestBp.profile.visualizer_style).toBe('bars');
+  expect(tree.root.findByProps({ testID: 'audio-studio-screen-modal' })).toBeTruthy();
   expect(tree.root.findByProps({ testID: 'stage-beat-visualizer' })).toBeTruthy();
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'audio-modal-tab-music' }).props.onPress();
+  });
   const songBtn = tree.root.findByProps({ testID: 'song-item-lofi_vinyl_08' });
   await ReactTestRenderer.act(() => {
     songBtn.props.onPress();
@@ -684,6 +697,9 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
     musicOutDec.props.onPress();
   });
   expect((latestBp.audio_mix.bg_music.end_sec ?? 99)).toBeLessThan(12);
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'audio-modal-tab-voice' }).props.onPress();
+  });
   const voiceFxChipmunk = tree.root.findByProps({ testID: 'voice-fx-chipmunk' });
   await ReactTestRenderer.act(() => {
     voiceFxChipmunk.props.onPress();
@@ -887,7 +903,7 @@ test('ExportSettingsView displays live spec summary banner and saveVideoToCutFit
   expect(saved.displayPath).toContain('CutFit/CutFit_out.mp4');
 });
 
-test('PlatformBifurcationCard renders YouTube, Instagram, and Facebook tabs', async () => {
+test('PlatformBifurcationCard renders YouTube, Reels, and Facebook tabs', async () => {
   let latestCopyBp = SAMPLE_BLUEPRINT;
   let tree!: ReactTestRenderer.ReactTestRenderer;
   await ReactTestRenderer.act(() => {
@@ -1566,6 +1582,10 @@ test('Live & local audio import, Extract Audio, and Ready-Made Video Templates f
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'fade-curve-punch' }).props.onPress();
   });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'voice-enhance-toggle' }).props.onPress();
+  });
+  expect(latestBp.audio_mix.vocal_chain.voice_enhance_enabled).toBe(true);
   expect(tree.root.findByProps({ testID: 'audio-5band-eq-viz' })).toBeTruthy();
   expect(latestBp.audio_mix.vocal_chain.solo).toBe(true);
   expect(latestBp.audio_mix.bg_music.mute).toBe(true);
@@ -1574,6 +1594,9 @@ test('Live & local audio import, Extract Audio, and Ready-Made Video Templates f
 
   // Draggable audio bar, loop toggle, track offset, favorites, and Afro/Gaming songs work cleanly
   expect(tree.root.findByProps({ testID: 'audio-studio-music-drag-bar' })).toBeTruthy();
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'audio-modal-tab-music' }).props.onPress();
+  });
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'music-loop-toggle' }).props.onPress();
   });
@@ -2297,4 +2320,393 @@ test('Plan bifurcation (Starter Free -> Creator Plus -> Studio Pro) gates and un
     expTree.root.findByProps({ testID: 'export-fps-60' }).props.onPress();
   });
   expect(onReq).toHaveBeenCalledWith('export_60fps');
+});
+
+test('Seasonal Pro Studio templates & creative multi-layer blueprint output', async () => {
+  // Dec 15 date spots Christmas, New Year 2027, and Uttarayan as upcoming/active seasonal templates
+  const midDec = new Date(2026, 11, 15);
+  const spotlight = getSeasonalSpotlightCopy(midDec);
+  expect(spotlight.eventsLabel).toContain('Christmas');
+  expect(spotlight.eventsLabel).toContain('New Year');
+  expect(spotlight.eventsLabel).toContain('Uttarayan');
+
+  const xmasTpl = READY_VIDEO_TEMPLATES.find(t => t.id === 'tpl_christmas_cozy')!;
+  const nyTpl = READY_VIDEO_TEMPLATES.find(t => t.id === 'tpl_new_year_2027')!;
+  const uttarayanTpl = READY_VIDEO_TEMPLATES.find(t => t.id === 'tpl_uttarayan_kites')!;
+  expect(xmasTpl).toBeTruthy();
+  expect(nyTpl).toBeTruthy();
+  expect(uttarayanTpl).toBeTruthy();
+  expect(isUpcomingSeasonalTemplate(xmasTpl, midDec)).toBe(true);
+  expect(isUpcomingSeasonalTemplate(nyTpl, midDec)).toBe(true);
+  expect(isUpcomingSeasonalTemplate(uttarayanTpl, midDec)).toBe(true);
+
+  // Applying a festival template produces multi-layer Reels styling (not basic cartoon)
+  const rawClipBp: CompositionBlueprint = {
+    ...SAMPLE_BLUEPRINT,
+    timeline_segments: [
+      {
+        segment_id: 'seg_raw_1',
+        clip_id: 'c1',
+        is_hook: true,
+        source_start_sec: 0,
+        source_end_sec: 9.0,
+        timeline_start_sec: 0,
+        timeline_end_sec: 9.0,
+        speed: 1.0,
+        volume: 1.0,
+        crop_focal_point: { x: 0.5, y: 0.45 },
+        zoom_keyframes: [{ at_sec: 0, scale: 1.0, easing: 'none' }],
+        transition_in: 'none',
+        sfx_cue: null,
+        excluded_by_user: false,
+      },
+    ],
+  };
+
+  const reelsBp = applyReadyTemplateToBlueprint(rawClipBp, xmasTpl);
+  expect(reelsBp.timeline_segments.length).toBe(3);
+  expect(reelsBp.timeline_segments[0].animation_in).toBeTruthy();
+  expect(reelsBp.timeline_segments[0].zoom_keyframes?.length).toBeGreaterThanOrEqual(2);
+  expect((reelsBp.overlays ?? []).length).toBeGreaterThanOrEqual(4);
+  expect(reelsBp.overlays?.some(o => o.overlay_id === `ovl_ctx_${xmasTpl.id}`)).toBe(true);
+  expect((reelsBp.stickers ?? []).length).toBeGreaterThanOrEqual(1);
+  expect(reelsBp.stickers?.[0].sub_variant).toBe('festive');
+  expect((reelsBp.sfx_events ?? []).length).toBeGreaterThanOrEqual(1);
+  expect(reelsBp.canvas.background_blur).toBe(true);
+  expect(reelsBp.profile.vignette).toBeGreaterThan(0);
+
+  // Seasonal vs Trending strict differentiation: zero overlap between Seasonal and Trending
+  expect(getSeasonCountdownBadge(xmasTpl, midDec)).toContain('10d');
+  const seasonalIds = READY_VIDEO_TEMPLATES.filter(t => t.category === 'Seasonal').map(t => t.id);
+  const trendingIds = READY_VIDEO_TEMPLATES.filter(t => t.trending).map(t => t.id);
+  expect(seasonalIds.length).toBeGreaterThanOrEqual(5);
+  expect(trendingIds.length).toBeGreaterThanOrEqual(6);
+  for (const sid of seasonalIds) {
+    expect(trendingIds).not.toContain(sid);
+  }
+
+  // Modal surfaces distinct Seasonal Calendar & Trending Viral shelves + IG add-my-clips workflow
+  let modalTree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    modalTree = ReactTestRenderer.create(
+      <ReadyTemplatesModal
+        visible={true}
+        theme={DARK_PALETTE}
+        apiBase="http://127.0.0.1:8000"
+        busy={false}
+        planId="free"
+        onClose={() => {}}
+        onUseWithClips={() => {}}
+        onInstantCreate={() => {}}
+        onError={() => {}}
+      />,
+    );
+  });
+  expect(modalTree.root.findByProps({ testID: 'ready-tpl-seasonal-banner' })).toBeTruthy();
+  const modalJson = JSON.stringify(modalTree.toJSON());
+  expect(modalJson).toContain('Pro Studio Templates');
+  expect(modalJson).not.toMatch(/instagram/i);
+  expect(modalJson).toContain('SEASONAL FESTIVAL CALENDAR');
+  expect(modalJson).toContain('TRENDING VIRAL FORMATS');
+  expect(modalJson).toContain('Christmas Cozy Glow');
+  expect(modalJson).toContain('POV: 0.5x Aesthetic Dump');
+  expect(modalJson).toContain('Add My Clips');
+
+  // Filtering Trending excludes Christmas/Uttarayan seasonal cards; filtering Seasonal excludes POV Dump
+  await ReactTestRenderer.act(() => {
+    modalTree.root.findByProps({ testID: 'ready-tpl-cat-Trending' }).props.onPress();
+  });
+  expect(modalTree.root.findAllByProps({ testID: 'ready-tpl-card-tpl_christmas_cozy' })).toHaveLength(0);
+  expect(modalTree.root.findByProps({ testID: 'ready-tpl-card-tpl_ig_pov_dump' })).toBeTruthy();
+  await ReactTestRenderer.act(() => {
+    modalTree.root.findByProps({ testID: 'ready-tpl-cat-Seasonal' }).props.onPress();
+  });
+  expect(modalTree.root.findByProps({ testID: 'ready-tpl-card-tpl_christmas_cozy' })).toBeTruthy();
+  expect(modalTree.root.findAllByProps({ testID: 'ready-tpl-card-tpl_ig_pov_dump' })).toHaveLength(0);
+});
+
+test('Creator Interactive Stickers & Vector Animated GIFs work in picker and stage', async () => {
+  let latestBp: CompositionBlueprint = {
+    ...SAMPLE_BLUEPRINT,
+    timeline_segments: [
+      {
+        segment_id: 'seg_stk_1',
+        clip_id: 'c1',
+        is_hook: true,
+        source_start_sec: 0,
+        source_end_sec: 5.0,
+        timeline_start_sec: 0,
+        timeline_end_sec: 5.0,
+        speed: 1.0,
+        volume: 1.0,
+        crop_focal_point: { x: 0.5, y: 0.5 },
+        zoom_keyframes: [{ at_sec: 0, scale: 1.0, easing: 'none' }],
+        transition_in: 'hard_cut',
+        sfx_cue: null,
+        excluded_by_user: false,
+      },
+    ],
+  };
+
+  let edTree!: ReactTestRenderer.ReactTestRenderer;
+  const Harness = () => {
+    const [bp, setBp] = useState(latestBp);
+    return (
+      <TimelineEditorView
+        theme={DARK_PALETTE}
+        planId="pro_studio"
+        blueprint={bp}
+        proxyVideoUrl="http://127.0.0.1:8000/proxy.mp4"
+        onUpdateBlueprint={next => {
+          latestBp = next;
+          setBp(next);
+        }}
+        onNextSocial={() => {}}
+      />
+    );
+  };
+  await ReactTestRenderer.act(() => {
+    edTree = ReactTestRenderer.create(<Harness />);
+  });
+  await ReactTestRenderer.act(() => {
+    edTree.root.findByProps({ testID: 'editor-tool-stickers' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    edTree.root.findByProps({ testID: 'sticker-tab-stickers' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    edTree.root.findByProps({ testID: 'sticker-cat-igstories' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    edTree.root.findByProps({ testID: 'sticker-ig_music_widget' }).props.onPress();
+  });
+  expect(latestBp.stickers?.[0]?.sub_variant).toBe('ig_music');
+  expect(JSON.stringify(edTree.toJSON())).toContain('IG REELS AUDIO');
+
+  await ReactTestRenderer.act(() => {
+    edTree.root.findByProps({ testID: 'sticker-cat-seasonal' }).props.onPress();
+  });
+  expect(edTree.root.findByProps({ testID: 'sticker-seas_uttarayan' })).toBeTruthy();
+
+  await ReactTestRenderer.act(() => {
+    edTree.root.findByProps({ testID: 'sticker-tab-gif' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    edTree.root.findByProps({ testID: 'sticker-gif_sparkle' }).props.onPress();
+  });
+  expect(latestBp.stickers?.[1]?.sub_variant).toBe('gif:sparkle_burst');
+});
+
+test('Plan bifurcation gates Templates, Animations, Transitions, and AI Noise Cancellation cleanly', async () => {
+  // 1. Templates modal on Free plan allows Free seasonal template & upgrades Creator/Pro templates
+  const tplUpgrades: Array<[string, string | undefined]> = [];
+  let tplTree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    tplTree = ReactTestRenderer.create(
+      <ReadyTemplatesModal
+        visible={true}
+        theme={DARK_PALETTE}
+        apiBase="http://127.0.0.1:8000"
+        busy={false}
+        planId="free"
+        onRequestUpgrade={(fk, lbl) => tplUpgrades.push([fk, lbl])}
+        onClose={() => {}}
+        onUseWithClips={() => {}}
+        onInstantCreate={() => {}}
+        onError={() => {}}
+      />,
+    );
+  });
+  await ReactTestRenderer.act(() => {
+    tplTree.root.findByProps({ testID: 'ready-tpl-instant-tpl_new_year_2027' }).props.onPress();
+  });
+  expect(tplUpgrades[0]?.[0]).toBe('pro_templates');
+
+  // 2. Editor Animate tab opens on Free (Fade/Slide/Hard/Crossfade free; Pro Anims & Transitions gated)
+  const edUpgrades: Array<[string | undefined, string | undefined]> = [];
+  let latestBp: CompositionBlueprint = {
+    ...SAMPLE_BLUEPRINT,
+    timeline_segments: [
+      {
+        segment_id: 'seg_gate_1',
+        clip_id: 'c1',
+        is_hook: true,
+        source_start_sec: 0,
+        source_end_sec: 4.0,
+        timeline_start_sec: 0,
+        timeline_end_sec: 4.0,
+        speed: 1.0,
+        volume: 1.0,
+        crop_focal_point: { x: 0.5, y: 0.5 },
+        zoom_keyframes: [{ at_sec: 0, scale: 1.0, easing: 'none' }],
+        transition_in: 'hard_cut',
+        sfx_cue: null,
+        excluded_by_user: false,
+      },
+    ],
+  };
+  let edTree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    edTree = ReactTestRenderer.create(
+      <TimelineEditorView
+        theme={DARK_PALETTE}
+        planId="free"
+        onRequestUpgrade={(fk, lbl) => edUpgrades.push([fk, lbl])}
+        blueprint={latestBp}
+        proxyVideoUrl="http://127.0.0.1:8000/proxy.mp4"
+        onUpdateBlueprint={bp => {
+          latestBp = bp;
+        }}
+        onNextSocial={() => {}}
+      />,
+    );
+  });
+  await ReactTestRenderer.act(() => {
+    edTree.root.findByProps({ testID: 'editor-tool-animate' }).props.onPress();
+  });
+  // Basic Fade In works on Free
+  await ReactTestRenderer.act(() => {
+    edTree.root.findByProps({ testID: 'anim-opt-fade_in' }).props.onPress();
+  });
+  expect(latestBp.timeline_segments[0].animation_in).toBe('fade_in');
+  expect(edUpgrades).toHaveLength(0);
+
+  // Creator animation, Pro FX animation, and Pro transition trigger upgrade prompt on Free
+  await ReactTestRenderer.act(() => {
+    edTree.root.findByProps({ testID: 'anim-opt-zoom_pop' }).props.onPress();
+    edTree.root.findByProps({ testID: 'anim-opt-flip_3d' }).props.onPress();
+    edTree.root.findByProps({ testID: 'transition-opt-whoosh_slide' }).props.onPress();
+  });
+  expect(edUpgrades.map(u => u[0])).toEqual([
+    'clip_animations',
+    'camera_keyframes',
+    'transitions_pro',
+  ]);
+
+  // 3. Audio Studio gates AI Noise Cancellation & De-Reverb behind Creator, and Auto-Duck/Voice Pitch behind Pro
+  const audUpgrades: Array<[string | undefined, string | undefined]> = [];
+  let audTree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    audTree = ReactTestRenderer.create(
+      <AudioStudioScreen
+        theme={DARK_PALETTE}
+        planId="free"
+        onRequestUpgrade={(fk, lbl) => audUpgrades.push([fk, lbl])}
+        blueprint={latestBp}
+        proxyVideoUrl="http://127.0.0.1:8000/proxy.mp4"
+        currentTime={0}
+        computedTotalDuration={4}
+        paused={true}
+        selectedSegment={latestBp.timeline_segments[0]}
+        applyScope="clip"
+        onToggleApplyScope={() => {}}
+        onTogglePlayPause={() => {}}
+        onSeekTo={() => {}}
+        onCommitBlueprint={() => {}}
+        onUpdateMusicTiming={() => {}}
+        onSelectSfx={() => {}}
+        showGuide={false}
+        onToggleGuide={() => {}}
+      />,
+    );
+  });
+  await ReactTestRenderer.act(() => {
+    audTree.root.findByProps({ testID: 'denoise-locked-row' }).props.onPress();
+    audTree.root.findByProps({ testID: 'de-reverb-toggle' }).props.onPress();
+    audTree.root.findByProps({ testID: 'audio-ducking-toggle' }).props.onPress();
+    audTree.root.findByProps({ testID: 'voice-pitch-locked-row' }).props.onPress();
+  });
+  expect(audUpgrades.map(u => u[0])).toEqual([
+    'noise_cancellation',
+    'noise_cancellation',
+    'audio_duck_master',
+    'audio_duck_master',
+  ]);
+});
+
+test('Open-source Lottie catalog sync & Create Own / Save From Editor Custom Templates', async () => {
+  let tplTree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(async () => {
+    tplTree = ReactTestRenderer.create(
+      <ReadyTemplatesModal
+        visible={true}
+        theme={DARK_PALETTE}
+        apiBase="http://127.0.0.1:8000"
+        busy={false}
+        planId="free"
+        onClose={() => {}}
+        onUseWithClips={() => {}}
+        onInstantCreate={() => {}}
+        onError={() => {}}
+      />,
+    );
+  });
+
+  // 1. Open-source MIT/Apache-2.0 engine bar & live Lottie views render inside templates
+  expect(tplTree.root.findByProps({ testID: 'ready-tpl-oss-bar' })).toBeTruthy();
+  expect(tplTree.root.findAllByProps({ testID: 'mock-lottie-view' }).length).toBeGreaterThan(0);
+
+  // Filter Free templates (available free of cost, including UGC Brand Hook, Faceless Loop, Podcast Retention)
+  await ReactTestRenderer.act(() => {
+    tplTree.root.findByProps({ testID: 'ready-tpl-cat-Free' }).props.onPress();
+  });
+  expect(tplTree.root.findByProps({ testID: 'ready-tpl-card-oss_ugc_problem_hook' })).toBeTruthy();
+  expect(tplTree.root.findByProps({ testID: 'ready-tpl-card-oss_faceless_loop' })).toBeTruthy();
+  expect(tplTree.root.findByProps({ testID: 'ready-tpl-card-oss_podcast_split_hook' })).toBeTruthy();
+
+  // 2. Create Own Custom Template workflow (+ Create -> customize -> Save to My Templates)
+  await ReactTestRenderer.act(() => {
+    tplTree.root.findByProps({ testID: 'ready-tpl-open-creator-btn' }).props.onPress();
+  });
+  expect(tplTree.root.findByProps({ testID: 'custom-template-builder' })).toBeTruthy();
+  await ReactTestRenderer.act(() => {
+    tplTree.root.findByProps({ testID: 'custom-tpl-title-input' }).props.onChangeText('Founder Story 2027');
+    tplTree.root.findByProps({ testID: 'custom-tpl-hook-input' }).props.onChangeText('3 LESSONS FROM BUILDING');
+    tplTree.root.findByProps({ testID: 'custom-lottie-lottie_confetti_drop' }).props.onPress();
+    tplTree.root.findByProps({ testID: 'custom-slot-add-btn' }).props.onPress();
+  });
+  await ReactTestRenderer.act(async () => {
+    await tplTree.root.findByProps({ testID: 'custom-tpl-save-btn' }).props.onPress();
+  });
+  expect(JSON.stringify(tplTree.toJSON())).toContain('Founder Story 2027');
+
+  // 3. Save Edited Project Directly as Custom Template from TimelineEditorView
+  const bpForSave: CompositionBlueprint = {
+    ...SAMPLE_BLUEPRINT,
+    timeline_segments: [
+      {
+        segment_id: 'seg_save_1',
+        clip_id: 'c1',
+        is_hook: true,
+        source_start_sec: 0,
+        source_end_sec: 4.0,
+        timeline_start_sec: 0,
+        timeline_end_sec: 4.0,
+        speed: 1.25,
+        volume: 1.0,
+        crop_focal_point: { x: 0.5, y: 0.5 },
+        zoom_keyframes: [{ at_sec: 0, scale: 1.0, easing: 'none' }],
+        transition_in: 'whip_pan',
+        sfx_cue: null,
+        excluded_by_user: false,
+      },
+    ],
+  };
+  let edTree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    edTree = ReactTestRenderer.create(
+      <TimelineEditorView
+        theme={DARK_PALETTE}
+        planId="pro_studio"
+        blueprint={bpForSave}
+        proxyVideoUrl="http://127.0.0.1:8000/proxy.mp4"
+        onUpdateBlueprint={() => {}}
+        onNextSocial={() => {}}
+      />,
+    );
+  });
+  await ReactTestRenderer.act(async () => {
+    await edTree.root.findByProps({ testID: 'editor-save-template-btn' }).props.onPress();
+  });
+  expect(JSON.stringify(edTree.toJSON())).toContain('Saved');
 });

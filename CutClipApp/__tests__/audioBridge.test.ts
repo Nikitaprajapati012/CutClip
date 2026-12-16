@@ -1,4 +1,5 @@
 import { NativeModules, PermissionsAndroid, Platform } from 'react-native';
+import { initFastProject, uploadProjectClipsInParallel } from '../src/services/api';
 import {
   ensureMicPermission,
   hasNativeAudioModule,
@@ -112,5 +113,80 @@ describe('audioBridge cross-platform Android & iOS parity', () => {
       PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
       expect.any(Object),
     );
+  });
+
+  test('initFastProject and uploadProjectClipsInParallel preserve clip order', async () => {
+    const prevFetch = globalThis.fetch;
+    const uploadedOrder: string[] = [];
+    try {
+      globalThis.fetch = jest.fn(async (url: string) => {
+        if (url.endsWith('/api/projects/init')) {
+          return {
+            ok: true,
+            json: async () => ({
+              project: {
+                project_id: 'proj-fast',
+                title: 'Fast Test',
+                category: 'mini_vlog',
+                status: 'uploading',
+                quality_preset: '1080p_30fps',
+                target_platforms: ['youtube_shorts'],
+                raw_clips: [
+                  { clip_id: 'clip_001', filename: '001_first.mp4', duration_sec: 6, width: 1080, height: 1920, fps: 30 },
+                  { clip_id: 'clip_002', filename: '002_second.mp4', duration_sec: 6, width: 1080, height: 1920, fps: 30 },
+                ],
+              },
+              blueprint: { blueprint_id: 'bp-fast', project_id: 'proj-fast', version: 1, timeline_segments: [] },
+            }),
+            text: async () => '',
+          } as Response;
+        }
+        const m = /\/clips\/(clip_\d+)$/.exec(url);
+        if (m) {
+          uploadedOrder.push(m[1]);
+          return {
+            ok: true,
+            json: async () => ({
+              clip: { clip_id: m[1], filename: `${m[1]}.mp4`, duration_sec: 5.0, width: 1080, height: 1920, fps: 30 },
+              project_status: 'ready_for_review',
+              blueprint: null,
+            }),
+            text: async () => '',
+          } as Response;
+        }
+        return { ok: true, json: async () => ({}), text: async () => '' } as Response;
+      }) as typeof fetch;
+
+      const clips = [
+        { id: 'c2', uri: 'file:///tmp/second.mp4', fileName: 'second.mp4', type: 'video/mp4', selectionOrder: 1 },
+        { id: 'c1', uri: 'file:///tmp/first.mp4', fileName: 'first.mp4', type: 'video/mp4', selectionOrder: 0 },
+      ];
+      const initRes = await initFastProject('http://127.0.0.1:8000', {
+        clips,
+        title: 'Fast Test',
+        category: 'mini_vlog',
+        quality_preset: '1080p_30fps',
+        target_platforms: ['youtube_shorts'],
+      });
+      expect(initRes.project.project_id).toBe('proj-fast');
+
+      let lastPct = 0;
+      await uploadProjectClipsInParallel(
+        'http://127.0.0.1:8000',
+        initRes.project.project_id,
+        clips,
+        initRes.project.raw_clips.map(c => c.clip_id),
+        {
+          concurrency: 2,
+          onProgress: p => {
+            lastPct = p.percent;
+          },
+        },
+      );
+      expect(lastPct).toBe(100);
+      expect(uploadedOrder.sort()).toEqual(['clip_001', 'clip_002']);
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
   });
 });

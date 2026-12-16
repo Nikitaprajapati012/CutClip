@@ -904,15 +904,33 @@ export async function renderBlueprintToMp4(
       curV = pipOut;
     }
 
-    filterParts.push(
-      '[a_cat]' +
-        'highpass=f=80,' +
-        'equalizer=f=220:t=q:w=1.2:g=2.0,' +
-        'equalizer=f=4000:t=q:w=1.2:g=2.5,' +
-        'acompressor=threshold=-18dB:ratio=3:attack=10:release=120,' +
-        'loudnorm=I=-14:TP=-1.0:LRA=11' +
-        '[a_voice_norm]',
-    );
+    const vocalChain = blueprint.audio_mix.vocal_chain;
+    const enhanceOn = Boolean(vocalChain.voice_enhance_enabled);
+    const enhanceMode = String(vocalChain.voice_enhance_mode || 'studio_crisp');
+    const nrStrength = Math.max(0, Math.min(1, Number(vocalChain.noise_reduction_strength ?? 0.75)));
+    const voiceSteps = ['highpass=f=85'];
+    if (enhanceOn) {
+      const nfDb = Math.round(-18 - nrStrength * 14); // -18dB to -32dB noise floor
+      voiceSteps.push(`afftdn=nf=${nfDb}:nt=w`);
+      if (enhanceMode === 'podcast_warm') {
+        voiceSteps.push('equalizer=f=180:t=q:w=1.2:g=3.2', 'equalizer=f=3200:t=q:w=1.1:g=2.4');
+      } else if (enhanceMode === 'broadcast') {
+        voiceSteps.push('equalizer=f=140:t=q:w=1.0:g=2.8', 'equalizer=f=4500:t=q:w=1.3:g=3.8');
+      } else if (enhanceMode === 'de_noise') {
+        voiceSteps.push('equalizer=f=240:t=q:w=1.1:g=1.4', 'equalizer=f=3800:t=q:w=1.2:g=2.2');
+      } else {
+        voiceSteps.push('equalizer=f=220:t=q:w=1.2:g=2.2', 'equalizer=f=3600:t=q:w=1.2:g=3.4');
+      }
+      voiceSteps.push('acompressor=threshold=-20dB:ratio=4:attack=8:release=100');
+    } else {
+      voiceSteps.push(
+        'equalizer=f=220:t=q:w=1.2:g=2.0',
+        'equalizer=f=4000:t=q:w=1.2:g=2.5',
+        'acompressor=threshold=-18dB:ratio=3:attack=10:release=120',
+      );
+    }
+    voiceSteps.push('loudnorm=I=-14:TP=-1.0:LRA=11');
+    filterParts.push(`[a_cat]${voiceSteps.join(',')}[a_voice_norm]`);
 
     const mixInputs: string[] = ['[a_voice_norm]'];
 

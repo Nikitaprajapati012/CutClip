@@ -176,4 +176,48 @@ export class ProjectStore {
     fs.writeFileSync(ppath, JSON.stringify({ plan_id: clean }, null, 2), 'utf-8');
     return clean;
   }
+
+  private customTemplatesPath(): string {
+    return path.join(this.baseDir, 'custom_templates.json');
+  }
+
+  listCustomTemplates(): Array<Record<string, unknown>> {
+    const tpath = this.customTemplatesPath();
+    if (!fs.existsSync(tpath)) return [];
+    try {
+      const parsed = JSON.parse(fs.readFileSync(tpath, 'utf-8')) as unknown;
+      return Array.isArray(parsed)
+        ? (parsed.filter(item => item && typeof item === 'object') as Array<Record<string, unknown>>)
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
+  saveCustomTemplate(template: Record<string, unknown>): Record<string, unknown> {
+    const existing = this.listCustomTemplates();
+    const id = String(template.id || '');
+    const updated = [
+      template,
+      ...existing.filter(item => String(item.id || '') !== id),
+    ];
+    fs.writeFileSync(
+      this.customTemplatesPath(),
+      JSON.stringify(updated, null, 2),
+      'utf-8',
+    );
+    return template;
+  }
+
+  deleteCustomTemplate(templateId: string): boolean {
+    const existing = this.listCustomTemplates();
+    const filtered = existing.filter(item => String(item.id || '') !== templateId);
+    if (filtered.length === existing.length) return false;
+    fs.writeFileSync(
+      this.customTemplatesPath(),
+      JSON.stringify(filtered, null, 2),
+      'utf-8',
+    );
+    return true;
+  }
 }

@@ -85,17 +85,16 @@ class CutFitAudioModule(private val reactCtx: ReactApplicationContext) :
                 )
               } catch (_: Exception) {
               }
-              val displayName = resolveDisplayName(uri, "clip_${index + 1}.mp4")
+              val fastMeta = queryVideoMetaFast(uri, "clip_${index + 1}.mp4")
               val mime = reactCtx.contentResolver.getType(uri)?.takeIf { it.startsWith("video/") }
                   ?: "video/mp4"
-              val meta = probeVideoMetadata(uri)
               val item = Arguments.createMap().apply {
                 putString("uri", uri.toString())
-                putString("fileName", displayName)
+                putString("fileName", fastMeta.first)
                 putString("type", mime)
-                putDouble("duration", meta.first)
-                putInt("width", meta.second)
-                putInt("height", meta.third)
+                putDouble("duration", fastMeta.second)
+                putInt("width", fastMeta.third)
+                putInt("height", 0)
                 putInt("selectionOrder", index)
               }
               outArray.pushMap(item)
@@ -147,6 +146,26 @@ class CutFitAudioModule(private val reactCtx: ReactApplicationContext) :
 
   init {
     reactCtx.addActivityEventListener(activityListener)
+    pruneStaleTempCaches()
+  }
+
+  private fun pruneStaleTempCaches() {
+    pickerExecutor.submit {
+      val cutoffMs = System.currentTimeMillis() - (12L * 60L * 60L * 1000L)
+      val folders = arrayOf("cutfit_audio", "cutfit_voiceovers")
+      for (folder in folders) {
+        val dir = File(reactCtx.cacheDir, folder)
+        if (!dir.exists() || !dir.isDirectory) continue
+        dir.listFiles()?.forEach { file ->
+          try {
+            if (file.isFile && file.lastModified() in 1L until cutoffMs) {
+              file.delete()
+            }
+          } catch (_: Exception) {
+          }
+        }
+      }
+    }
   }
 
   override fun getName(): String = "CutFitAudio"
@@ -165,22 +184,38 @@ class CutFitAudioModule(private val reactCtx: ReactApplicationContext) :
     return name
   }
 
-  private fun probeVideoMetadata(uri: Uri): Triple<Double, Int, Int> {
-    val retriever = MediaMetadataRetriever()
-    return try {
-      retriever.setDataSource(reactCtx, uri)
-      val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-      val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
-      val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-      Triple(durMs / 1000.0, w, h)
-    } catch (_: Exception) {
-      Triple(0.0, 0, 0)
-    } finally {
-      try {
-        retriever.release()
-      } catch (_: Exception) {
+  private fun queryVideoMetaFast(uri: Uri, fallback: String): Triple<String, Double, Int> {
+    var name = fallback
+    var durSec = 0.0
+    var width = 0
+    try {
+      val cols = arrayOf(
+          OpenableColumns.DISPLAY_NAME,
+          MediaStore.Video.Media.DURATION,
+          MediaStore.Video.Media.WIDTH,
+      )
+      reactCtx.contentResolver.query(uri, cols, null, null, null)?.use { c ->
+        if (c.moveToFirst()) {
+          val nIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+          if (nIdx >= 0) {
+            val fetched = c.getString(nIdx)
+            if (!fetched.isNullOrBlank()) name = fetched
+          }
+          val dIdx = c.getColumnIndex(MediaStore.Video.Media.DURATION)
+          if (dIdx >= 0) {
+            val ms = c.getLong(dIdx)
+            if (ms > 0L) durSec = ms / 1000.0
+          }
+          val wIdx = c.getColumnIndex(MediaStore.Video.Media.WIDTH)
+          if (wIdx >= 0) {
+            width = c.getInt(wIdx)
+          }
+        }
       }
+    } catch (_: Exception) {
+      name = resolveDisplayName(uri, fallback)
     }
+    return Triple(name, durSec, width)
   }
 
   private fun probeAudioDurationSec(file: File): Double {

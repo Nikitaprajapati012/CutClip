@@ -22,6 +22,38 @@ class CutFitAudio: RCTEventEmitter, UIDocumentPickerDelegate, PHPickerViewContro
   private var endObserver: NSObjectProtocol?
   private var failObserver: NSObjectProtocol?
 
+  override init() {
+    super.init()
+    Self.pruneStaleTempCaches()
+  }
+
+  private static func pruneStaleTempCaches() {
+    DispatchQueue.global(qos: .utility).async {
+      let fm = FileManager.default
+      let cutoff = Date().addingTimeInterval(-12 * 60 * 60)
+      let tmpDir = fm.temporaryDirectory
+      for folder in ["cutfit_videos", "cutfit_audio", "cutfit_voiceovers"] {
+        let dir = tmpDir.appendingPathComponent(folder, isDirectory: true)
+        guard let items = try? fm.contentsOfDirectory(
+          at: dir,
+          includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
+          options: [.skipsHiddenFiles]
+        ) else {
+          continue
+        }
+        for url in items {
+          let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey])
+          guard vals?.isRegularFile == true, let modified = vals?.contentModificationDate else {
+            continue
+          }
+          if modified < cutoff {
+            try? fm.removeItem(at: url)
+          }
+        }
+      }
+    }
+  }
+
   override static func requiresMainQueueSetup() -> Bool {
     return false
   }
@@ -104,17 +136,10 @@ class CutFitAudio: RCTEventEmitter, UIDocumentPickerDelegate, PHPickerViewContro
   }
 
   private func probeVideoAssetInfo(url: URL) -> (duration: Double, width: Int, height: Int) {
-    let asset = AVURLAsset(url: url)
+    let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: false])
     let seconds = CMTimeGetSeconds(asset.duration)
     let dur = (seconds.isFinite && seconds > 0) ? seconds : 0.0
-    var width = 0
-    var height = 0
-    if let track = asset.tracks(withMediaType: .video).first {
-      let transformed = track.naturalSize.applying(track.preferredTransform)
-      width = Int(abs(round(transformed.width)))
-      height = Int(abs(round(transformed.height)))
-    }
-    return (dur, width, height)
+    return (dur, 0, 0)
   }
 
   private func mimeTypeForVideoExtension(_ ext: String) -> String {

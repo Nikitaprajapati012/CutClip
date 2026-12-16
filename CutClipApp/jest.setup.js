@@ -21,6 +21,7 @@ jest.mock('react-native-svg', () => {
     __esModule: true,
     default: MockSvg,
     Svg: MockSvg,
+    SvgUri: MockSvg,
     Defs: MockSvg,
     LinearGradient: MockSvg,
     RadialGradient: MockSvg,
@@ -39,6 +40,14 @@ globalThis.fetch = jest.fn(async () => ({
   json: async () => ({ projects: [] }),
   text: async () => '',
 }));
+
+jest.mock('lottie-react-native', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  return function MockLottieView(props: Record<string, unknown>) {
+    return React.createElement(View, { testID: props.testID || 'mock-lottie-view', ...props });
+  };
+});
 
 jest.mock('@react-native-camera-roll/camera-roll', () => ({
   CameraRoll: {

@@ -2,8 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Image,
-  LayoutAnimation,
   PanResponder,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -17,8 +17,8 @@ import {
 } from 'react-native';
 import Video, { type VideoRef } from 'react-native-video';
 import { launchImageLibrary } from 'react-native-image-picker';
-import Svg, { Path } from 'react-native-svg';
-import { getPlanDefinition, hasPlanAccess } from '../data/plans';
+import Svg, { Circle, Line, Path, Rect, SvgUri } from 'react-native-svg';
+import { hasPlanAccess } from '../data/plans';
 import {
   ADJUST_LOOK_PRESETS,
   ANIMATION_PRESETS,
@@ -45,9 +45,11 @@ import {
   TRANSITION_OPTIONS,
   VIDEO_FX_CATEGORIES,
   VIDEO_FX_OPTIONS,
+  blueprintToCustomTemplateDraft,
   type AnimCategory,
   type EmojiSubGroup,
   type FilterCategory,
+  type GifVectorStyle,
   type StickerCategory,
   type StickerTab,
   type StudioStickerPreset,
@@ -59,12 +61,19 @@ import {
   getProxyVideoUrl,
   getSfxAudioUrl,
   resolveAudioMediaUrl,
+  saveCustomTemplate,
 } from '../services/api';
-import { stopAuditionSound } from '../services/audioBridge';
+import {
+  hasNativeOrderedVideoPicker,
+  pickOrderedVideos,
+  stopAuditionSound,
+} from '../services/audioBridge';
+import { saveImageToCutFitGallery } from '../services/storage';
 import { CARD_ELEVATION, RADII, type ThemePalette } from '../theme/tokens';
 import type {
   AppMode,
   CompositionBlueprint,
+  PickedClip,
   PipOverlayItem,
   PlanFeatureKey,
   PlanTierId,
@@ -74,6 +83,7 @@ import type {
   TimelineSegment,
 } from '../types/cutclip';
 import { AudioStudioScreen } from './AudioStudioScreen';
+import { StickersScreenModal } from './StickersScreenModal';
 import { StudioIcon, type StudioIconName } from './StudioIcon';
 import { StudioProgressSlider } from './StudioProgressSlider';
 
@@ -87,8 +97,12 @@ interface Props {
   firstClipId?: string;
   blueprint: CompositionBlueprint;
   proxyVideoUrl: string;
+  localClipUris?: Record<string, string>;
+  uploadedClipIds?: Record<string, boolean>;
   initialShowSafeZone?: boolean;
+  isScreenActive?: boolean;
   onUpdateBlueprint: (updated: CompositionBlueprint) => void;
+  onReplaceClip?: (clipId: string, newClip: PickedClip) => Promise<void> | void;
   onNextSocial: () => void;
 }
 
@@ -154,6 +168,136 @@ function resolveInterpolatedZoom(seg: TimelineSegment | undefined, timelineTime:
   const t1 = (last.at_sec ?? 0) > t0 ? last.at_sec : span;
   const frac = Math.max(0, Math.min(1, (localT - t0) / Math.max(0.1, t1 - t0)));
   return Number((first.scale + (last.scale - first.scale) * frac).toFixed(3));
+}
+
+function GifVectorArtwork({
+  gifStyle,
+  accent,
+  size = 24,
+}: {
+  gifStyle?: GifVectorStyle | string;
+  accent: string;
+  size?: number;
+}) {
+  switch (gifStyle) {
+    case 'vinyl_spin':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Circle cx="12" cy="12" r="10" stroke={accent} strokeWidth="2" />
+          <Circle cx="12" cy="12" r="6.5" stroke={accent} strokeWidth="1.2" strokeOpacity="0.55" />
+          <Circle cx="12" cy="12" r="3" fill={accent} />
+          <Path d="M12 2a10 10 0 0 1 8.5 4.8" stroke="#ffffff" strokeWidth="1.8" strokeLinecap="round" />
+        </Svg>
+      );
+    case 'sparkle_burst':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path
+            d="M12 2L14.2 9.8L22 12L14.2 14.2L12 22L9.8 14.2L2 12L9.8 9.8L12 2Z"
+            fill={accent}
+          />
+          <Path d="M19 3L19.7 5.3L22 6L19.7 6.7L19 9L18.3 6.7L16 6L18.3 5.3L19 3Z" fill="#ffffff" />
+          <Circle cx="5" cy="19" r="1.4" fill={accent} />
+        </Svg>
+      );
+    case 'neon_arrow':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path
+            d="M4 19C6 11 11 7 20 7M20 7L15 3.5M20 7L15.5 11.5"
+            stroke={accent}
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </Svg>
+      );
+    case 'rec_reticle':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path d="M3 8V4H7M17 4H21V8M21 16V20H17M7 20H3V16" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" />
+          <Circle cx="12" cy="12" r="4.5" fill={accent} />
+        </Svg>
+      );
+    case 'eq_bars':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Rect x="3" y="10" width="2.8" height="10" rx="1.4" fill={accent} />
+          <Rect x="8" y="5" width="2.8" height="15" rx="1.4" fill="#ffffff" />
+          <Rect x="13" y="8" width="2.8" height="12" rx="1.4" fill={accent} />
+          <Rect x="18" y="3" width="2.8" height="17" rx="1.4" fill={accent} />
+        </Svg>
+      );
+    case 'heart_aura':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path
+            d="M12 20.5C12 20.5 4 15.2 4 9.2C4 6.5 6.1 4.5 8.6 4.5C10.2 4.5 11.4 5.3 12 6.4C12.6 5.3 13.8 4.5 15.4 4.5C17.9 4.5 20 6.5 20 9.2C20 15.2 12 20.5 12 20.5Z"
+            fill={accent}
+          />
+          <Path d="M7.5 8.2C7.8 7.3 8.6 6.8 9.5 6.8" stroke="#ffffff" strokeWidth="1.6" strokeLinecap="round" />
+        </Svg>
+      );
+    case 'fire_flame':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path
+            d="M12.5 2C12.5 2 18 6.5 18 12.2C18 16.5 15.3 20.2 12 21C8.7 20.2 6 16.5 6 12.4C6 9.8 7.5 7.4 8.8 6.2C8.6 8.3 9.8 9.8 11 10.2C10.5 7.4 11.4 4.4 12.5 2Z"
+            fill={accent}
+          />
+          <Path d="M12 13.2C13.5 14.5 14 16.2 12 18.8C10 16.6 10.5 14.6 12 13.2Z" fill="#ffffff" />
+        </Svg>
+      );
+    case 'confetti_pop':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path d="M4 20L9 9L15 15L4 20Z" fill={accent} />
+          <Path d="M13 5L15 3M18 9L21 8M16 14L19 16" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" />
+          <Circle cx="18" cy="5" r="1.5" fill={accent} />
+          <Circle cx="20" cy="12" r="1.4" fill="#fde047" />
+        </Svg>
+      );
+    case 'glitch_scan':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Rect x="4" y="5" width="14" height="3.5" rx="1.5" fill="#22d3ee" />
+          <Rect x="7" y="10.2" width="14" height="3.5" rx="1.5" fill="#ec4899" />
+          <Rect x="3" y="15.5" width="15" height="3.5" rx="1.5" fill={accent} />
+        </Svg>
+      );
+    case 'bell_shake':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path
+            d="M18 15V10C18 6.7 15.3 4 12 4C8.7 4 6 6.7 6 10V15L4 17.5H20L18 15Z"
+            fill={accent}
+          />
+          <Circle cx="12" cy="19.5" r="1.8" fill="#ffffff" />
+          <Path d="M3 8C3 6.2 3.8 4.8 5 4M21 8C21 6.2 20.2 4.8 19 4" stroke="#ffffff" strokeWidth="1.6" strokeLinecap="round" />
+        </Svg>
+      );
+    case 'crown_glow':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path d="M3 17L5 7L10 12L12 5L14 12L19 7L21 17H3Z" fill={accent} />
+          <Rect x="4" y="18.5" width="16" height="2.2" rx="1.1" fill="#ffffff" />
+        </Svg>
+      );
+    case 'swipe_hand':
+    default:
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path
+            d="M7 15L12 9L17 15M7 20L12 14L17 20"
+            stroke={accent}
+            strokeWidth="2.3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <Line x1="12" y1="4" x2="12" y2="8" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" />
+        </Svg>
+      );
+  }
 }
 
 function DraggableStickerOverlay({
@@ -236,11 +380,19 @@ function DraggableStickerOverlay({
   const bg = st.bg_hex || '#0f172a';
   const accent = st.accent_hex || '#38bdf8';
   const isComic = st.variant === 'comic';
-  const isNeon = st.variant === 'neon';
   const subVar = st.sub_variant || '';
-  const isGlass = subVar === 'glass';
-  const isEditorial = subVar === 'editorial';
+  const isNeon = st.variant === 'neon' || subVar === 'festive';
+  const isGlass = subVar === 'glass' || subVar === 'ig_time';
+  const isEditorial = subVar === 'editorial' || subVar === 'polaroid';
   const isStudio = subVar === 'studio';
+  const isIgLocation = subVar === 'ig_location';
+  const isIgMusic = subVar === 'ig_music';
+  const isIgMention = subVar === 'ig_mention';
+  const isIgPoll = subVar === 'ig_poll';
+  const isPolaroid = subVar === 'polaroid';
+  const gifVecStyle = subVar.startsWith('gif:')
+    ? subVar.slice(4)
+    : STICKER_PACK.find(p => p.badgeText === st.label || p.id === subVar)?.gifStyle;
   const gifPulseScale = gifLoopVal.interpolate({
     inputRange: [0, 1],
     outputRange: [1 * st.scale, (st.animation === 'pulse' || st.animation === 'bounce' ? 1.14 : 1.05) * st.scale],
@@ -280,7 +432,21 @@ function DraggableStickerOverlay({
         selected && { borderWidth: 1.5, borderColor: primaryColor, borderRadius: RADII.md, padding: 2 },
       ]}
     >
-      {st.variant === 'emoji' ? (
+      {st.svg_url ? (
+        <View
+          style={{
+            padding: 4,
+            borderRadius: RADII.md,
+            backgroundColor: 'rgba(15, 23, 42, 0.35)',
+          }}
+        >
+          {typeof SvgUri === 'function' ? (
+            <SvgUri uri={st.svg_url} width={40} height={40} />
+          ) : (
+            <Text style={styles.emojiStageText}>{st.emoji || '✨'}</Text>
+          )}
+        </View>
+      ) : st.variant === 'emoji' ? (
         <Text style={styles.emojiStageText}>{st.emoji || st.label}</Text>
       ) : st.variant === 'gif' ? (
         <View
@@ -295,15 +461,51 @@ function DraggableStickerOverlay({
             },
           ]}
         >
-          <Text style={styles.gifStageEmoji}>{st.emoji}</Text>
+          <GifVectorArtwork gifStyle={gifVecStyle} accent={accent} size={18} />
           <Text style={[styles.gifStageText, { color: accent }]}>{st.label}</Text>
+        </View>
+      ) : isIgMusic ? (
+        <View style={styles.igMusicStageCard}>
+          <View style={[styles.igMusicCover, { backgroundColor: `${accent}30`, borderColor: accent }]}>
+            <Text style={[styles.igMusicNote, { color: accent }]}>♫</Text>
+          </View>
+          <View>
+            <Text style={styles.igMusicTitle}>{st.label}</Text>
+            <Text style={[styles.igMusicSub, { color: accent }]}>IG REELS AUDIO</Text>
+          </View>
+        </View>
+      ) : isIgLocation || isIgMention ? (
+        <View
+          style={[
+            styles.igPillStageCard,
+            {
+              backgroundColor: bg,
+              borderColor: accent,
+            },
+          ]}
+        >
+          <Text style={[styles.igPillStageText, { color: accent }]}>{st.label}</Text>
+        </View>
+      ) : isIgPoll ? (
+        <View style={[styles.igPollStageCard, { backgroundColor: bg, borderColor: accent }]}>
+          <Text style={[styles.igPollStageTitle, { color: '#ffffff' }]}>{st.label}</Text>
+          <View style={styles.igPollTrack}>
+            <View style={[styles.igPollFill, { backgroundColor: accent }]} />
+          </View>
+        </View>
+      ) : isPolaroid ? (
+        <View style={styles.polaroidStageCard}>
+          <View style={styles.polaroidStageInner}>
+            <Text style={styles.polaroidStageEmoji}>{st.emoji || '📷'}</Text>
+          </View>
+          <Text style={styles.polaroidStageCaption}>{st.label}</Text>
         </View>
       ) : (
         <View
           style={[
             styles.stickerStageBadgeInline,
             {
-              backgroundColor: isGlass ? 'rgba(15, 23, 42, 0.56)' : bg,
+              backgroundColor: isGlass ? 'rgba(15, 23, 42, 0.62)' : bg,
               borderColor: isGlass ? 'rgba(255,255,255,0.42)' : accent,
               borderRadius: isComic || isStudio ? 6 : isEditorial ? 8 : 999,
               borderWidth: isNeon || isComic ? 2 : 1.25,
@@ -562,6 +764,22 @@ function DraggableTextOverlay({
         </Pressable>
       )}
     </Animated.View>
+  );
+}
+
+function MaskShapeThumb({ shape, color }: { shape: string; color: string }) {
+  const inner = buildShapeSvgPath(32, 32, shape, 0.88, 50, 50);
+  return (
+    <Svg width={28} height={28} viewBox="0 0 32 32" fill="none">
+      {shape === 'none' ? (
+        <Rect x="4" y="4" width="24" height="24" rx="4" stroke={color} strokeWidth="2" strokeDasharray="3 2" />
+      ) : (
+        <>
+          <Rect x="2" y="2" width="28" height="28" rx="4" fill="rgba(148,163,184,0.16)" />
+          <Path d={inner} fill={color} fillOpacity={0.28} stroke={color} strokeWidth="2" />
+        </>
+      )}
+    </Svg>
   );
 }
 
@@ -1052,6 +1270,7 @@ function DraggablePipOverlay({
       >
         {pip.local_uri || thumbUri ? (
           <Image
+            fadeDuration={0}
             source={{ uri: pip.local_uri || thumbUri }}
             style={{
               width: '100%',
@@ -1883,6 +2102,14 @@ const DraggableResizableVideoClip = React.memo(function DraggableResizableVideoC
   prev.theme === next.theme,
 );
 
+const EMPTY_THUMBS: string[] = [];
+const VIDEO_BUFFER_CONFIG = {
+  minBufferMs: 1200,
+  maxBufferMs: 10000,
+  bufferForPlaybackMs: 350,
+  bufferForPlaybackAfterRebufferMs: 700,
+};
+
 export const TimelineEditorView = React.memo(function TimelineEditorView({
   theme,
   appMode = 'pro',
@@ -1893,8 +2120,12 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   firstClipId = '',
   blueprint,
   proxyVideoUrl,
+  localClipUris,
+  uploadedClipIds,
   initialShowSafeZone = false,
+  isScreenActive = true,
   onUpdateBlueprint,
+  onReplaceClip,
   onNextSocial,
 }: Props): React.JSX.Element {
   const styles = useMemo(() => createStyles(theme), [theme]);
@@ -1912,6 +2143,11 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   const [paused, setPaused] = useState(!proxyVideoUrl);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+  useEffect(() => {
+    if (!isScreenActive) {
+      setPaused(true);
+    }
+  }, [isScreenActive]);
   const [tapFeedback, setTapFeedback] = useState<'play' | 'pause' | null>(null);
   const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [previewMuted, setPreviewMuted] = useState(false);
@@ -1948,6 +2184,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   const [applyScope, setApplyScope] = useState<'clip' | 'all'>('clip');
   const [showEditGuide, setShowEditGuide] = useState(false);
   const [editActionHint, setEditActionHint] = useState('');
+  const [savedTplFlag, setSavedTplFlag] = useState(false);
   const [undoStack, setUndoStack] = useState<CompositionBlueprint[]>([]);
   const [redoStack, setRedoStack] = useState<CompositionBlueprint[]>([]);
 
@@ -1985,11 +2222,22 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   const [overlayRotationDeg, setOverlayRotationDeg] = useState<number>(0);
   const [overlayShadow, setOverlayShadow] = useState<boolean>(true);
 
-  // Looping GIF motion driver for Animated GIF stickers (skipped in Jest to avoid timer handle leaks)
+  const hasGifStickers = useMemo(
+    () =>
+      (blueprint.stickers ?? []).some(
+        st => st.variant === 'gif' || st.sticker_id.startsWith('gif_'),
+      ),
+    [blueprint.stickers],
+  );
+
+  // Looping GIF motion driver for Animated GIF stickers (skipped in Jest and when no GIF stickers exist)
   const gifLoopVal = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
-    if (proc?.env?.JEST_WORKER_ID) return;
+    if (proc?.env?.JEST_WORKER_ID || !hasGifStickers) {
+      gifLoopVal.setValue(0);
+      return;
+    }
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(gifLoopVal, { toValue: 1, duration: 550, useNativeDriver: true }),
@@ -2000,7 +2248,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
     return () => {
       loop.stop();
     };
-  }, [gifLoopVal]);
+  }, [gifLoopVal, hasGifStickers]);
 
   // Live Animated entrance values applied directly to real Video view
   const animOpacity = useRef(new Animated.Value(1)).current;
@@ -2008,12 +2256,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   const animTranslateX = useRef(new Animated.Value(0)).current;
   const animTranslateY = useRef(new Animated.Value(0)).current;
   const animRotateDeg = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    if (proxyVideoUrl) {
-      setPaused(false);
-    }
-  }, [proxyVideoUrl]);
 
   useEffect(() => {
     return () => {
@@ -2048,11 +2290,20 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   activePlaybackSegRef.current = activePlaybackSeg;
 
   const activeClipId = activePlaybackSeg?.clip_id || firstClipId;
-  const effectiveVideoUrl = proxyVideoUrl
-    ? apiBase && projectId && activeClipId && activeClipId !== firstClipId
-      ? getProxyVideoUrl(apiBase, projectId, activeClipId)
-      : proxyVideoUrl
-    : '';
+  const localActiveUri = localClipUris?.[activeClipId];
+  const effectiveVideoUrl = localActiveUri
+    ? localActiveUri
+    : proxyVideoUrl
+      ? apiBase && projectId && activeClipId && activeClipId !== firstClipId
+        ? getProxyVideoUrl(apiBase, projectId, activeClipId)
+        : proxyVideoUrl
+      : '';
+
+  useEffect(() => {
+    if (effectiveVideoUrl) {
+      setPaused(false);
+    }
+  }, [effectiveVideoUrl]);
 
   function findPlaybackSegmentAt(
     segmentsList: TimelineSegment[],
@@ -2342,15 +2593,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   );
 
   function triggerSmoothLayout() {
-    const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
-    if (proc?.env?.JEST_WORKER_ID) return;
-    try {
-      LayoutAnimation.configureNext(
-        LayoutAnimation.create(180, LayoutAnimation.Types.easeInEaseOut, LayoutAnimation.Properties.opacity),
-      );
-    } catch {
-      // Ignore if native layout animation is unavailable
-    }
+    // Instant tool/tab transitions without native LayoutAnimation tree traversal lag
   }
 
   useEffect(() => {
@@ -2513,7 +2756,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   }
 
   function getToolRequiredFeature(tool: EditorTool): PlanFeatureKey | null {
-    if (tool === 'animate') return 'clip_animations';
     if (tool === 'adjust') return 'pro_adjust';
     if (tool === 'mask' || tool === 'pip') return 'mask_pip';
     return null;
@@ -2525,7 +2767,16 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       onRequestUpgrade?.(req);
       return;
     }
-    setActiveTool(prev => (prev === tool ? null : tool));
+    if (tool === 'audio') {
+      React.startTransition(() => {
+        setActiveTool('audio');
+        setOpenAudioModalReq({ tab: 'mixer', seq: Date.now() });
+      });
+      return;
+    }
+    React.startTransition(() => {
+      setActiveTool(prev => (prev === tool ? null : tool));
+    });
   }
 
   function commitBlueprint(next: CompositionBlueprint) {
@@ -3026,7 +3277,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       emoji: item.emoji,
       label: item.badgeText,
       variant: item.variant,
-      sub_variant: item.subStyle,
+      sub_variant: item.gifStyle ? `gif:${item.gifStyle}` : item.subStyle,
       bg_hex: item.bgHex,
       accent_hex: item.accentHex,
       opacity: 1.0,
@@ -3044,6 +3295,108 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
     });
     setRecentStickerIds(prev => [item.id, ...prev.filter(id => id !== item.id)].slice(0, 8));
     setSelectedStickerId(newId);
+  }
+
+  function handleAddOpenVector(vec: { id: string; title: string; svgUrl: string; accentHex: string }) {
+    const start = Number(Math.max(0, currentTime).toFixed(2));
+    const end = Number(Math.min(computedTotalDuration, start + stickerDuration).toFixed(2));
+    const newId = `stk_vec_${Date.now().toString().slice(-4)}`;
+    const nextSticker: StickerOverlay = {
+      sticker_id: newId,
+      emoji: '✨',
+      label: vec.title.toUpperCase().slice(0, 18),
+      variant: 'badge',
+      sub_variant: `oss:${vec.id}`,
+      svg_url: vec.svgUrl,
+      bg_hex: '#0f172a',
+      accent_hex: vec.accentHex,
+      opacity: 1.0,
+      flip_h: false,
+      start_sec: start,
+      end_sec: Math.max(start + 0.8, end),
+      x_pct: 50,
+      y_pct: stickerPosY,
+      scale: stickerScale,
+      animation: 'pop',
+    };
+    commitBlueprint({
+      ...blueprint,
+      stickers: [...stickers, nextSticker],
+    });
+    setSelectedStickerId(newId);
+  }
+
+  async function handleCaptureCurrentFrame() {
+    const cid = activePlaybackSeg?.clip_id || firstClipId;
+    if (!apiBase || !projectId || !cid) {
+      setEditActionHint('Upload clip first to capture a still frame.');
+      return;
+    }
+    const { sourceSec } = timelineTimeToSourceTime(currentTime);
+    const frameUrl = getClipFrameUrl(apiBase, projectId, cid, Math.max(0, sourceSec));
+    try {
+      const saved = await saveImageToCutFitGallery(
+        frameUrl,
+        `CutFit_Frame_${Date.now()}.jpg`,
+      );
+      setEditActionHint(`✓ Captured frame (${currentTime.toFixed(1)}s) → ${saved.displayPath}`);
+    } catch (err) {
+      setEditActionHint(
+        err instanceof Error ? err.message : 'Could not save captured frame.',
+      );
+    }
+  }
+
+  async function handleReplaceSelectedClip() {
+    if (!selectedSegment) return;
+    const cid = selectedSegment.clip_id || firstClipId;
+    if (!cid) return;
+    try {
+      let picked: PickedClip | null = null;
+      if (hasNativeOrderedVideoPicker()) {
+        const res = await pickOrderedVideos('library');
+        const first = res?.[0];
+        if (first?.uri) {
+          picked = {
+            id: `rep_${Date.now()}`,
+            uri: first.uri,
+            fileName: first.fileName || 'replacement.mp4',
+            type: first.type || 'video/mp4',
+            duration: first.duration,
+            width: first.width,
+            height: first.height,
+          };
+        }
+      } else {
+        const res = await launchImageLibrary({
+          mediaType: 'video',
+          selectionLimit: 1,
+          videoQuality: 'high',
+        });
+        const first = res.assets?.[0];
+        if (first?.uri) {
+          picked = {
+            id: `rep_${Date.now()}`,
+            uri: first.uri,
+            fileName: first.fileName || 'replacement.mp4',
+            type: first.type || 'video/mp4',
+            duration: first.duration,
+            width: first.width,
+            height: first.height,
+          };
+        }
+      }
+      if (!picked) return;
+      if (onReplaceClip) {
+        await onReplaceClip(cid, picked);
+      }
+      setEditActionHint(`✓ Replaced clip (${picked.fileName})`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (!msg.toLowerCase().includes('cancel')) {
+        setEditActionHint(msg || 'Could not replace clip.');
+      }
+    }
   }
 
   function handleDuplicateSticker(sourceStk: StickerOverlay) {
@@ -3614,16 +3967,21 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       const count = totalSegs > 8 ? 2 : Math.min(maxPerSeg, Math.max(2, Math.ceil(srcDur / 3.0)));
       const uris: string[] = [];
       const cid = seg.clip_id || firstClipId;
+      const isPendingSync = Boolean(localClipUris?.[cid]) && !uploadedClipIds?.[cid];
       for (let i = 0; i < count; i++) {
         const sampleT = Number((seg.source_start_sec + (srcDur * (i + 0.5)) / count).toFixed(2));
-        uris.push(apiBase && projectId && cid ? getClipFrameUrl(apiBase, projectId, cid, sampleT) : '');
+        uris.push(!isPendingSync && apiBase && projectId && cid ? getClipFrameUrl(apiBase, projectId, cid, sampleT) : '');
       }
       map[seg.segment_id] = uris;
     });
     return map;
-  }, [blueprint.timeline_segments, apiBase, projectId, firstClipId]);
+  }, [blueprint.timeline_segments, apiBase, projectId, firstClipId, localClipUris, uploadedClipIds]);
 
-  const sampleThumbUrl = thumbUrl(Math.max(0.4, (selectedSegment?.source_start_sec ?? 0) + 0.5), selectedSegment?.clip_id);
+  const selectedCid = selectedSegment?.clip_id || firstClipId;
+  const selectedPendingSync = Boolean(localClipUris?.[selectedCid]) && !uploadedClipIds?.[selectedCid];
+  const sampleThumbUrl = selectedPendingSync
+    ? ''
+    : thumbUrl(Math.max(0.4, (selectedSegment?.source_start_sec ?? 0) + 0.5), selectedSegment?.clip_id);
   const rulerStartXRef = useRef(0);
   const rulerLatestRef = useRef({ parallelContentWidth, computedTotalDuration, seekTo });
   rulerLatestRef.current = { parallelContentWidth, computedTotalDuration, seekTo };
@@ -3746,6 +4104,15 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 </Text>
               </Pressable>
               <Pressable
+                testID="stage-capture-frame-btn"
+                accessibilityRole="button"
+                accessibilityLabel="Capture current video frame"
+                onPress={() => void handleCaptureCurrentFrame()}
+                style={styles.miniIconBtn}
+              >
+                <StudioIcon name="camera" size={13} color={theme.primary} />
+              </Pressable>
+              <Pressable
                 onPress={handleUndo}
                 disabled={undoStack.length === 0}
                 style={[styles.miniIconBtn, undoStack.length === 0 && styles.disabledBtn]}
@@ -3840,6 +4207,27 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 </Text>
               </Pressable>
             )}
+            <Pressable
+              testID="editor-save-template-btn"
+              onPress={() => {
+                const draftName =
+                  blueprint.overlays?.[0]?.text ||
+                  `${activeFilter.label} Reel`;
+                const draft = blueprintToCustomTemplateDraft(
+                  blueprint,
+                  draftName,
+                );
+                void saveCustomTemplate(apiBase || '', draft).then(() => {
+                  setSavedTplFlag(true);
+                  setEditActionHint(`⭐ Saved "${draft.title}" to My Templates!`);
+                });
+              }}
+              style={[styles.speedPillMini, savedTplFlag && styles.miniPillActive]}
+            >
+              <Text numberOfLines={1} style={[styles.speedPillMiniText, savedTplFlag && styles.miniPillTextActive]}>
+                {savedTplFlag ? '⭐ Saved ✓' : '⭐ Save Template'}
+              </Text>
+            </Pressable>
           </ScrollView>
           )}
         </View>
@@ -3901,6 +4289,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
             )}
             {!comparingOriginal && canvasBgBlur && sampleThumbUrl ? (
               <Image
+                fadeDuration={0}
                 pointerEvents="none"
                 source={{ uri: sampleThumbUrl }}
                 blurRadius={canvasBlurAmount}
@@ -3959,8 +4348,9 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   disableFocus
                   mixWithOthers="mix"
                   ignoreSilentSwitch="ignore"
-                  progressUpdateInterval={100}
-                  paused={paused || isHighSpeedStepped || isReversedPreview}
+                  bufferConfig={VIDEO_BUFFER_CONFIG}
+                  progressUpdateInterval={120}
+                  paused={!isScreenActive || paused || isHighSpeedStepped || isReversedPreview}
                   volume={Math.max(0, Math.min(1, voiceVol * (activePlaybackSeg?.volume ?? 1)))}
                   muted={
                     previewMuted ||
@@ -4066,6 +4456,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 />
               ) : sampleThumbUrl ? (
                 <Image
+                  fadeDuration={0}
                   pointerEvents="none"
                   source={{ uri: sampleThumbUrl }}
                   style={StyleSheet.absoluteFill}
@@ -4102,7 +4493,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   ref={sfxPlayerRef}
                   testID="live-sfx-audio-player"
                   source={sfxSource}
-                  paused={paused || previewMuted || !liveMonitorEnabled || isHighSpeedStepped}
+                  paused={!isScreenActive || paused || previewMuted || !liveMonitorEnabled || isHighSpeedStepped}
                   volume={Math.max(0, Math.min(1, activeAudioCue?.volume ?? 0.9))}
                   repeat={false}
                   disableFocus
@@ -4813,7 +5204,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                       key={seg.segment_id}
                       seg={seg}
                       clipIndex={idx}
-                      thumbs={segmentThumbMap[seg.segment_id] ?? []}
+                      thumbs={segmentThumbMap[seg.segment_id] ?? EMPTY_THUMBS}
                       totalDuration={computedTotalDuration}
                       trackWidth={parallelContentWidth}
                       selected={seg.segment_id === selectedSegment?.segment_id}
@@ -5384,6 +5775,15 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               <Text style={styles.clipActionLabel}>Freeze</Text>
             </Pressable>
             <Pressable
+              testID="replace-clip-btn"
+              accessibilityLabel="Replace clip"
+              onPress={() => void handleReplaceSelectedClip()}
+              style={styles.clipActionTile}
+            >
+              <StudioIcon name="refresh" size={15} color={theme.primary} />
+              <Text style={styles.clipActionLabel}>Replace</Text>
+            </Pressable>
+            <Pressable
               accessibilityLabel="Move clip earlier"
               onPress={() => moveSelectedSegment(-1)}
               style={styles.clipActionTile}
@@ -5706,10 +6106,14 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       {activeTool === 'canvas' && (
         <View testID="canvas-studio-panel" style={styles.card}>
           <View style={styles.rowBetween}>
-            <Text style={styles.cardTitle}>Canvas &amp; Background</Text>
+            <View style={styles.stageActions}>
+              <StudioIcon name="canvas" size={15} color={theme.primary} />
+              <Text style={styles.cardTitle}>Canvas</Text>
+            </View>
             <View style={styles.stageActions}>
               <Pressable
                 testID="canvas-reset-btn"
+                accessibilityLabel="Reset background"
                 onPress={() =>
                   commitBlueprint({
                     ...blueprint,
@@ -5727,7 +6131,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 }
                 style={styles.actionPill}
               >
-                <Text style={styles.actionPillText}>Reset BG</Text>
+                <StudioIcon name="refresh" size={12} color={theme.textSecondary} />
               </Pressable>
               {selectedSegment && (
                 <Pressable
@@ -5741,6 +6145,11 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   }
                   style={[styles.actionPill, (selectedSegment.crop_mode ?? 'fill') === 'fit' && styles.actionPillActive]}
                 >
+                  <StudioIcon
+                    name={(selectedSegment.crop_mode ?? 'fill') === 'fit' ? 'minimize' : 'maximize'}
+                    size={11}
+                    color={(selectedSegment.crop_mode ?? 'fill') === 'fit' ? theme.primary : theme.textSecondary}
+                  />
                   <Text
                     style={[
                       styles.actionPillText,
@@ -5754,13 +6163,17 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
             </View>
           </View>
 
+          {/* Visual Aspect Ratio Boxes */}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
             {CANVAS_ASPECT_PRESETS.map(ca => {
               const active = blueprint.canvas.aspect_ratio === ca.id;
+              const boxW = ca.width > ca.height ? 26 : ca.width === ca.height ? 18 : 13;
+              const boxH = ca.width > ca.height ? 15 : ca.width === ca.height ? 18 : 22;
               return (
                 <Pressable
                   key={ca.id}
                   testID={`canvas-ratio-${ca.id}`}
+                  accessibilityLabel={`${ca.label} ${ca.platform}`}
                   onPress={() =>
                     commitBlueprint({
                       ...blueprint,
@@ -5772,16 +6185,27 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                       },
                     })
                   }
-                  style={[styles.miniPill, active && styles.miniPillActive]}
+                  style={[styles.canvasVisualTile, active && styles.canvasVisualTileActive]}
                 >
-                  <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
-                    {ca.label} · {ca.platform}
+                  <View
+                    style={[
+                      styles.canvasRatioWireframe,
+                      {
+                        width: boxW,
+                        height: boxH,
+                        borderColor: active ? theme.primary : theme.textMuted,
+                      },
+                    ]}
+                  />
+                  <Text style={[styles.canvasRatioText, active && styles.miniPillTextActive]}>
+                    {ca.label}
                   </Text>
                 </Pressable>
               );
             })}
           </ScrollView>
 
+          {/* Visual Background Color / Gradient / Blur Swatch Circles */}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
             {CANVAS_BG_PRESETS.map(bg => {
               const active = bg.blur
@@ -5796,6 +6220,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 <Pressable
                   key={bg.id}
                   testID={`canvas-bg-${bg.id}`}
+                  accessibilityLabel={bg.label}
                   onPress={() =>
                     commitBlueprint({
                       ...blueprint,
@@ -5807,23 +6232,24 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                       },
                     })
                   }
-                  style={[styles.canvasBgChip, active && styles.canvasBgChipActive]}
+                  style={[styles.canvasCircleWrap, active && styles.canvasCircleWrapActive]}
                 >
-                  <View style={[styles.canvasBgSwatch, { backgroundColor: bg.hex }]}>
+                  <View style={[styles.canvasCircleSwatch, { backgroundColor: bg.hex }]}>
                     {bg.gradient ? (
                       <>
                         <View style={[styles.swatchHalfTop, { backgroundColor: bg.gradient[0] }]} />
                         <View style={[styles.swatchHalfBottom, { backgroundColor: bg.gradient[1] }]} />
                       </>
+                    ) : bg.blur ? (
+                      <StudioIcon name="sparkles" size={14} color="#f8fafc" />
                     ) : null}
                   </View>
-                  <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>{bg.label}</Text>
                 </Pressable>
               );
             })}
           </ScrollView>
 
-          <Text style={styles.label}>Canvas Frame</Text>
+          {/* Visual Frame & Pattern Icon Strip */}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
             {CANVAS_FRAME_OPTIONS.map(fr => {
               const active = (blueprint.canvas.frame_style ?? 'none') === fr.id;
@@ -5831,37 +6257,66 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 <Pressable
                   key={fr.id}
                   testID={`canvas-frame-${fr.id}`}
+                  accessibilityLabel={fr.label}
                   onPress={() =>
                     commitBlueprint({
                       ...blueprint,
                       canvas: { ...blueprint.canvas, frame_style: fr.id },
                     })
                   }
-                  style={[styles.miniPill, active && styles.miniPillActive]}
+                  style={[styles.canvasVisualTile, active && styles.canvasVisualTileActive]}
                 >
-                  <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>{fr.label}</Text>
+                  <View
+                    style={[
+                      styles.canvasFramePreview,
+                      fr.id === 'rounded' && { borderRadius: 6 },
+                      fr.id === 'polaroid' && { borderBottomWidth: 5, borderColor: '#f8fafc' },
+                      fr.id === 'cinema_bars' && { borderTopWidth: 4, borderBottomWidth: 4, borderColor: '#020617' },
+                      fr.id === 'neon_border' && { borderColor: theme.primary, borderWidth: 1.8 },
+                      active && { backgroundColor: theme.primarySoft },
+                    ]}
+                  />
+                  <Text numberOfLines={1} style={[styles.canvasMiniLabel, active && styles.miniPillTextActive]}>
+                    {fr.label.split(' ')[0]}
+                  </Text>
                 </Pressable>
               );
             })}
-          </ScrollView>
-
-          <Text style={styles.label}>Background Pattern</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
             {CANVAS_PATTERN_OPTIONS.map(pat => {
               const active = (blueprint.canvas.background_pattern ?? 'none') === pat.id;
               return (
                 <Pressable
                   key={pat.id}
                   testID={`canvas-pattern-${pat.id}`}
+                  accessibilityLabel={pat.label}
                   onPress={() =>
                     commitBlueprint({
                       ...blueprint,
                       canvas: { ...blueprint.canvas, background_pattern: pat.id },
                     })
                   }
-                  style={[styles.miniPill, active && styles.miniPillActive]}
+                  style={[styles.canvasVisualTile, active && styles.canvasVisualTileActive]}
                 >
-                  <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>{pat.label}</Text>
+                  <View style={styles.canvasPatternPreview}>
+                    {pat.id === 'grid' && (
+                      <View style={styles.canvasPatGridIcon} />
+                    )}
+                    {pat.id === 'dots' && (
+                      <View style={styles.canvasPatDotsRow}>
+                        <View style={styles.canvasPatDot} />
+                        <View style={styles.canvasPatDot} />
+                      </View>
+                    )}
+                    {pat.id === 'stripes' && (
+                      <View style={styles.canvasPatStripeIcon} />
+                    )}
+                    {pat.id === 'vignette_glow' && (
+                      <View style={[styles.canvasPatGlowIcon, { backgroundColor: theme.primary }]} />
+                    )}
+                  </View>
+                  <Text numberOfLines={1} style={[styles.canvasMiniLabel, active && styles.miniPillTextActive]}>
+                    {pat.label}
+                  </Text>
                 </Pressable>
               );
             })}
@@ -5970,29 +6425,69 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
             ))}
           </ScrollView>
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
+          <ScrollView
+            horizontal
+            removeClippedSubviews={Platform.OS === 'android'}
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.thumbStrip}
+          >
             {ANIMATION_PRESETS.filter(a => animCat === 'All' || a.cat === animCat).map(an => {
               const active = (selectedSegment.animation_in ?? 'none') === an.id;
+              const isFreeAnim =
+                an.id === 'none' ||
+                an.id === 'fade_in' ||
+                an.id === 'fade_out' ||
+                an.id === 'slide_up' ||
+                an.id === 'slide_down' ||
+                an.id === 'slide_left' ||
+                an.id === 'slide_right';
+              const isProStudioAnim =
+                an.cat === 'FX' ||
+                an.id === 'flip_3d' ||
+                an.id === 'barrel_roll' ||
+                an.id === 'horizon_tilt' ||
+                an.id === 'elastic_drop';
+              const reqAnimFeature: PlanFeatureKey | null = isFreeAnim
+                ? null
+                : isProStudioAnim
+                  ? 'camera_keyframes'
+                  : 'clip_animations';
+              const animLocked = Boolean(reqAnimFeature && !hasPlanAccess(planId, reqAnimFeature));
               return (
                 <Pressable
                   key={an.id}
                   testID={`anim-opt-${an.id}`}
                   onPress={() => {
+                    if (animLocked && reqAnimFeature) {
+                      onRequestUpgrade?.(reqAnimFeature, `${an.label} Animation`);
+                      return;
+                    }
                     updateScopedSegments(selectedSegment.segment_id, { animation_in: an.id }, an.label);
                     triggerLiveAnimation(an.id);
                   }}
-                  style={[styles.visualThumbCard, active && styles.visualThumbCardActive]}
+                  style={[
+                    styles.visualThumbCard,
+                    active && styles.visualThumbCardActive,
+                    animLocked && styles.lockedBtnOpacity,
+                  ]}
                 >
                   <View style={styles.visualThumbBox}>
                     {sampleThumbUrl ? (
-                      <Image source={{ uri: sampleThumbUrl }} style={styles.visualThumbImg} />
+                      <Image fadeDuration={0} source={{ uri: sampleThumbUrl }} style={styles.visualThumbImg} />
                     ) : null}
                     <View style={styles.thumbOverlayBadge}>
                       <Text style={styles.thumbBadgeEmoji}>{an.badge}</Text>
                     </View>
+                    {animLocked && reqAnimFeature && (
+                      <View style={styles.lockOverlayPill}>
+                        <Text style={styles.lockOverlayText}>
+                          {reqAnimFeature === 'camera_keyframes' ? 'PRO' : 'CREATOR'}
+                        </Text>
+                      </View>
+                    )}
                   </View>
                   <Text numberOfLines={1} style={[styles.thumbCardLabel, active && styles.thumbCardLabelActive]}>
-                    {an.label}
+                    {an.label}{animLocked ? ' 🔒' : ''}
                   </Text>
                 </Pressable>
               );
@@ -6004,15 +6499,23 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
             {TRANSITION_OPTIONS.map((tr, idx) => {
               const active = selectedSegment.transition_in === tr.id;
               const trIcon = tr.id === 'hard_cut' ? '│' : idx % 2 === 0 ? '⬌' : '✦';
+              const isFreeTransition = tr.id === 'hard_cut' || tr.id === 'crossfade_100ms';
+              const trLocked = !isFreeTransition && !hasPlanAccess(planId, 'transitions_pro');
               return (
                 <Pressable
                   key={tr.id}
                   testID={`transition-opt-${tr.id}`}
-                  onPress={() => updateScopedSegments(selectedSegment.segment_id, { transition_in: tr.id }, tr.label)}
-                  style={[styles.miniPill, active && styles.miniPillActive]}
+                  onPress={() => {
+                    if (trLocked) {
+                      onRequestUpgrade?.('transitions_pro', `${tr.label} Transition`);
+                      return;
+                    }
+                    updateScopedSegments(selectedSegment.segment_id, { transition_in: tr.id }, tr.label);
+                  }}
+                  style={[styles.miniPill, active && styles.miniPillActive, trLocked && styles.lockedBtnOpacity]}
                 >
                   <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
-                    {trIcon} {tr.label}
+                    {trIcon} {tr.label}{trLocked ? ' 🔒' : ''}
                   </Text>
                 </Pressable>
               );
@@ -6107,7 +6610,12 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 ))}
               </ScrollView>
 
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
+              <ScrollView
+                horizontal
+                removeClippedSubviews={Platform.OS === 'android'}
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.thumbStrip}
+              >
                 {COLOR_FILTERS.filter(f => filterCat === 'All' || f.cat === filterCat).map((flt, fIdx) => {
                   const active = effectiveColorLut === flt.id;
                   const globalIdx = COLOR_FILTERS.findIndex(x => x.id === flt.id);
@@ -6139,7 +6647,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                     >
                       <View style={[styles.visualThumbBox, { borderColor: flt.swatch }]}>
                         {sampleThumbUrl ? (
-                          <Image source={{ uri: sampleThumbUrl }} style={styles.visualThumbImg} />
+                          <Image fadeDuration={0} source={{ uri: sampleThumbUrl }} style={styles.visualThumbImg} />
                         ) : (
                           <View style={[StyleSheet.absoluteFill, { backgroundColor: `${flt.swatch}40` }]} />
                         )}
@@ -6188,7 +6696,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
             <>
               <View style={styles.rowBetween}>
                 <Text style={styles.label}>Visual Effects Studio ({VIDEO_FX_OPTIONS.length})</Text>
-                <Pressable onPress={() => setActiveTool('adjust')} style={styles.actionPill}>
+                <Pressable onPress={() => toggleTool('adjust')} style={styles.actionPill}>
                   <StudioIcon name="sliders" size={13} color={theme.primary} />
                   <Text style={styles.actionPillText}>Pro Adjust</Text>
                 </Pressable>
@@ -6841,7 +7349,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       {activeTool === 'mask' && selectedSegment && (
         <View style={styles.card}>
           <View style={styles.rowBetween}>
-            <Text style={styles.cardTitle}>Frame Mask &amp; Opacity</Text>
+            <Text style={styles.cardTitle}>Mask</Text>
             <View style={styles.stageActions}>
               <Pressable
                 testID="mask-invert-btn"
@@ -6893,7 +7401,12 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               </Pressable>
             </View>
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
+          <ScrollView
+            horizontal
+            removeClippedSubviews={Platform.OS === 'android'}
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.thumbStrip}
+          >
             {CLIP_MASK_OPTIONS.map(mk => {
               const active = (selectedSegment.mask_shape ?? 'none') === mk.id;
               return (
@@ -6901,48 +7414,58 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   key={mk.id}
                   testID={`clip-mask-${mk.id}`}
                   onPress={() => updateScopedSegments(selectedSegment.segment_id, { mask_shape: mk.id }, `Mask ${mk.label}`)}
-                  style={[styles.miniPill, active && styles.miniPillActive]}
+                  style={[styles.maskTile, active && styles.maskTileActive]}
                 >
-                  <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
-                    {mk.icon} {mk.label}
+                  <View style={styles.maskTileBox}>
+                    <MaskShapeThumb shape={mk.id} color={active ? theme.primary : theme.textSecondary} />
+                  </View>
+                  <Text numberOfLines={1} style={[styles.maskTileLabel, active && styles.maskTileLabelActive]}>
+                    {mk.label}
                   </Text>
                 </Pressable>
               );
             })}
           </ScrollView>
           {(selectedSegment.mask_shape ?? 'none') !== 'none' && (
-            <>
-              <View style={styles.inspectorRow}>
-                {[
-                  { label: 'Sharp 0px', feather: 0 },
-                  { label: 'Smooth 8px', feather: 8 },
-                  { label: 'Halo 18px', feather: 18 },
-                ].map(fp => {
-                  const activeF = Math.abs((selectedSegment.mask_feather ?? 0) - fp.feather) <= 1.5;
-                  return (
-                    <Pressable
-                      key={fp.label}
-                      testID={`mask-feather-preset-${fp.feather}`}
-                      onPress={() =>
-                        updateScopedSegments(
-                          selectedSegment.segment_id,
-                          { mask_feather: fp.feather },
-                          fp.label,
-                        )
-                      }
-                      style={[styles.miniPill, activeF && styles.miniPillActive]}
-                    >
-                      <Text style={[styles.miniPillText, activeF && styles.miniPillTextActive]}>
-                        {fp.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-              <Text style={styles.helperNote}>
-                Drag cutout to move · Drag ⤡ handle on video to resize · Rotate angle below
-              </Text>
-            </>
+            <View style={styles.maskFeatherRow}>
+              {[
+                { label: '0px', feather: 0, ringWidth: 1.5, ringOpacity: 0.9 },
+                { label: '8px', feather: 8, ringWidth: 4, ringOpacity: 0.55 },
+                { label: '18px', feather: 18, ringWidth: 7, ringOpacity: 0.3 },
+              ].map(fp => {
+                const activeF = Math.abs((selectedSegment.mask_feather ?? 0) - fp.feather) <= 1.5;
+                return (
+                  <Pressable
+                    key={fp.label}
+                    testID={`mask-feather-preset-${fp.feather}`}
+                    onPress={() =>
+                      updateScopedSegments(
+                        selectedSegment.segment_id,
+                        { mask_feather: fp.feather },
+                        `Feather ${fp.label}`,
+                      )
+                    }
+                    style={[styles.maskFeatherTile, activeF && styles.maskFeatherTileActive]}
+                  >
+                    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+                      <Circle
+                        cx="12"
+                        cy="12"
+                        r="7"
+                        fill={activeF ? theme.primary : theme.textSecondary}
+                        fillOpacity={0.25}
+                        stroke={activeF ? theme.primary : theme.textSecondary}
+                        strokeWidth={fp.ringWidth}
+                        strokeOpacity={fp.ringOpacity}
+                      />
+                    </Svg>
+                    <Text style={[styles.maskTileLabel, activeF && styles.maskTileLabelActive]}>
+                      {fp.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
           )}
           <StudioProgressSlider
             sliderTestID="mask-scale-slider"
@@ -7958,479 +8481,28 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       )}
 
       {/* TOOL 7: 3-TAB STICKERS STUDIO (EMOJIS | STICKERS | GIF) */}
-      {activeTool === 'stickers' && (
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Stickers Studio (@ {currentTime.toFixed(1)}s)</Text>
-
-          {/* Search Input for Emojis, Stickers & GIFs */}
-          <View style={styles.stickerSearchBox}>
-            <TextInput
-              testID="sticker-search-input"
-              value={stickerSearchQuery}
-              onChangeText={setStickerSearchQuery}
-              placeholder="Search emojis, stickers & GIFs..."
-              placeholderTextColor={theme.textMuted}
-              style={styles.stickerSearchInput}
-            />
-            {stickerSearchQuery.trim().length > 0 && (
-              <Pressable
-                testID="sticker-search-clear-btn"
-                onPress={() => setStickerSearchQuery('')}
-                style={styles.closeDrawerBtn}
-              >
-                <StudioIcon name="close" size={13} color={theme.textSecondary} />
-              </Pressable>
-            )}
-          </View>
-
-          {/* Recent Quick-Pick Strip */}
-          {recentStickerIds.length > 0 && stickerSearchQuery.trim().length === 0 && (
-            <ScrollView
-              testID="sticker-recent-strip"
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.trackStrip}
-            >
-              <View style={styles.miniPill}>
-                <Text style={styles.miniPillText}>Recent:</Text>
-              </View>
-              {recentStickerIds.map(rid => {
-                const preset = STICKER_PACK.find(s => s.id === rid);
-                if (!preset) return null;
-                return (
-                  <Pressable
-                    key={`rec_${rid}`}
-                    testID={`sticker-recent-${rid}`}
-                    onPress={() => handleAddSticker(preset)}
-                    style={[styles.miniPill, { borderColor: preset.accentHex }]}
-                  >
-                    <Text style={styles.miniPillText}>
-                      {preset.variant === 'emoji' ? preset.emoji : preset.badgeText}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          )}
-
-          {/* 3-Tab Switcher: Emojis | Stickers | GIF */}
-          <View style={styles.textSubTabTrack}>
-            {(
-              [
-                {
-                  id: 'emojis',
-                  label: `Emojis (${STICKER_PACK.filter(s => s.category === 'Emojis').length})`,
-                },
-                {
-                  id: 'stickers',
-                  label: `Stickers (${STICKER_PACK.filter(s => s.category !== 'Emojis' && s.category !== 'GIF').length})`,
-                },
-                {
-                  id: 'gif',
-                  label: `GIFs (${STICKER_PACK.filter(s => s.category === 'GIF').length})`,
-                },
-              ] as Array<{ id: StickerTab; label: string }>
-            ).map(tab => {
-              const active = stickerSubTab === tab.id;
-              const locked =
-                (tab.id === 'stickers' || tab.id === 'gif') &&
-                !hasPlanAccess(planId, 'stickers_gif');
-              return (
-                <Pressable
-                  key={tab.id}
-                  testID={`sticker-tab-${tab.id}`}
-                  onPress={() => {
-                    if (locked) {
-                      onRequestUpgrade?.('stickers_gif', tab.id === 'gif' ? 'Animated GIFs' : 'Designer Stickers');
-                      return;
-                    }
-                    setStickerSubTab(tab.id);
-                  }}
-                  style={[styles.textSubTabBtn, active && styles.textSubTabBtnActive]}
-                >
-                  <Text style={[styles.textSubTabText, active && styles.textSubTabTextActive]}>
-                    {tab.label}{locked ? ' 🔒' : ''}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          {/* Shared Position, Scale & Duration Single-Row Bar */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-            {[
-              { label: 'Top', y: 14 },
-              { label: 'Mid', y: 44 },
-              { label: 'Low', y: 66 },
-            ].map(p => (
-              <Pressable
-                key={p.label}
-                onPress={() => {
-                  setStickerPosY(p.y);
-                  if (selectedStickerId) handleUpdateSticker(selectedStickerId, { y_pct: p.y });
-                }}
-                style={[styles.miniPill, stickerPosY === p.y && styles.miniPillActive]}
-              >
-                <Text style={[styles.miniPillText, stickerPosY === p.y && styles.miniPillTextActive]}>
-                  {p.label}
-                </Text>
-              </Pressable>
-            ))}
-            {[0.7, 1.0, 1.4, 1.8].map(sc => (
-              <Pressable
-                key={sc}
-                onPress={() => {
-                  setStickerScale(sc);
-                  if (selectedStickerId) handleUpdateSticker(selectedStickerId, { scale: sc });
-                }}
-                style={[styles.miniPill, stickerScale === sc && styles.miniPillActive]}
-              >
-                <Text style={[styles.miniPillText, stickerScale === sc && styles.miniPillTextActive]}>
-                  {sc}x
-                </Text>
-              </Pressable>
-            ))}
-            {[2.0, 3.5, 6.0].map(dur => (
-              <Pressable
-                key={dur}
-                onPress={() => {
-                  setStickerDuration(dur);
-                  if (selectedStickerId) {
-                    const sel = stickers.find(item => item.sticker_id === selectedStickerId);
-                    if (sel) {
-                      handleUpdateSticker(selectedStickerId, {
-                        end_sec: Number(Math.min(computedTotalDuration, sel.start_sec + dur).toFixed(2)),
-                      });
-                    }
-                  }
-                }}
-                style={[styles.miniPill, stickerDuration === dur && styles.miniPillActive]}
-              >
-                <Text style={[styles.miniPillText, stickerDuration === dur && styles.miniPillTextActive]}>
-                  {dur}s
-                </Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-
-          {selectedStickerId && (() => {
-            const selStk = stickers.find(s => s.sticker_id === selectedStickerId);
-            if (!selStk) return null;
-            const curAlpha = selStk.opacity ?? 1.0;
-            return (
-              <View testID="selected-sticker-inspector" style={styles.selectedStickerBar}>
-                <View style={styles.rowBetween}>
-                  <Text numberOfLines={1} style={styles.selectedStickerLabel}>
-                    Active: {selStk.emoji || selStk.label}
-                  </Text>
-                  <View style={styles.stageActions}>
-                    <Pressable
-                      testID="sticker-flip-btn"
-                      onPress={() => handleUpdateSticker(selStk.sticker_id, { flip_h: !selStk.flip_h })}
-                      style={[styles.miniPill, selStk.flip_h && styles.miniPillActive]}
-                    >
-                      <Text style={[styles.miniPillText, selStk.flip_h && styles.miniPillTextActive]}>
-                        Flip H
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      testID="sticker-dup-btn"
-                      onPress={() => handleDuplicateSticker(selStk)}
-                      style={styles.miniPill}
-                    >
-                      <Text style={styles.miniPillText}>Duplicate</Text>
-                    </Pressable>
-                    <Pressable
-                      testID="sticker-full-btn"
-                      onPress={() => handleUpdateStickerTiming(selStk.sticker_id, 0, computedTotalDuration)}
-                      style={styles.miniPill}
-                    >
-                      <Text style={styles.miniPillText}>Full Clip</Text>
-                    </Pressable>
-                  </View>
-                </View>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-                  {(['pulse', 'bounce', 'float', 'flash', 'swing'] as const).map(mot => (
-                    <Pressable
-                      key={mot}
-                      testID={`sticker-motion-${mot}`}
-                      onPress={() => handleUpdateSticker(selStk.sticker_id, { animation: mot })}
-                      style={[styles.miniPill, selStk.animation === mot && styles.miniPillActive]}
-                    >
-                      <Text style={[styles.miniPillText, selStk.animation === mot && styles.miniPillTextActive]}>
-                        {mot}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </ScrollView>
-                <StudioProgressSlider
-                  sliderTestID="sticker-opacity-slider"
-                  decTestID="sticker-opacity-dec"
-                  incTestID="sticker-opacity-inc"
-                  label="Opacity"
-                  valueText={`${Math.round(curAlpha * 100)}%`}
-                  fraction={(curAlpha - 0.2) / 0.8}
-                  defaultFraction={1.0}
-                  styles={styles}
-                  onChangeFraction={f =>
-                    handleUpdateSticker(selStk.sticker_id, {
-                      opacity: Number(Math.max(0.2, Math.min(1.0, 0.2 + f * 0.8)).toFixed(2)),
-                    })
-                  }
-                  onDec={() =>
-                    handleUpdateSticker(selStk.sticker_id, {
-                      opacity: Number(Math.max(0.2, curAlpha - 0.15).toFixed(2)),
-                    })
-                  }
-                  onInc={() =>
-                    handleUpdateSticker(selStk.sticker_id, {
-                      opacity: Number(Math.min(1.0, curAlpha + 0.15).toFixed(2)),
-                    })
-                  }
-                />
-              </View>
-            );
-          })()}
-
-          {/* TAB 1: EMOJIS */}
-          {stickerSubTab === 'emojis' && (() => {
-            const q = stickerSearchQuery.trim().toLowerCase();
-            const matchedEmojis = STICKER_PACK.filter(s => {
-              if (s.category !== 'Emojis') return false;
-              if (emojiGroupCat !== 'All' && s.emojiGroup !== emojiGroupCat) return false;
-              if (!q) return true;
-              return (
-                s.id.toLowerCase().includes(q) ||
-                s.emoji.toLowerCase().includes(q) ||
-                s.label.toLowerCase().includes(q) ||
-                (s.emojiGroup ?? '').toLowerCase().includes(q) ||
-                (s.keywords ?? []).some(k => k.toLowerCase().includes(q))
-              );
-            });
-            return (
-              <View style={styles.subTabBody}>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-                  {EMOJI_SUBGROUPS.map(eg => (
-                    <Pressable
-                      key={eg}
-                      testID={`emoji-cat-${eg.toLowerCase()}`}
-                      onPress={() => setEmojiGroupCat(eg)}
-                      style={[styles.miniPill, emojiGroupCat === eg && styles.miniPillActive]}
-                    >
-                      <Text style={[styles.miniPillText, emojiGroupCat === eg && styles.miniPillTextActive]}>
-                        {eg}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </ScrollView>
-                {matchedEmojis.length > 0 ? (
-                  <View style={styles.stickerGrid}>
-                    {matchedEmojis.map(st => (
-                      <Pressable
-                        key={st.id}
-                        testID={`sticker-${st.id}`}
-                        onPress={() => handleAddSticker(st)}
-                        style={styles.emojiTileCard}
-                      >
-                        <Text style={styles.emojiTileText}>{st.emoji}</Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                ) : (
-                  <View testID="sticker-search-empty" style={styles.stickerEmptyBox}>
-                    <Text style={styles.stickerEmptyText}>No matching emojis found</Text>
-                    <Pressable
-                      testID="sticker-search-empty-clear-btn"
-                      onPress={() => setStickerSearchQuery('')}
-                      style={styles.actionPill}
-                    >
-                      <Text style={styles.actionPillText}>Clear Search</Text>
-                    </Pressable>
-                  </View>
-                )}
-              </View>
-            );
-          })()}
-
-          {/* TAB 2: STYLED GRAPHIC STICKERS */}
-          {stickerSubTab === 'stickers' && (() => {
-            const matchedStickers = STICKER_PACK.filter(s => {
-              if (s.category === 'Emojis' || s.category === 'GIF') return false;
-              if (stickerBadgeCat !== 'All' && s.category !== stickerBadgeCat) return false;
-              const q = stickerSearchQuery.trim().toLowerCase();
-              if (!q) return true;
-              return (
-                s.id.toLowerCase().includes(q) ||
-                s.label.toLowerCase().includes(q) ||
-                s.badgeText.toLowerCase().includes(q) ||
-                s.category.toLowerCase().includes(q) ||
-                (s.subStyle ?? '').toLowerCase().includes(q) ||
-                (s.keywords ?? []).some(k => k.toLowerCase().includes(q))
-              );
-            });
-            return (
-              <View style={styles.subTabBody}>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-                  {(['All', 'CTA', 'Social', 'Comic FX', 'Studio', 'Aesthetic', 'Shapes'] as const).map(cat => (
-                    <Pressable
-                      key={cat}
-                      testID={`sticker-cat-${cat.replace(/[^a-zA-Z]/g, '').toLowerCase()}`}
-                      onPress={() => setStickerBadgeCat(cat)}
-                      style={[styles.miniPill, stickerBadgeCat === cat && styles.miniPillActive]}
-                    >
-                      <Text style={[styles.miniPillText, stickerBadgeCat === cat && styles.miniPillTextActive]}>
-                        {cat}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </ScrollView>
-                {matchedStickers.length > 0 ? (
-                  <View style={styles.stickerGrid}>
-                    {matchedStickers.map(st => {
-                      const isComic = st.variant === 'comic';
-                      const isGlass = st.subStyle === 'glass';
-                      return (
-                        <Pressable
-                          key={st.id}
-                          testID={`sticker-${st.id}`}
-                          onPress={() => handleAddSticker(st)}
-                          style={[
-                            styles.stickerBadgeCard,
-                            {
-                              backgroundColor: isGlass ? 'rgba(15, 23, 42, 0.72)' : st.bgHex,
-                              borderColor: isGlass ? 'rgba(255,255,255,0.34)' : st.accentHex,
-                              borderRadius: isComic || st.subStyle === 'studio' ? 6 : RADII.md,
-                            },
-                          ]}
-                        >
-                          <Text numberOfLines={1} style={[styles.stickerBadgeText, { color: st.accentHex }]}>
-                            {st.badgeText}
-                          </Text>
-                          <Text numberOfLines={1} style={styles.stickerSubTag}>
-                            {(st.subStyle ?? st.category).toUpperCase()}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                ) : (
-                  <View testID="sticker-search-empty" style={styles.stickerEmptyBox}>
-                    <Text style={styles.stickerEmptyText}>No matching stickers found</Text>
-                    <Pressable
-                      testID="sticker-search-empty-clear-btn"
-                      onPress={() => setStickerSearchQuery('')}
-                      style={styles.actionPill}
-                    >
-                      <Text style={styles.actionPillText}>Clear Search</Text>
-                    </Pressable>
-                  </View>
-                )}
-              </View>
-            );
-          })()}
-
-          {/* TAB 3: ANIMATED MOTION GIF LOOPS */}
-          {stickerSubTab === 'gif' && (() => {
-            const matchedGifs = STICKER_PACK.filter(s => {
-              if (s.category !== 'GIF') return false;
-              if (gifSubCat !== 'All' && s.subGroup !== gifSubCat) return false;
-              const q = stickerSearchQuery.trim().toLowerCase();
-              if (!q) return true;
-              return (
-                s.id.toLowerCase().includes(q) ||
-                s.label.toLowerCase().includes(q) ||
-                s.badgeText.toLowerCase().includes(q) ||
-                (s.subGroup ?? '').toLowerCase().includes(q) ||
-                (s.keywords ?? []).some(k => k.toLowerCase().includes(q))
-              );
-            });
-            return (
-              <View style={styles.subTabBody}>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-                  {(['All', 'Motion Loops', 'Reactions', 'CTAs', 'Creator HUD', 'Aesthetic FX'] as const).map(sub => (
-                    <Pressable
-                      key={sub}
-                      testID={`gif-cat-${sub.replace(/[^a-zA-Z]/g, '').toLowerCase()}`}
-                      onPress={() => setGifSubCat(sub)}
-                      style={[styles.miniPill, gifSubCat === sub && styles.miniPillActive]}
-                    >
-                      <Text style={[styles.miniPillText, gifSubCat === sub && styles.miniPillTextActive]}>
-                        {sub}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </ScrollView>
-                {matchedGifs.length > 0 ? (
-                  <View style={styles.gifGrid}>
-                    {matchedGifs.map(st => {
-                      const previewAnimStyle =
-                        st.loopMotion === 'pulse'
-                          ? { transform: [{ scale: gifLoopVal.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1.12] }) }] }
-                          : st.loopMotion === 'bounce'
-                            ? { transform: [{ translateY: gifLoopVal.interpolate({ inputRange: [0, 1], outputRange: [0, -4] }) }] }
-                            : st.loopMotion === 'float'
-                              ? { transform: [{ translateY: gifLoopVal.interpolate({ inputRange: [0, 1], outputRange: [2, -3] }) }] }
-                              : st.loopMotion === 'flash'
-                                ? { opacity: gifLoopVal.interpolate({ inputRange: [0, 0.5, 1], outputRange: [1, 0.4, 1] }) }
-                                : { transform: [{ rotate: gifLoopVal.interpolate({ inputRange: [0, 1], outputRange: ['-8deg', '8deg'] }) }] };
-                      return (
-                        <Pressable
-                          key={st.id}
-                          testID={`sticker-${st.id}`}
-                          onPress={() => handleAddSticker(st)}
-                          style={[styles.gifPickerCard, { backgroundColor: st.bgHex, borderColor: st.accentHex }]}
-                        >
-                          <View style={styles.gifPickerTop}>
-                            <Animated.View style={previewAnimStyle}>
-                              <Text style={styles.gifPickerEmoji}>{st.emoji}</Text>
-                            </Animated.View>
-                            <View style={styles.gifLoopPill}>
-                              <Text style={styles.gifLoopText}>GIF</Text>
-                            </View>
-                          </View>
-                          <Text numberOfLines={1} style={[styles.gifPickerTitle, { color: st.accentHex }]}>
-                            {st.badgeText}
-                          </Text>
-                          <Text numberOfLines={1} style={styles.gifPickerSub}>
-                            {st.loopMotion ? st.loopMotion.toUpperCase() : 'LOOP'}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                ) : (
-                  <View testID="sticker-search-empty" style={styles.stickerEmptyBox}>
-                    <Text style={styles.stickerEmptyText}>No matching GIFs found</Text>
-                    <Pressable
-                      testID="sticker-search-empty-clear-btn"
-                      onPress={() => setStickerSearchQuery('')}
-                      style={styles.actionPill}
-                    >
-                      <Text style={styles.actionPillText}>Clear Search</Text>
-                    </Pressable>
-                  </View>
-                )}
-              </View>
-            );
-          })()}
-
-          {stickers.length > 0 && (
-            <View style={styles.inspectorRow}>
-              {stickers.map(st => (
-                <Pressable
-                  key={st.sticker_id}
-                  onPress={() => handleRemoveSticker(st.sticker_id)}
-                  style={styles.removeChip}
-                >
-                  <Text style={styles.removeChipText}>
-                    {st.emoji || st.label} ({st.start_sec.toFixed(1)}s–{st.end_sec.toFixed(1)}s) ✕
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-          )}
-        </View>
-      )}
+      <StickersScreenModal
+        visible={activeTool === 'stickers'}
+        theme={theme}
+        planId={planId}
+        currentTime={currentTime}
+        stickers={stickers}
+        selectedSticker={stickers.find(s => s.sticker_id === selectedStickerId) ?? null}
+        recentStickerIds={recentStickerIds}
+        stickerPosY={stickerPosY}
+        stickerScale={stickerScale}
+        stickerDuration={stickerDuration}
+        onClose={() => setActiveTool(null)}
+        onSelectPosY={setStickerPosY}
+        onSelectScale={setStickerScale}
+        onSelectDuration={setStickerDuration}
+        onAddSticker={handleAddSticker}
+        onAddOpenVector={handleAddOpenVector}
+        onUpdateSticker={handleUpdateSticker}
+        onDuplicateSticker={handleDuplicateSticker}
+        onRemoveSticker={handleRemoveSticker}
+        onRequestUpgrade={onRequestUpgrade}
+      />
 
       {/* TOOL 8: CUTFIT AUDIO STUDIO WORKSPACE & FULL SCREEN */}
       {activeTool === 'audio' && (
@@ -8454,6 +8526,8 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
           showGuide={showEditGuide}
           onToggleGuide={() => setShowEditGuide(prev => !prev)}
           openModalRequest={openAudioModalReq}
+          planId={planId}
+          onRequestUpgrade={onRequestUpgrade}
         />
       )}
       </ScrollView>
@@ -8544,12 +8618,12 @@ const createStyles = (t: ThemePalette) =>
     flexOne: { flex: 1 },
     stageCard: {
       backgroundColor: t.surface,
-      borderRadius: RADII.md,
-      paddingHorizontal: 10,
-      paddingVertical: 6,
+      borderRadius: RADII.lg,
+      paddingHorizontal: 11,
+      paddingVertical: 8,
       borderWidth: 1,
       borderColor: t.border,
-      gap: 4,
+      gap: 5,
       ...CARD_ELEVATION,
     },
     stageExportPill: {
@@ -8694,13 +8768,13 @@ const createStyles = (t: ThemePalette) =>
     stageViewportWrap: { alignItems: 'center', justifyContent: 'center' },
     videoFrame: {
       maxWidth: '100%',
-      backgroundColor: '#07090D',
-      borderRadius: RADII.sm,
+      backgroundColor: '#05070B',
+      borderRadius: RADII.md,
       overflow: 'hidden',
       justifyContent: 'center',
       alignItems: 'center',
       borderWidth: 1,
-      borderColor: t.border,
+      borderColor: 'rgba(255, 255, 255, 0.12)',
     },
     videoFrameAutoFill: {
       flex: 1,
@@ -8785,6 +8859,75 @@ const createStyles = (t: ThemePalette) =>
       paddingHorizontal: 12,
       paddingVertical: 5,
     },
+    igMusicStageCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      backgroundColor: 'rgba(15, 23, 42, 0.88)',
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.22)',
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+    },
+    igMusicCover: {
+      width: 26,
+      height: 26,
+      borderRadius: 6,
+      borderWidth: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    igMusicNote: { fontSize: 13, fontWeight: '900' },
+    igMusicTitle: { color: '#f8fafc', fontSize: 10.5, fontWeight: '900' },
+    igMusicSub: { fontSize: 8, fontWeight: '800', letterSpacing: 0.6 },
+    igPillStageCard: {
+      borderRadius: 8,
+      borderWidth: 1.4,
+      paddingHorizontal: 11,
+      paddingVertical: 5,
+      shadowColor: '#000',
+      shadowOpacity: 0.25,
+      shadowRadius: 6,
+    },
+    igPillStageText: { fontSize: 11, fontWeight: '900', letterSpacing: 0.5 },
+    igPollStageCard: {
+      borderRadius: 10,
+      borderWidth: 1.3,
+      paddingHorizontal: 11,
+      paddingVertical: 6,
+      gap: 4,
+      minWidth: 120,
+    },
+    igPollStageTitle: { fontSize: 10.5, fontWeight: '900', textAlign: 'center' },
+    igPollTrack: {
+      height: 5,
+      borderRadius: 99,
+      backgroundColor: 'rgba(255,255,255,0.18)',
+      overflow: 'hidden',
+    },
+    igPollFill: { width: '74%', height: '100%', borderRadius: 99 },
+    polaroidStageCard: {
+      backgroundColor: '#f8fafc',
+      padding: 5,
+      paddingBottom: 7,
+      borderRadius: 6,
+      alignItems: 'center',
+      gap: 3,
+      shadowColor: '#000',
+      shadowOpacity: 0.35,
+      shadowRadius: 8,
+    },
+    polaroidStageInner: {
+      width: 64,
+      height: 44,
+      borderRadius: 3,
+      backgroundColor: '#18181b',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    polaroidStageEmoji: { fontSize: 20 },
+    polaroidStageCaption: { color: '#18181b', fontSize: 8.5, fontWeight: '900', letterSpacing: 0.8 },
     stageDeleteDot: {
       position: 'absolute',
       top: -7,
@@ -9133,6 +9276,15 @@ const createStyles = (t: ThemePalette) =>
       alignItems: 'center',
       justifyContent: 'center',
       gap: 2,
+    },
+    igStickerPickerCard: {
+      width: '48.5%',
+      paddingVertical: 9,
+      paddingHorizontal: 8,
+      borderWidth: 1.4,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 3,
     },
     stickerBadgeText: { fontSize: 10, fontWeight: '900', letterSpacing: 0.4, textAlign: 'center' },
     stickerSubTag: { fontSize: 7.5, fontWeight: '800', color: 'rgba(226,232,240,0.68)', letterSpacing: 0.6 },
@@ -9502,12 +9654,12 @@ const createStyles = (t: ThemePalette) =>
     toolRailWrap: { paddingTop: 2, paddingBottom: 2 },
     timelineWindow: {
       backgroundColor: t.surface,
-      borderRadius: RADII.md,
-      paddingHorizontal: 8,
-      paddingVertical: 7,
+      borderRadius: RADII.lg,
+      paddingHorizontal: 9,
+      paddingVertical: 8,
       borderWidth: 1,
       borderColor: t.border,
-      gap: 4,
+      gap: 5,
       ...CARD_ELEVATION,
     },
     timelineWindowCompact: {
@@ -9759,10 +9911,10 @@ const createStyles = (t: ThemePalette) =>
       minHeight: 44,
       paddingHorizontal: 10,
       paddingVertical: 6,
-      borderRadius: RADII.sm,
+      borderRadius: RADII.md,
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 2,
+      gap: 3,
       borderWidth: 1,
       borderColor: 'transparent',
     },
@@ -9851,6 +10003,41 @@ const createStyles = (t: ThemePalette) =>
     speedBadgeText: { color: t.primary, fontSize: 11, fontWeight: '900' },
     // Animate & Filter Visual Thumbnails
     thumbStrip: { flexDirection: 'row', gap: 8, paddingVertical: 2 },
+    maskTile: {
+      width: 58,
+      alignItems: 'center',
+      gap: 4,
+      paddingVertical: 6,
+      paddingHorizontal: 4,
+      borderRadius: RADII.md,
+      borderWidth: 1.5,
+      borderColor: t.border,
+      backgroundColor: t.surfaceSubtle,
+    },
+    maskTileActive: { borderColor: t.primary, backgroundColor: t.primarySoft },
+    maskTileBox: {
+      width: 34,
+      height: 34,
+      borderRadius: RADII.sm,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    maskTileLabel: { color: t.textMuted, fontSize: 10, fontWeight: '700' },
+    maskTileLabelActive: { color: t.primary, fontWeight: '900' },
+    maskFeatherRow: { flexDirection: 'row', gap: 8 },
+    maskFeatherTile: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      paddingVertical: 7,
+      borderRadius: RADII.md,
+      borderWidth: 1.5,
+      borderColor: t.border,
+      backgroundColor: t.surfaceSubtle,
+    },
+    maskFeatherTileActive: { borderColor: t.primary, backgroundColor: t.primarySoft },
     visualThumbCard: {
       width: 76,
       alignItems: 'center',
@@ -10119,14 +10306,106 @@ const createStyles = (t: ThemePalette) =>
     swatchHalfTop: {
       width: '100%',
       height: '50%',
-      borderTopLeftRadius: 6,
-      borderTopRightRadius: 6,
     },
     swatchHalfBottom: {
       width: '100%',
       height: '50%',
-      borderBottomLeftRadius: 6,
-      borderBottomRightRadius: 6,
+    },
+    canvasVisualTile: {
+      minWidth: 52,
+      paddingHorizontal: 9,
+      paddingVertical: 7,
+      borderRadius: RADII.md,
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1.2,
+      borderColor: t.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 4,
+    },
+    canvasVisualTileActive: {
+      borderColor: t.primary,
+      backgroundColor: t.primarySoft,
+    },
+    canvasRatioWireframe: {
+      borderWidth: 1.6,
+      borderRadius: 3,
+    },
+    canvasRatioText: {
+      color: t.textSecondary,
+      fontSize: 10,
+      fontWeight: '800',
+    },
+    canvasMiniLabel: {
+      color: t.textMuted,
+      fontSize: 9,
+      fontWeight: '800',
+    },
+    canvasCircleWrap: {
+      padding: 2.5,
+      borderRadius: 99,
+      borderWidth: 1.8,
+      borderColor: 'transparent',
+    },
+    canvasCircleWrapActive: {
+      borderColor: t.primary,
+    },
+    canvasCircleSwatch: {
+      width: 30,
+      height: 30,
+      borderRadius: 15,
+      overflow: 'hidden',
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: t.border,
+    },
+    canvasFramePreview: {
+      width: 22,
+      height: 22,
+      borderRadius: 2,
+      borderWidth: 1.5,
+      borderColor: t.textMuted,
+      backgroundColor: t.surfaceElevated,
+    },
+    canvasPatternPreview: {
+      width: 22,
+      height: 22,
+      borderRadius: 4,
+      borderWidth: 1,
+      borderColor: t.border,
+      backgroundColor: t.surfaceElevated,
+      alignItems: 'center',
+      justifyContent: 'center',
+      overflow: 'hidden',
+    },
+    canvasPatGridIcon: {
+      width: 14,
+      height: 14,
+      borderWidth: 1,
+      borderColor: t.textMuted,
+    },
+    canvasPatDotsRow: {
+      flexDirection: 'row',
+      gap: 4,
+    },
+    canvasPatDot: {
+      width: 4,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: t.textSecondary,
+    },
+    canvasPatStripeIcon: {
+      width: 24,
+      height: 4,
+      backgroundColor: t.textMuted,
+      transform: [{ rotate: '-35deg' }],
+    },
+    canvasPatGlowIcon: {
+      width: 12,
+      height: 12,
+      borderRadius: 6,
+      opacity: 0.85,
     },
     frameRounded: {
       borderRadius: 22,

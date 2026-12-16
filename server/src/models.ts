@@ -246,6 +246,7 @@ export const StickerOverlaySchema = z.object({
   label: z.string(),
   variant: z.string().nullable().optional(),
   sub_variant: z.string().nullable().optional(),
+  svg_url: z.string().nullable().optional(),
   bg_hex: z.string().nullable().optional(),
   accent_hex: z.string().nullable().optional(),
   opacity: z.number().default(1.0),
@@ -330,6 +331,8 @@ export const VocalChainSchema = z.object({
   solo: z.boolean().default(false),
   noise_reduction_strength: z.number().default(0.75),
   de_reverb: z.boolean().default(true),
+  voice_enhance_enabled: z.boolean().default(false),
+  voice_enhance_mode: z.string().default('studio_crisp'),
 });
 export type VocalChain = z.infer<typeof VocalChainSchema>;
 

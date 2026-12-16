@@ -64,3 +64,40 @@ export async function saveVideoToCutFitGallery(
     await ReactNativeBlobUtil.fs.unlink(localPath).catch(() => undefined);
   }
 }
+
+export async function saveImageToCutFitGallery(
+  imageUrl: string,
+  filename: string,
+): Promise<{ galleryUri: string; displayPath: string }> {
+  await ensureAndroidGalleryPermission();
+
+  const safeFilename = filename.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const cacheDir = ReactNativeBlobUtil.fs?.dirs?.CacheDir;
+  const downloadConfig = cacheDir
+    ? { path: `${cacheDir}/${safeFilename}` }
+    : { fileCache: true, appendExt: 'jpg' };
+
+  const res = await ReactNativeBlobUtil.config(downloadConfig).fetch('GET', imageUrl);
+  const localPath = res.path();
+  if (!localPath) {
+    throw new Error('Failed to capture video frame image.');
+  }
+  const fileUri: string = localPath.startsWith('file://') ? localPath : `file://${localPath}`;
+
+  try {
+    const saved = await CameraRoll.saveAsset(fileUri, {
+      type: 'photo',
+      album: CUTFIT_ALBUM_NAME,
+    });
+    const displayPath =
+      Platform.OS === 'android'
+        ? `Pictures/CutFit/${safeFilename}`
+        : `Photos/CutFit/${safeFilename}`;
+    return {
+      galleryUri: saved.node.image.uri || fileUri,
+      displayPath,
+    };
+  } finally {
+    await ReactNativeBlobUtil.fs.unlink(localPath).catch(() => undefined);
+  }
+}

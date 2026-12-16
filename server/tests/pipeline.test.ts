@@ -556,3 +556,92 @@ test('unlimited clip uploads (>12 clips) succeed and preserve exact selection or
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('fast project init + parallel per-clip upload updates durations and renders cleanly', async () => {
+  const tmpDir = makeTempDir('cutclip_ts_fast_init_');
+  const app = createApp({ dataDir: path.join(tmpDir, 'store') });
+  try {
+    const { ffmpegBin } = resolveFfmpegBinaries();
+    const clip1Path = path.join(tmpDir, 'clip_one.mp4');
+    const clip2Path = path.join(tmpDir, 'clip_two.mp4');
+    await generateDemoVideo(clip1Path, ffmpegBin);
+    await generateDemoVideo(clip2Path, ffmpegBin);
+
+    const initRes = await app.inject({
+      method: 'POST',
+      url: '/api/projects/init',
+      payload: {
+        title: 'Fast Parallel Sync Project',
+        category: 'mini_vlog',
+        quality_preset: '720p_30fps',
+        target_platforms: ['youtube_shorts'],
+        auto_hook: false,
+        clips: [
+          { filename: 'clip_one.mp4' },
+          { filename: 'clip_two.mp4' },
+        ],
+      },
+    });
+    assert.equal(initRes.statusCode, 200);
+    const initBody = initRes.json();
+    assert.equal(initBody.project.status, 'uploading');
+    assert.equal(initBody.project.raw_clips.length, 2);
+    const projectId = initBody.project.project_id as string;
+
+    const uploadClipMultipart = async (clipId: string, fname: string, filePath: string) => {
+      const mp = buildMultipartBody([
+        { name: 'file', filename: fname, contentType: 'video/mp4', content: fs.readFileSync(filePath) },
+      ]);
+      const upRes = await app.inject({
+        method: 'POST',
+        url: `/api/projects/${projectId}/clips/${clipId}`,
+        headers: { 'content-type': mp.contentType },
+        payload: mp.body,
+      });
+      assert.equal(upRes.statusCode, 200);
+      return upRes.json();
+    };
+
+    const uploadClipBinary = async (clipId: string, fname: string, filePath: string) => {
+      const upRes = await app.inject({
+        method: 'POST',
+        url: `/api/projects/${projectId}/clips/${clipId}`,
+        headers: {
+          'content-type': 'application/octet-stream',
+          'x-cutclip-filename': fname,
+        },
+        payload: fs.readFileSync(filePath),
+      });
+      assert.equal(upRes.statusCode, 200);
+      return upRes.json();
+    };
+
+    const [r1, r2] = await Promise.all([
+      uploadClipMultipart('clip_001', 'clip_one.mp4', clip1Path),
+      uploadClipBinary('clip_002', 'clip_two.mp4', clip2Path),
+    ]);
+    assert.ok(r1.clip.duration_sec > 8.5);
+    assert.ok(r2.clip.duration_sec > 8.5);
+
+    const fetched = (await app.inject({ method: 'GET', url: `/api/projects/${projectId}` })).json();
+    assert.equal(fetched.project.status, 'ready_for_review');
+    assert.ok(fetched.blueprint.analysis_metadata.edited_duration_sec > 17.0);
+
+    const renderRes = await app.inject({
+      method: 'POST',
+      url: `/api/projects/${projectId}/render?sync=true`,
+      payload: {
+        platforms: ['youtube_shorts'],
+        resolution_tier: '720p',
+        fps: 30,
+        codec: 'h264',
+        bitrate_tier: 'standard',
+      },
+    });
+    assert.equal(renderRes.statusCode, 200);
+    assert.equal(renderRes.json().jobs[0].status, 'completed');
+  } finally {
+    await app.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

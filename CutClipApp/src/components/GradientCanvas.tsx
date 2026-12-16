@@ -4,7 +4,11 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { resolveTheme } from '../theme/tokens';
 import type { AppThemeId } from '../types/cutclip';
 
-export function GradientCanvas({ themeId = 'obsidian_cyan' }: { themeId?: AppThemeId }): React.JSX.Element {
+export const GradientCanvas = React.memo(function GradientCanvas({
+  themeId = 'obsidian_cyan',
+}: {
+  themeId?: AppThemeId;
+}): React.JSX.Element {
   const pal = resolveTheme(themeId);
 
   return (
@@ -21,4 +25,4 @@ export function GradientCanvas({ themeId = 'obsidian_cyan' }: { themeId?: AppThe
       </Svg>
     </View>
   );
-}
+});
