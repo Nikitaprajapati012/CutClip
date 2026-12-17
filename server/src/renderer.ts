@@ -1,7 +1,19 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const BUNDLED_LUTS_DIR = path.resolve(__dirname, '..', 'assets', 'luts');
+
+function resolveBundledCubeLutPath(lutName: string | null | undefined): string | null {
+  const safeName = path.basename((lutName || '').trim());
+  if (!safeName.endsWith('.cube')) return null;
+  const candidate = path.join(BUNDLED_LUTS_DIR, safeName);
+  return fs.existsSync(candidate) ? candidate : null;
+}
 import { ensureMusicPreviewWav, ensureSfxPreviewWav } from './audioSynth.js';
 import { canvasDimensions } from './director.js';
 import { probeVideo, resolveFfmpegBinaries, runCmd } from './mediaPipeline.js';
@@ -571,7 +583,44 @@ export async function renderBlueprintToMp4(
       }
 
       const lut = seg.clip_filter || blueprint.profile.color_lut;
-      if (
+      const bundledCubePath = resolveBundledCubeLutPath(lut);
+      let autoClarity = false;
+      if (bundledCubePath) {
+        const escLut = bundledCubePath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
+        vSteps.push(`lut3d=file='${escLut}':interp=trilinear`);
+        if (lut === 'crystal_clear.cube' || lut === 'clean_studio.cube' || lut === 'vivo_clarity.cube') {
+          autoClarity = true;
+        }
+      } else if (lut === 'crystal_clear.cube') {
+        bri = Math.min(0.4, bri + 0.04);
+        con = Math.max(con, 1.1);
+        sat = Math.max(sat, 1.1);
+        autoClarity = true;
+      } else if (lut === 'bright_fresh.cube') {
+        bri = Math.min(0.4, bri + 0.07);
+        con = Math.max(con, 1.06);
+        sat = Math.max(sat, 1.12);
+      } else if (lut === 'clean_studio.cube') {
+        bri = Math.min(0.4, bri + 0.03);
+        con = Math.max(con, 1.08);
+        sat = Math.max(sat, 1.05);
+        autoClarity = true;
+      } else if (lut === 'warm_sunlight.cube') {
+        bri = Math.min(0.4, bri + 0.04);
+        con = Math.max(con, 1.06);
+        sat = Math.max(sat, 1.14);
+        warm = Math.max(warm, 0.24);
+      } else if (lut === 'vivo_clarity.cube') {
+        bri = Math.min(0.4, bri + 0.03);
+        con = Math.max(con, 1.12);
+        sat = Math.max(sat, 1.24);
+        autoClarity = true;
+      } else if (lut === 'natural_glow.cube') {
+        bri = Math.min(0.4, bri + 0.05);
+        con = Math.max(con, 1.04);
+        sat = Math.max(sat, 1.08);
+        warm = Math.max(warm, 0.14);
+      } else if (
         lut === 'noir_bw.cube' ||
         lut === 'leica_mono.cube' ||
         lut === 'silver_halide.cube' ||
@@ -690,10 +739,19 @@ export async function renderBlueprintToMp4(
         vSteps.push(`colorbalance=rs=${(0.28 * fi).toFixed(2)}:gs=${(-0.08 * fi).toFixed(2)}:bs=${(-0.22 * fi).toFixed(2)},eq=contrast=1.22:saturation=1.45`);
       } else if (vfxMode === 'vignette_noir') {
         vSteps.push(`eq=saturation=${(1.0 - 0.65 * fi).toFixed(2)}:contrast=1.18,vignette=angle=${(0.72 * fi).toFixed(3)}`);
+      } else if (vfxMode === 'halo_bloom') {
+        vSteps.push(`eq=brightness=${(0.06 * fi).toFixed(2)}:contrast=1.04:saturation=${(1.0 + 0.1 * fi).toFixed(2)}`);
+      } else if (vfxMode === 'crimson_leak') {
+        vSteps.push(`colorbalance=rs=${(0.24 * fi).toFixed(2)}:bs=${(-0.08 * fi).toFixed(2)},eq=brightness=${(0.03 * fi).toFixed(2)}`);
+      } else if (vfxMode === 'rgb_split') {
+        const shift = Math.max(2, Math.trunc(5 * fi));
+        vSteps.push(`rgbashift=rh=${shift}:bh=-${shift}`);
+      } else if (vfxMode === 'motion_echo') {
+        vSteps.push("tmix=frames=3:weights='1 2 1'");
       }
 
-      if (blueprint.profile.ai_sharpen) {
-        vSteps.push('cas=strength=0.25');
+      if (blueprint.profile.ai_sharpen || autoClarity) {
+        vSteps.push(autoClarity ? 'cas=strength=0.35' : 'cas=strength=0.25');
       }
       if (segOpacity < 0.99) {
         vSteps.push(
@@ -703,14 +761,48 @@ export async function renderBlueprintToMp4(
 
       const segFadeIn = Number(seg.fade_in_sec ?? 0.0) || 0.0;
       const segFadeOut = Number(seg.fade_out_sec ?? 0.0) || 0.0;
-      if ((seg.animation_in === 'fade_in' || segFadeIn > 0.05) && segOutDur >= 0.4) {
+      const trIn = seg.transition_in || 'hard_cut';
+      const animIn = seg.animation_in || 'none';
+      const animDur = Math.min(0.55, Math.max(0.25, segOutDur * 0.42));
+
+      if (animIn !== 'none' && segOutDur >= 0.4) {
+        if (
+          animIn === 'zoom_pop' ||
+          animIn === 'whip_zoom' ||
+          animIn === 'blur_zoom_in' ||
+          animIn === 'spin_zoom' ||
+          animIn === 'bounce' ||
+          animIn === 'rubber_snap' ||
+          animIn === 'halo_zoom' ||
+          animIn === 'ken_burns' ||
+          animIn === 'dolly_push'
+        ) {
+          vSteps.push(
+            `scale=w='iw*(1+0.16*max(0,1-t/${animDur.toFixed(2)}))':h='ih*(1+0.16*max(0,1-t/${animDur.toFixed(2)}))':eval=frame`,
+            `crop=${targetW}:${targetH}:(iw-ow)/2:(ih-oh)/2`,
+          );
+        } else if (animIn === 'flash_in') {
+          vSteps.push(`fade=t=in:st=0:d=${Math.min(0.35, animDur).toFixed(2)}:color=white`);
+        } else if (animIn === 'glitch_in' || animIn === 'rgb_jitter' || animIn === 'glitch_snap') {
+          vSteps.push(`rgbashift=rh=6:bh=-6:enable='lt(t,${animDur.toFixed(2)})'`);
+        } else if (animIn !== 'fade_in' && !animIn.includes('out') && !animIn.includes('exit')) {
+          vSteps.push(`fade=t=in:st=0:d=${Math.min(0.32, animDur).toFixed(2)}`);
+        }
+      }
+
+      if ((animIn === 'fade_in' || segFadeIn > 0.05) && segOutDur >= 0.4) {
         const dIn = Math.min(Math.max(segFadeIn, 0.35), segOutDur * 0.45);
         vSteps.push(`fade=t=in:st=0:d=${dIn.toFixed(2)}`);
+      } else if (idx > 0 && segOutDur >= 0.6 && (trIn === 'crossfade_100ms' || trIn === 'luma_fade' || trIn === 'flash_beat')) {
+        const col = trIn === 'flash_beat' ? 'white' : 'black';
+        vSteps.push(`fade=t=in:st=0:d=0.22:color=${col}`);
       }
-      if (segFadeOut > 0.05 && segOutDur >= 0.4) {
-        const dOut = Math.min(segFadeOut, segOutDur * 0.45);
+      if ((segFadeOut > 0.05 || animIn === 'fade_out' || animIn === 'flash_cut_out') && segOutDur >= 0.4) {
+        const dOut = Math.min(Math.max(segFadeOut, 0.38), segOutDur * 0.45);
         const stOut = Math.max(0.0, segOutDur - dOut);
-        vSteps.push(`fade=t=out:st=${stOut.toFixed(2)}:d=${dOut.toFixed(2)}`);
+        vSteps.push(
+          `fade=t=out:st=${stOut.toFixed(2)}:d=${dOut.toFixed(2)}${animIn === 'flash_cut_out' ? ':color=white' : ''}`,
+        );
       }
 
       const maskShape = seg.mask_shape || 'none';

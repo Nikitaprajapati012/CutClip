@@ -84,6 +84,30 @@ interface Props {
   onError: (msg: string) => void;
 }
 
+function resolveProjectDurationSec(proj: CutClipProject): number {
+  const explicitTotal = Number(proj.total_duration_sec);
+  if (Number.isFinite(explicitTotal) && explicitTotal > 0) {
+    return explicitTotal;
+  }
+  const clips = Array.isArray(proj.raw_clips) ? proj.raw_clips : [];
+  const rawTotal = clips.reduce((sum, item) => {
+    const dur = Number(item?.duration_sec);
+    return sum + (Number.isFinite(dur) && dur > 0 ? dur : 0);
+  }, 0);
+  return rawTotal;
+}
+
+function formatProjectDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return 'Draft';
+  if (seconds < 60) {
+    return `${seconds.toFixed(1)}s`;
+  }
+  const whole = Math.round(seconds);
+  const mins = Math.floor(whole / 60);
+  const secs = whole % 60;
+  return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+}
+
 export const CreateHubView = React.memo(function CreateHubView({
   theme,
   appMode = 'pro',
@@ -795,7 +819,8 @@ export const CreateHubView = React.memo(function CreateHubView({
               const niche =
                 NICHE_CARDS.find(n => n.id === proj.category) ?? NICHE_CARDS[0];
               const clip = proj.raw_clips?.[0];
-              const durText = clip ? `${clip.duration_sec.toFixed(1)}s` : 'Draft';
+              const totalDurSec = resolveProjectDurationSec(proj);
+              const durText = formatProjectDuration(totalDurSec);
               const thumbUri =
                 apiBase && clip?.clip_id
                   ? getClipFrameUrl(apiBase, proj.project_id, clip.clip_id, 0.8)

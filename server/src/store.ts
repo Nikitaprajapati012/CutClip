@@ -71,13 +71,67 @@ export class ProjectStore {
     return validated;
   }
 
-  getProject(projectId: string): CutClipProject | null {
+  getProject(projectId: string, includeDuration = false): CutClipProject | null {
     const safeId = path.basename(projectId);
     if (!safeId || safeId !== projectId) return null;
     const p = path.join(this.projectsDir, safeId, 'project.json');
     if (!fs.existsSync(p)) return null;
     const raw = JSON.parse(fs.readFileSync(p, 'utf-8')) as unknown;
-    return CutClipProjectSchema.parse(raw);
+    const project = CutClipProjectSchema.parse(raw);
+    return includeDuration ? this.withComputedDuration(project) : project;
+  }
+
+  computeProjectTotalDurationSec(
+    project: CutClipProject,
+    blueprint?: CompositionBlueprint | null,
+  ): number {
+    const bp = blueprint !== undefined ? blueprint : this.safeGetActiveBlueprint(project.project_id);
+    if (bp?.timeline_segments?.length) {
+      let segTotal = 0;
+      for (const seg of bp.timeline_segments) {
+        if (seg.excluded_by_user) continue;
+        const rawSpan = Number(seg.source_end_sec) - Number(seg.source_start_sec);
+        const speed = Math.max(0.25, Number(seg.speed) || 1);
+        if (Number.isFinite(rawSpan) && rawSpan > 0) {
+          segTotal += rawSpan / speed;
+        } else {
+          const tlSpan = Number(seg.timeline_end_sec) - Number(seg.timeline_start_sec);
+          if (Number.isFinite(tlSpan) && tlSpan > 0) {
+            segTotal += tlSpan;
+          }
+        }
+      }
+      if (segTotal > 0) {
+        return Math.round(segTotal * 100) / 100;
+      }
+      const metaEdited = Number(bp.analysis_metadata?.edited_duration_sec ?? 0);
+      if (Number.isFinite(metaEdited) && metaEdited > 0) {
+        return Math.round(metaEdited * 100) / 100;
+      }
+    }
+    const rawTotal = (project.raw_clips ?? []).reduce((sum, clip) => {
+      const dur = Number(clip.duration_sec);
+      return sum + (Number.isFinite(dur) && dur > 0 ? dur : 0);
+    }, 0);
+    return Math.round(rawTotal * 100) / 100;
+  }
+
+  withComputedDuration(
+    project: CutClipProject,
+    blueprint?: CompositionBlueprint | null,
+  ): CutClipProject {
+    return {
+      ...project,
+      total_duration_sec: this.computeProjectTotalDurationSec(project, blueprint),
+    };
+  }
+
+  private safeGetActiveBlueprint(projectId: string): CompositionBlueprint | null {
+    try {
+      return this.getActiveBlueprint(projectId);
+    } catch {
+      return null;
+    }
   }
 
   listProjects(): CutClipProject[] {
@@ -90,7 +144,8 @@ export class ProjectStore {
       if (!fs.existsSync(pj)) continue;
       try {
         const raw = JSON.parse(fs.readFileSync(pj, 'utf-8')) as unknown;
-        items.push(CutClipProjectSchema.parse(raw));
+        const parsed = CutClipProjectSchema.parse(raw);
+        items.push(this.withComputedDuration(parsed));
       } catch {
         // Skip malformed project entry
       }

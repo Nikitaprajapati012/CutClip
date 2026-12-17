@@ -119,25 +119,31 @@ class CutFitAudioModule(private val reactCtx: ReactApplicationContext) :
 
       try {
         val srcUri = data.data!!
-        val displayName = resolveDisplayName(srcUri)
-        val ext = displayName.substringAfterLast('.', "").lowercase().let {
-          if (it in setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "3gp")) it else "m4a"
-        }
-        val destDir = File(reactCtx.cacheDir, "cutfit_audio").apply { mkdirs() }
-        val destFile = File(destDir, "import_${System.currentTimeMillis()}.$ext")
-        reactCtx.contentResolver.openInputStream(srcUri)?.use { input ->
-          FileOutputStream(destFile).use { output ->
-            input.copyTo(output)
-          }
-        } ?: throw IllegalStateException("Unable to read selected audio file")
+        pickerExecutor.submit {
+          try {
+            val displayName = resolveDisplayName(srcUri)
+            val ext = displayName.substringAfterLast('.', "").lowercase().let {
+              if (it in setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "3gp")) it else "m4a"
+            }
+            val destDir = File(reactCtx.cacheDir, "cutfit_audio").apply { mkdirs() }
+            val destFile = File(destDir, "import_${System.currentTimeMillis()}.$ext")
+            reactCtx.contentResolver.openInputStream(srcUri)?.use { input ->
+              FileOutputStream(destFile).use { output ->
+                input.copyTo(output)
+              }
+            } ?: throw IllegalStateException("Unable to read selected audio file")
 
-        val durSec = probeAudioDurationSec(destFile)
-        val map = Arguments.createMap().apply {
-          putString("uri", "file://${destFile.absolutePath}")
-          putString("name", displayName)
-          putDouble("durationSec", durSec)
+            val durSec = probeAudioDurationSec(destFile)
+            val map = Arguments.createMap().apply {
+              putString("uri", "file://${destFile.absolutePath}")
+              putString("name", displayName)
+              putDouble("durationSec", durSec)
+            }
+            promise.resolve(map)
+          } catch (e: Exception) {
+            promise.reject("PICK_ERROR", e.message ?: "Failed to import local audio", e)
+          }
         }
-        promise.resolve(map)
       } catch (e: Exception) {
         promise.reject("PICK_ERROR", e.message ?: "Failed to import local audio", e)
       }
@@ -172,14 +178,17 @@ class CutFitAudioModule(private val reactCtx: ReactApplicationContext) :
 
   private fun resolveDisplayName(uri: Uri, fallback: String = "local_audio.m4a"): String {
     var name = fallback
-    reactCtx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-      if (c.moveToFirst()) {
-        val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-        if (idx >= 0) {
-          val fetched = c.getString(idx)
-          if (!fetched.isNullOrBlank()) name = fetched
+    try {
+      reactCtx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst()) {
+          val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+          if (idx >= 0) {
+            val fetched = c.getString(idx)
+            if (!fetched.isNullOrBlank()) name = fetched
+          }
         }
       }
+    } catch (_: Exception) {
     }
     return name
   }
@@ -214,6 +223,24 @@ class CutFitAudioModule(private val reactCtx: ReactApplicationContext) :
       }
     } catch (_: Exception) {
       name = resolveDisplayName(uri, fallback)
+    }
+    if (durSec <= 0.0) {
+      val retriever = MediaMetadataRetriever()
+      try {
+        retriever.setDataSource(reactCtx, uri)
+        val msStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+        val ms = msStr?.toLongOrNull() ?: 0L
+        if (ms > 0L) durSec = ms / 1000.0
+        if (width <= 0) {
+          width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+        }
+      } catch (_: Exception) {
+      } finally {
+        try {
+          retriever.release()
+        } catch (_: Exception) {
+        }
+      }
     }
     return Triple(name, durSec, width)
   }
@@ -413,6 +440,7 @@ class CutFitAudioModule(private val reactCtx: ReactApplicationContext) :
 
   private fun emitPreviewEnded(uri: String, error: Boolean) {
     try {
+      if (!reactCtx.hasActiveReactInstance()) return
       val map = Arguments.createMap().apply {
         putString("uri", uri)
         putBoolean("error", error)

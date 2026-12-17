@@ -74,6 +74,7 @@ import { GradientCanvas } from './GradientCanvas';
 import { PlanUpgradeModal } from './PlanUpgradeModal';
 import { PlatformBifurcationCard } from './PlatformBifurcationCard';
 import { applyReadyTemplateToBlueprint } from './ReadyTemplatesView';
+import { StudioErrorBoundary } from './SafeGuards';
 import { SettingsScreen } from './SettingsScreen';
 import { StudioIcon } from './StudioIcon';
 import { TimelineEditorView } from './TimelineEditorView';
@@ -159,6 +160,10 @@ export function ProjectStudioScreen({
   const isMountedRef = useRef(true);
   const blueprintSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const blueprintSaveSeqRef = useRef(0);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openReqSeqRef = useRef(0);
+  const activeProjectIdRef = useRef<string | null>(null);
+  activeProjectIdRef.current = project?.project_id ?? null;
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -166,6 +171,10 @@ export function ProjectStudioScreen({
       if (blueprintSaveTimerRef.current) {
         clearTimeout(blueprintSaveTimerRef.current);
         blueprintSaveTimerRef.current = null;
+      }
+      if (pollTimerRef.current) {
+        clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
       }
     };
   }, []);
@@ -321,11 +330,13 @@ export function ProjectStudioScreen({
   }
 
   async function handleOpenProject(projectId: string) {
+    const reqId = ++openReqSeqRef.current;
     setBusy(true);
     setErrorMsg('');
     setStatusMsg('');
     try {
       const data = await getProject(apiBase, projectId);
+      if (!isMountedRef.current || openReqSeqRef.current !== reqId) return;
       setProject(data.project);
       setBlueprint(data.blueprint);
       setLocalClipUris({});
@@ -339,11 +350,14 @@ export function ProjectStudioScreen({
       setStatusMsg(`Resumed "${data.project.title}" — ready to edit.`);
       goToTab('editor');
     } catch (err) {
+      if (!isMountedRef.current || openReqSeqRef.current !== reqId) return;
       setErrorMsg(
         err instanceof Error ? err.message : 'Could not open saved project.',
       );
     } finally {
-      setBusy(false);
+      if (isMountedRef.current && openReqSeqRef.current === reqId) {
+        setBusy(false);
+      }
     }
   }
 
@@ -383,7 +397,10 @@ export function ProjectStudioScreen({
   const goToTab = useCallback((tab: ScreenTab) => {
     setScreenTab(tab);
     scrollRef.current?.scrollTo({ y: 0, animated: false });
-  }, []);
+    if (tab === 'create') {
+      void refreshRecentProjects();
+    }
+  }, [refreshRecentProjects]);
 
   function deriveQualityPreset(): QualityPreset {
     if (resolution === '4k') return fps === 60 ? '4k_60fps' : '4k_30fps';
@@ -548,6 +565,7 @@ export function ProjectStudioScreen({
         },
         onClipUploaded: (cid, res) => {
           if (!isMountedRef.current) return;
+          if (activeProjectIdRef.current !== baseData.project.project_id) return;
           setUploadedClipIds(prev => ({ ...prev, [cid]: true }));
           if (res.blueprint) {
             setBlueprint(prev => {
@@ -863,6 +881,16 @@ export function ProjectStudioScreen({
       void updateBlueprint(targetApiBase, targetProjectId, updated)
         .then(res => {
           if (blueprintSaveSeqRef.current === seq && isMountedRef.current) {
+            const nextEditedDur = res.blueprint.analysis_metadata?.edited_duration_sec;
+            if (typeof nextEditedDur === 'number' && nextEditedDur > 0) {
+              setRecentProjects(curr =>
+                curr.map(p =>
+                  p.project_id === targetProjectId
+                    ? { ...p, total_duration_sec: nextEditedDur }
+                    : p,
+                ),
+              );
+            }
             setBlueprint(prev =>
               prev && prev.blueprint_id === res.blueprint.blueprint_id
                 ? {
@@ -904,8 +932,10 @@ export function ProjectStudioScreen({
   }
 
   async function pollRenderJobs(projectId: string) {
+    if (!isMountedRef.current || activeProjectIdRef.current !== projectId) return;
     try {
       const res = await listJobs(apiBase, projectId);
+      if (!isMountedRef.current || activeProjectIdRef.current !== projectId) return;
       setJobs(res.jobs);
       const stillRunning = res.jobs.some(
         j => j.status === 'queued' || j.status === 'rendering',
@@ -921,13 +951,15 @@ export function ProjectStudioScreen({
           }
         }
       }
+      if (!isMountedRef.current) return;
       if (stillRunning) {
-        setTimeout(() => void pollRenderJobs(projectId), 1500);
+        if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = setTimeout(() => void pollRenderJobs(projectId), 1500);
       } else {
         setRendering(false);
       }
     } catch {
-      setRendering(false);
+      if (isMountedRef.current) setRendering(false);
     }
   }
 
@@ -1174,24 +1206,29 @@ export function ProjectStudioScreen({
                 </Text>
               </Pressable>
             ) : null}
-            <TimelineEditorView
-              theme={theme}
-              appMode={appMode}
-              planId={planId}
-              onRequestUpgrade={openUpgradeFor}
-              apiBase={apiBase}
-              projectId={project?.project_id ?? blueprint.project_id}
-              firstClipId={project?.raw_clips?.[0]?.clip_id ?? blueprint.timeline_segments[0]?.clip_id ?? ''}
-              blueprint={blueprint}
-              proxyVideoUrl={proxyUrl}
-              localClipUris={localClipUris}
-              uploadedClipIds={uploadedClipIds}
-              initialShowSafeZone={defaultSafeGuides}
-              isScreenActive={effectiveTab === 'editor'}
-              onUpdateBlueprint={handleBlueprintChange}
-              onReplaceClip={handleReplaceClip}
-              onNextSocial={handleNextSocial}
-            />
+            <StudioErrorBoundary
+              title="Editor paused to prevent a crash"
+              onReset={() => goToTab('create')}
+            >
+              <TimelineEditorView
+                theme={theme}
+                appMode={appMode}
+                planId={planId}
+                onRequestUpgrade={openUpgradeFor}
+                apiBase={apiBase}
+                projectId={project?.project_id ?? blueprint.project_id}
+                firstClipId={project?.raw_clips?.[0]?.clip_id ?? blueprint.timeline_segments[0]?.clip_id ?? ''}
+                blueprint={blueprint}
+                proxyVideoUrl={proxyUrl}
+                localClipUris={localClipUris}
+                uploadedClipIds={uploadedClipIds}
+                initialShowSafeZone={defaultSafeGuides}
+                isScreenActive={effectiveTab === 'editor'}
+                onUpdateBlueprint={handleBlueprintChange}
+                onReplaceClip={handleReplaceClip}
+                onNextSocial={handleNextSocial}
+              />
+            </StudioErrorBoundary>
           </View>
         ) : null}
         {effectiveTab !== 'editor' || !blueprint ? (

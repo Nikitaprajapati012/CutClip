@@ -353,6 +353,7 @@ export interface CutClipProject {
   quality_preset: QualityPreset;
   target_platforms: TargetPlatform[];
   raw_clips: RawClipAsset[];
+  total_duration_sec?: number;
   created_at?: string;
   updated_at?: string;
 }

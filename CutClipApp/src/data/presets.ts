@@ -130,15 +130,18 @@ export const PROMPT_STARTERS: Array<{ label: string; prompt: string; category: C
   },
 ];
 
-export const CAPTION_STYLES: Array<{ id: string; label: string; desc: string }> = [
-  { id: 'hormozi_punch', label: 'Punch Bold', desc: 'Bold + Highlight' },
-  { id: 'aesthetic_minimal', label: 'Minimal', desc: 'Clean Sans' },
-  { id: 'high_contrast_fb', label: 'Boxed FB', desc: 'Silent-First' },
-  { id: 'corporate_clean', label: 'Studio', desc: 'Crisp Sub' },
-  { id: 'neon_glow', label: 'Neon Pop', desc: 'Cyber Glow' },
+export const CAPTION_STYLES: Array<{ id: string; label: string; desc: string; accent: string }> = [
+  { id: 'hormozi_punch', label: 'Punch Bold', desc: 'Bold + Highlight', accent: '#facc15' },
+  { id: 'aesthetic_minimal', label: 'Minimal', desc: 'Clean Sans', accent: '#f8fafc' },
+  { id: 'high_contrast_fb', label: 'Boxed FB', desc: 'Silent-First', accent: '#fde047' },
+  { id: 'corporate_clean', label: 'Studio', desc: 'Crisp Sub', accent: '#38bdf8' },
+  { id: 'neon_glow', label: 'Neon Pop', desc: 'Cyber Glow', accent: '#22d3ee' },
+  { id: 'karaoke_pill', label: 'Karaoke Fill', desc: 'Word Pill', accent: '#34d399' },
+  { id: 'cream_serif', label: 'Editorial', desc: 'Soft Serif', accent: '#fde68a' },
+  { id: 'cinema_sub', label: 'Cinema', desc: 'Wide Letter', accent: '#e2e8f0' },
 ];
 
-export type FilterCategory = 'Cinema' | 'Portrait' | 'Vibrant' | 'Moody' | 'Retro' | 'B&W';
+export type FilterCategory = 'Enhance' | 'Cinema' | 'Portrait' | 'Vibrant' | 'Moody' | 'Retro' | 'B&W';
 
 export const COLOR_FILTERS: Array<{
   id: string;
@@ -148,6 +151,14 @@ export const COLOR_FILTERS: Array<{
   swatch: string;
   tint: string;
 }> = [
+  // Crystal-Clear, Bright & Clean Enhancement Filters (First by default!)
+  { id: 'crystal_clear.cube', label: 'Crystal HD', desc: '+Clarity Crisp', cat: 'Enhance', swatch: '#38bdf8', tint: 'rgba(224, 242, 254, 0.14)' },
+  { id: 'bright_fresh.cube', label: 'Bright Fresh', desc: '+Bright Lift', cat: 'Enhance', swatch: '#fde047', tint: 'rgba(255, 255, 240, 0.16)' },
+  { id: 'clean_studio.cube', label: 'Clean Daylight', desc: 'Pure Balanced', cat: 'Enhance', swatch: '#f8fafc', tint: 'rgba(255, 255, 255, 0.12)' },
+  { id: 'warm_sunlight.cube', label: 'Warm Honey', desc: 'Rich Warmth', cat: 'Enhance', swatch: '#fb923c', tint: 'rgba(251, 191, 36, 0.16)' },
+  { id: 'vivo_clarity.cube', label: 'True Pop HD', desc: 'Punch + Sharp', cat: 'Enhance', swatch: '#34d399', tint: 'rgba(167, 243, 208, 0.12)' },
+  { id: 'natural_glow.cube', label: 'Luminous Skin', desc: 'Bright Beauty', cat: 'Enhance', swatch: '#fda4af', tint: 'rgba(255, 228, 230, 0.15)' },
+
   // Cinema (6)
   { id: 'cutclip_crystal_rec709.cube', label: 'Original Rec709', desc: 'True Neutral', cat: 'Cinema', swatch: '#64748b', tint: 'transparent' },
   { id: 'teal_orange_travel.cube', label: 'Teal & Orange', desc: 'Blockbuster', cat: 'Cinema', swatch: '#14b8a6', tint: 'rgba(20, 184, 166, 0.16)' },
@@ -214,38 +225,45 @@ export const ANIMATION_PRESETS: Array<{
   { id: 'reveal_left', label: 'Reveal Left', badge: '◧', cat: 'In' },
   { id: 'curtain_wipe', label: 'Curtain Open', badge: '◫', cat: 'In' },
   { id: 'elastic_drop', label: 'Elastic Drop', badge: '⇣', cat: 'In' },
+  { id: 'whip_zoom', label: 'Whip Zoom', badge: '⚡', cat: 'In' },
+  { id: 'blur_zoom_in', label: 'Lens Focus', badge: '◎', cat: 'In' },
 
-  // Out Animations (5)
+  // Out Animations (6)
   { id: 'fade_out', label: 'Fade Out', badge: '◑', cat: 'Out' },
   { id: 'shrink_out', label: 'Shrink Exit', badge: '⊖', cat: 'Out' },
   { id: 'drop_exit', label: 'Drop Exit', badge: '⤵', cat: 'Out' },
   { id: 'slide_away', label: 'Slide Away', badge: '⇢', cat: 'Out' },
   { id: 'zoom_out_exit', label: 'Zoom Out', badge: '⊙', cat: 'Out' },
+  { id: 'flash_cut_out', label: 'Flash Exit', badge: '✶', cat: 'Out' },
 
-  // Combo & Motion Loops (6)
+  // Combo & Motion Loops (8)
   { id: 'spin_pop', label: 'Spin Pop', badge: '↻', cat: 'Combo' },
   { id: 'bounce', label: 'Bounce In', badge: '◉', cat: 'Combo' },
   { id: 'pendulum', label: 'Pendulum', badge: '⌖', cat: 'Combo' },
   { id: 'rubber_snap', label: 'Rubber Snap', badge: '⧖', cat: 'Combo' },
   { id: 'flip_3d', label: '3D Flip', badge: '◈', cat: 'Combo' },
   { id: 'swing_drop', label: 'Swing Drop', badge: '↺', cat: 'Combo' },
+  { id: 'spin_zoom', label: 'Spin Zoom', badge: '🌀', cat: 'Combo' },
+  { id: 'turn_3d', label: '3D Card Turn', badge: '▭', cat: 'Combo' },
 
-  // Camera & Cinema Moves (7)
+  // Camera & Cinema Moves (8)
   { id: 'ken_burns', label: 'Ken Burns', badge: '⬚', cat: 'Camera' },
   { id: 'dolly_push', label: 'Dolly Push', badge: '◎', cat: 'Camera' },
+  { id: 'dolly_pull', label: 'Dolly Pull', badge: '⊙', cat: 'Camera' },
   { id: 'halo_zoom', label: 'Halo Pull', badge: '✧', cat: 'Camera' },
   { id: 'slide_left', label: 'Whip Left', badge: '←', cat: 'Camera' },
   { id: 'slide_right', label: 'Whip Right', badge: '→', cat: 'Camera' },
   { id: 'horizon_tilt', label: 'Horizon Tilt', badge: '∠', cat: 'Camera' },
   { id: 'barrel_roll', label: 'Barrel Spin', badge: '⟳', cat: 'Camera' },
 
-  // Creative FX (6)
+  // Creative FX (7)
   { id: 'glitch_in', label: 'Glitch Hit', badge: '⚡', cat: 'FX' },
   { id: 'flash_in', label: 'Strobe Flash', badge: '✶', cat: 'FX' },
   { id: 'shake_hit', label: 'Impact Shake', badge: '≋', cat: 'FX' },
   { id: 'pulse_beat', label: 'Beat Pulse', badge: '♫', cat: 'FX' },
   { id: 'heartbeat', label: 'Heartbeat', badge: '♥', cat: 'FX' },
   { id: 'rgb_jitter', label: 'Vibe Jitter', badge: '≈', cat: 'FX' },
+  { id: 'glitch_snap', label: 'Glitch Snap', badge: '❖', cat: 'FX' },
 ];
 
 export const TRANSITION_OPTIONS: Array<{ id: string; label: string }> = [
@@ -478,6 +496,10 @@ export const VIDEO_FX_OPTIONS: Array<{
   { id: 'crt_scan', label: 'CRT TV', tint: 'rgba(16, 185, 129, 0.14)', badge: '📺', desc: 'Raster Grid', category: 'Frame', accent: '#34d399' },
   { id: 'blur_halo', label: 'Focus Halo', tint: 'rgba(15, 23, 42, 0.22)', badge: '◎', desc: 'Soft Vignette', category: 'Frame', accent: '#818cf8' },
   { id: 'vignette_noir', label: 'Noir Frame', tint: 'rgba(2, 6, 23, 0.28)', badge: '🖤', desc: 'Dark Edge', category: 'Frame', accent: '#94a3b8' },
+  { id: 'halo_bloom', label: 'Halo Bloom', tint: 'rgba(255, 251, 235, 0.20)', badge: '✨', desc: 'Crystal Glow', category: 'Light', accent: '#fde047' },
+  { id: 'crimson_leak', label: 'Ruby Leak', tint: 'rgba(244, 63, 94, 0.18)', badge: '🌹', desc: 'Edge Flare', category: 'Light', accent: '#fb7185' },
+  { id: 'rgb_split', label: 'RGB Drift', tint: 'rgba(56, 189, 248, 0.15)', badge: '🔮', desc: 'Prism Wave', category: 'Motion', accent: '#38bdf8' },
+  { id: 'motion_echo', label: 'Motion Echo', tint: 'rgba(167, 139, 250, 0.16)', badge: '〰', desc: 'Silk Trail', category: 'Motion', accent: '#a78bfa' },
 ];
 
 export type SfxCategory = 'All' | 'Transitions' | 'Pop & UI' | 'Impacts';
@@ -800,6 +822,18 @@ export const STICKER_PACK: StudioStickerPreset[] = [
   { id: 'focus_frame', emoji: '⌖', label: 'FOCUS BOX', badgeText: '[ + FOCUS ]', category: 'Shapes', subStyle: 'studio', variant: 'neon', bgHex: '#020617', accentHex: '#22d3ee', keywords: ['focus', 'frame', 'target', 'zoom'] },
   { id: 'finale_tag', emoji: '✦', label: 'FINALE', badgeText: '✦ THE FINALE', category: 'Shapes', subStyle: 'editorial', variant: 'cta', bgHex: '#1e1b4b', accentHex: '#c7d2fe', keywords: ['finale', 'end', 'outro', 'credits'] },
   { id: 'goal_100k', emoji: '🏆', label: 'MILESTONE', badgeText: '🏆 MILESTONE', category: 'Shapes', subStyle: 'comic', variant: 'comic', bgHex: '#f59e0b', accentHex: '#020617', keywords: ['goal', 'trophy', 'win', '100k'] },
+
+  // Latest 2027 Reels, Glassmorphism, Y2K Chrome & Timecode Drops (10)
+  { id: 'ig_add_yours', emoji: '✨', label: 'ADD YOURS', badgeText: '✨ ADD YOURS', subText: '2027 REELS CHAIN', category: 'IG Stories', subStyle: 'ig_poll', variant: 'badge', bgHex: '#312e81', accentHex: '#f472b6', keywords: ['add yours', 'chain', 'reels', 'remix', 'collab'] },
+  { id: 'ig_countdown_drop', emoji: '⏳', label: 'COUNTDOWN', badgeText: 'DROP IN 00:12:45', subText: 'SET REMINDER 🔔', category: 'IG Stories', subStyle: 'ig_poll', variant: 'neon', bgHex: '#0f172a', accentHex: '#22d3ee', keywords: ['countdown', 'drop', 'launch', 'timer', 'live'] },
+  { id: 'ig_spotify_vinyl', emoji: '🎧', label: 'SOUNDTRACK', badgeText: 'AFTER HOURS', subText: 'STEREO · LOSS-LESS', category: 'IG Stories', subStyle: 'ig_music', variant: 'neon', bgHex: '#090d16', accentHex: '#a78bfa', keywords: ['music', 'spotify', 'track', 'song', 'vibe'] },
+  { id: 'y2k_chrome_star', emoji: '🪩', label: 'Y2K CHROME', badgeText: '✦ DIGITAL DREAM ✦', subText: 'Y2K EDITION', category: 'Aesthetic', subStyle: 'glass', variant: 'neon', bgHex: '#18181b', accentHex: '#e2e8f0', keywords: ['y2k', 'chrome', 'silver', 'cyber', 'aesthetic'] },
+  { id: 'receipt_daily', emoji: '🧾', label: 'DAILY RECEIPT', badgeText: 'MATCHA · GRWM · EDIT', subText: 'TOTAL: 100% VIBES', category: 'Aesthetic', subStyle: 'studio', variant: 'badge', bgHex: '#18181b', accentHex: '#fde68a', keywords: ['receipt', 'aesthetic', 'daily', 'vlog', 'paper'] },
+  { id: 'glass_location_tokyo', emoji: '📍', label: 'TOKYO VLOG', badgeText: '📍 SHIBUYA · TOKYO', subText: 'GLASS PIN', category: 'IG Stories', subStyle: 'ig_location', variant: 'badge', bgHex: '#0f172a', accentHex: '#38bdf8', keywords: ['tokyo', 'shibuya', 'japan', 'travel', 'city'] },
+  { id: 'cine_timecode_pro', emoji: '🎞️', label: 'TC 00:24', badgeText: 'TC 00:01:24:08', subText: 'APPLE LOG · S-GAMUT3', category: 'Studio', subStyle: 'studio', variant: 'badge', bgHex: '#020617', accentHex: '#34d399', keywords: ['timecode', 'log', 'cinema', 'camera', 'color'] },
+  { id: 'cta_pinned_comment', emoji: '📌', label: 'PINNED', badgeText: '📌 READ PINNED', subText: 'FULL RECIPE BELOW', category: 'CTA', subStyle: 'glass', variant: 'cta', bgHex: '#090d16', accentHex: '#fbbf24', keywords: ['pinned', 'comment', 'recipe', 'caption', 'below'] },
+  { id: 'comic_real_talk', emoji: '💬', label: 'NO SKIP', badgeText: 'WAIT FOR END!!', subText: '10/10 WATCH', category: 'Comic FX', subStyle: 'comic', variant: 'comic', bgHex: '#ec4899', accentHex: '#ffffff', keywords: ['wait', 'hook', 'comic', 'watch'] },
+  { id: 'chapter_drop_02', emoji: '02', label: 'ACT II', badgeText: 'ACT II // THE GLOW', subText: 'CHAPTER MARKER', category: 'Shapes', subStyle: 'glass', variant: 'neon', bgHex: '#0f172a', accentHex: '#f472b6', keywords: ['chapter', 'act', 'part', 'story'] },
 
   // Curated High-Resolution Creator & Lifestyle Emojis (54 across Faces, Hands, Vibes, Creator, Travel)
   // Faces (12)
@@ -1125,6 +1159,10 @@ export const TEXT_ANIM_OPTIONS: Array<{ id: string; label: string; badge: string
   { id: 'bounce', label: 'Spring', badge: '🎾' },
   { id: 'pulse', label: 'Pulse', badge: '💓' },
   { id: 'glitch_flicker', label: 'Glitch', badge: '⚡' },
+  { id: 'tracking', label: 'Tracking', badge: '↔' },
+  { id: 'wave_float', label: 'Wave Float', badge: '〰' },
+  { id: 'elastic_zoom', label: 'Elastic Snap', badge: '✦' },
+  { id: 'neon_flash', label: 'Neon Flash', badge: '✶' },
 ];
 
 export const RESOLUTION_OPTIONS: Array<{ id: ResolutionTier; label: string; sub: string }> = [

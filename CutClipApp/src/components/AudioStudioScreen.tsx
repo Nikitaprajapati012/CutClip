@@ -28,6 +28,7 @@ import {
   type SongCategory,
 } from '../data/presets';
 import {
+  generateAiSpeechAudio,
   getLibraryAudioUrl,
   getSfxAudioUrl,
   resolveAudioMediaUrl,
@@ -53,7 +54,7 @@ import type {
 import { StudioIcon, type StudioIconName } from './StudioIcon';
 import { StudioProgressSlider } from './StudioProgressSlider';
 
-export type AudioScreenTab = 'mixer' | 'music' | 'effects' | 'record' | 'voice';
+export type AudioScreenTab = 'mixer' | 'music' | 'effects' | 'record' | 'ai_speech' | 'voice';
 type BpmFilter = 'all' | 'chill' | 'groove' | 'hype';
 
 export interface AudioStudioScreenProps {
@@ -62,11 +63,15 @@ export interface AudioStudioScreenProps {
   projectId?: string;
   blueprint: CompositionBlueprint;
   proxyVideoUrl: string;
+  videoSegments?: TimelineSegment[];
   currentTime: number;
   computedTotalDuration: number;
   paused: boolean;
   selectedSegment?: TimelineSegment;
   applyScope: 'clip' | 'all';
+  canUndo?: boolean;
+  onUndo?: () => void;
+  onCloseStudio?: () => void;
   onToggleApplyScope: () => void;
   onTogglePlayPause: () => void;
   onSeekTo: (sec: number) => void;
@@ -159,18 +164,20 @@ function DraggableSfxCuePin({
   const shownAt = dragAt ?? ev.at_sec;
   const leftPct = Math.max(1, Math.min(84, (shownAt / Math.max(0.5, totalDuration)) * 100));
   const isVo = ev.sfx_id === 'voiceover_rec';
+  const isAi = ev.sfx_id === 'ai_speech_tts';
   return (
     <View
       testID={`draggable-sfx-pin-${ev.event_id}`}
       {...pan.panHandlers}
       style={[
         styles.sfxPinChip,
-        isVo && styles.sfxPinVoiceover,
+        (isVo || isAi) && styles.sfxPinVoiceover,
+        isAi && styles.sfxPinAiSpeech,
         { left: `${leftPct}%` },
       ]}
     >
       <Text numberOfLines={1} style={styles.sfxPinText}>
-        {isVo ? '🎙' : '⚡'} {dragAt !== null ? `${shownAt.toFixed(1)}s` : ev.label}
+        {isAi ? '🤖' : isVo ? '🎙' : '⚡'} {dragAt !== null ? `${shownAt.toFixed(1)}s` : ev.label}
       </Text>
     </View>
   );
@@ -187,11 +194,15 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
   projectId = '',
   blueprint,
   proxyVideoUrl,
+  videoSegments = [],
   currentTime,
   computedTotalDuration,
   paused,
   selectedSegment,
   applyScope,
+  canUndo = false,
+  onUndo,
+  onCloseStudio,
   onToggleApplyScope,
   onTogglePlayPause,
   onSeekTo,
@@ -260,6 +271,12 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
     }
   }, [activeBgMusicVol, auditioningSongId]);
 
+  // AI Speech Voiceover Generator state
+  const [aiSpeechText, setAiSpeechText] = useState('Wait till the end for the final glow-up!');
+  const [aiVoiceId, setAiVoiceId] = useState<'nova' | 'atlas' | 'aria' | 'echo' | 'orion'>('nova');
+  const [aiSpeechRate, setAiSpeechRate] = useState<number>(1.0);
+  const [generatingAiSpeech, setGeneratingAiSpeech] = useState(false);
+
   // Voiceover recording session & local imported tracks state
   const [isRecordingVo, setIsRecordingVo] = useState(false);
   const [recordElapsedSec, setRecordElapsedSec] = useState(0);
@@ -277,6 +294,7 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
       return;
     }
     if (proc?.env?.JEST_WORKER_ID) return;
+    let mounted = true;
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(recordPulse, { toValue: 1, duration: 420, useNativeDriver: true }),
@@ -285,15 +303,22 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
     );
     loop.start();
     const timer = setInterval(async () => {
+      if (!mounted) return;
       setRecordElapsedSec(prev => Number((prev + 0.1).toFixed(1)));
-      const amp = await readMicAmplitude();
-      if (amp > 0.01) {
-        setLiveMicLevel(amp);
-      } else {
-        setLiveMicLevel(prev => Math.max(0.15, (prev * 0.6 + 0.28) % 0.95));
+      try {
+        const amp = await readMicAmplitude();
+        if (!mounted) return;
+        if (amp > 0.01) {
+          setLiveMicLevel(amp);
+        } else {
+          setLiveMicLevel(prev => Math.max(0.15, (prev * 0.6 + 0.28) % 0.95));
+        }
+      } catch {
+        // Ignore amplitude read race on unmount
       }
     }, 100);
     return () => {
+      mounted = false;
       loop.stop();
       clearInterval(timer);
     };
@@ -719,6 +744,44 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
     );
   }
 
+  async function handleGenerateAiSpeech() {
+    const clean = aiSpeechText.trim();
+    if (!clean) {
+      setAuditionNote('Enter text to generate AI Speech clip.');
+      return;
+    }
+    setGeneratingAiSpeech(true);
+    try {
+      const startAt = Number(Math.max(0, Math.min(safeTotalDur - 0.5, currentTime)).toFixed(2));
+      const res = await generateAiSpeechAudio(apiBase, projectId, {
+        text: clean,
+        voiceId: aiVoiceId,
+        rate: aiSpeechRate,
+      });
+      const takeCount = sfxEvents.filter(e => e.sfx_id === 'ai_speech_tts').length + 1;
+      const newAiEvent: SfxEvent = {
+        event_id: `ai_tts_${Date.now().toString().slice(-4)}`,
+        sfx_id: 'ai_speech_tts',
+        label: `AI #${takeCount}: ${clean.slice(0, 14)}${clean.length > 14 ? '…' : ''}`,
+        at_sec: startAt,
+        volume: 1.0,
+        audio_url: res.audio_url,
+        duration_sec: res.duration_sec,
+      };
+      onCommitBlueprint({
+        ...blueprint,
+        sfx_events: [...sfxEvents, newAiEvent],
+      });
+      setAuditionNote(`Added AI Speech (${res.voice}, ${res.duration_sec.toFixed(1)}s) at ${startAt.toFixed(1)}s`);
+      if (res.audio_url) {
+        const playUrl = resolveAudioMediaUrl(apiBase, res.audio_url);
+        if (playUrl) void playAuditionSound(playUrl, 0.9);
+      }
+    } finally {
+      setGeneratingAiSpeech(false);
+    }
+  }
+
   function openAudioModalAt(tab: AudioScreenTab) {
     setModalTab(tab);
     setAudioModalOpen(true);
@@ -855,15 +918,15 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
             </View>
           </View>
 
-          {/* Lane 3: Draggable SFX & Voiceover Cue Pins */}
+          {/* Lane 3 (Directly above Video Stream): Draggable SFX, Record & AI Speech Clip Pins */}
           <View style={styles.audioLaneRow}>
             <View style={styles.laneLabelBox}>
-              <Text style={styles.laneLabelText}>SFX/REC</Text>
-              <Text style={styles.laneSubText}>{sfxEvents.length} cues</Text>
+              <Text style={styles.laneLabelText}>CLIPS/FX</Text>
+              <Text style={styles.laneSubText}>{sfxEvents.length} clips</Text>
             </View>
             <View style={styles.laneSfxTrack}>
               {sfxEvents.length === 0 ? (
-                <Text style={styles.laneEmptyHint}>Drag cues after placing via Effects or Record</Text>
+                <Text style={styles.laneEmptyHint}>Add Music FX, Record, or AI Speech — drag along stream</Text>
               ) : (
                 sfxEvents.map(ev => (
                   <DraggableSfxCuePin
@@ -879,6 +942,33 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
               )}
             </View>
           </View>
+
+          {/* Reference Video Clip Stream Strip below Draggable Audio Clips */}
+          {videoSegments.length > 0 && (
+            <View style={styles.audioLaneRow}>
+              <View style={styles.laneLabelBox}>
+                <Text style={styles.laneLabelText}>VIDEO</Text>
+                <Text style={styles.laneSubText}>{videoSegments.length} clips</Text>
+              </View>
+              <View style={styles.videoRefStreamRow}>
+                {videoSegments.map((seg, idx) => {
+                  const segDur = Math.max(0.2, (seg.timeline_end_sec ?? 1) - (seg.timeline_start_sec ?? 0));
+                  const pct = Math.max(10, (segDur / Math.max(0.5, safeTotalDur)) * 100);
+                  return (
+                    <Pressable
+                      key={seg.segment_id}
+                      onPress={() => onSeekTo(seg.timeline_start_sec ?? 0)}
+                      style={[styles.videoRefClipBlock, { width: `${pct}%` }]}
+                    >
+                      <Text numberOfLines={1} style={styles.videoRefClipText}>
+                        C{idx + 1} · {segDur.toFixed(1)}s
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          )}
         </View>
       </View>
     );
@@ -1875,11 +1965,133 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
     );
   }
 
+  function renderAiSpeechSection() {
+    const aiTakes = sfxEvents.filter(e => e.sfx_id === 'ai_speech_tts');
+    const voices: Array<{ id: 'nova' | 'atlas' | 'aria' | 'echo' | 'orion'; label: string; tag: string }> = [
+      { id: 'nova', label: 'Nova', tag: 'Warm Host' },
+      { id: 'atlas', label: 'Atlas', tag: 'Studio Doc' },
+      { id: 'aria', label: 'Aria', tag: 'Crisp Vlog' },
+      { id: 'echo', label: 'Echo', tag: 'Hype Hook' },
+      { id: 'orion', label: 'Orion', tag: 'Deep Bass' },
+    ];
+    return (
+      <View testID="ai-speech-section" style={styles.sectionStack}>
+        <Text style={styles.sectionLabel}>AI Speech Generator · Drop above Video Stream</Text>
+        <TextInput
+          testID="ai-speech-input"
+          value={aiSpeechText}
+          onChangeText={setAiSpeechText}
+          placeholder="Type script for AI narrator voiceover..."
+          placeholderTextColor={theme.textMuted}
+          multiline
+          style={[styles.searchInput, styles.aiSpeechInputBox]}
+        />
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.horizontalRow}>
+          {[
+            'Wait till the end for the final glow-up!',
+            'Here are 3 studio editing secrets in 15 seconds.',
+            'Behind the scenes shot in crisp 4K 60fps.',
+          ].map(starter => (
+            <Pressable
+              key={starter}
+              onPress={() => setAiSpeechText(starter)}
+              style={styles.miniPill}
+            >
+              <Text style={styles.miniPillText}>+ {starter.slice(0, 26)}…</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+
+        <Text style={styles.sectionLabel}>Voice Persona &amp; Pace</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.horizontalRow}>
+          {voices.map(v => {
+            const active = aiVoiceId === v.id;
+            return (
+              <Pressable
+                key={v.id}
+                testID={`ai-voice-${v.id}`}
+                onPress={() => setAiVoiceId(v.id)}
+                style={[styles.presetTile, active && styles.miniPillActive]}
+              >
+                <Text style={[styles.presetTitle, active && styles.miniPillTextActive]}>{v.label}</Text>
+                <Text style={styles.presetSub}>{v.tag}</Text>
+              </Pressable>
+            );
+          })}
+          {[0.9, 1.0, 1.15].map(rt => (
+            <Pressable
+              key={`rate_${rt}`}
+              onPress={() => setAiSpeechRate(rt)}
+              style={[styles.miniPill, Math.abs(aiSpeechRate - rt) < 0.04 && styles.miniPillActive]}
+            >
+              <Text
+                style={[
+                  styles.miniPillText,
+                  Math.abs(aiSpeechRate - rt) < 0.04 && styles.miniPillTextActive,
+                ]}
+              >
+                {rt}x Pace
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+
+        <Pressable
+          testID="ai-speech-generate-btn"
+          disabled={generatingAiSpeech}
+          onPress={() => void handleGenerateAiSpeech()}
+          style={[styles.recordBigBtn, generatingAiSpeech && { opacity: 0.7 }]}
+        >
+          <StudioIcon name="sparkles" size={16} color="#ffffff" />
+          <Text style={styles.recordBigBtnText}>
+            {generatingAiSpeech
+              ? 'Generating Voiceover...'
+              : `Generate & Add at ${currentTime.toFixed(1)}s`}
+          </Text>
+        </Pressable>
+
+        {aiTakes.length > 0 && (
+          <View style={styles.cuesBox}>
+            <Text style={styles.sectionLabel}>AI Speech Clips ({aiTakes.length})</Text>
+            {aiTakes.map(take => (
+              <View key={take.event_id} style={styles.cueRow}>
+                <Pressable onPress={() => onSeekTo(take.at_sec)} style={styles.cueTimePill}>
+                  <Text style={styles.cueTimeText}>@{take.at_sec.toFixed(1)}s</Text>
+                </Pressable>
+                <Text numberOfLines={1} style={styles.cueTitle}>
+                  🤖 {take.label}
+                </Text>
+                {take.audio_url && (
+                  <Pressable
+                    onPress={() => {
+                      const url = resolveAudioMediaUrl(apiBase, take.audio_url);
+                      if (url) void playAuditionSound(url, take.volume);
+                    }}
+                    style={styles.cueStepBtn}
+                  >
+                    <StudioIcon name="play" size={11} color={theme.primary} />
+                  </Pressable>
+                )}
+                <Pressable
+                  onPress={() => handleRemoveSfxEvent(take.event_id)}
+                  style={styles.cueDeleteBtn}
+                >
+                  <StudioIcon name="trash" size={13} color={theme.dangerText} />
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        )}
+      </View>
+    );
+  }
+
   const actionTiles: Array<{ id: AudioScreenTab; icon: StudioIconName; label: string; sub: string }> = [
     { id: 'music', icon: 'audio', label: 'Music', sub: `${SONG_LIBRARY.length} tracks` },
-    { id: 'effects', icon: 'sparkles', label: 'Effects', sub: `${SFX_OPTIONS.length - 1} SFX` },
-    { id: 'record', icon: 'sound', label: 'Record', sub: 'Voiceover' },
-    { id: 'mixer', icon: 'sliders', label: 'Mixer', sub: 'Duck & EQ' },
+    { id: 'effects', icon: 'sparkles', label: 'Music Effect', sub: `${SFX_OPTIONS.length - 1} SFX` },
+    { id: 'record', icon: 'sound', label: 'Record Audio', sub: 'Voiceover' },
+    { id: 'ai_speech', icon: 'filter', label: 'AI Speech', sub: 'TTS Voice' },
   ];
 
   return (
@@ -2031,13 +2243,14 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
       >
         {audioModalOpen && (
           <View testID="audio-studio-screen-modal" style={styles.modalScreen}>
-            {/* Top Navigation Bar */}
+            {/* Top Navigation Bar with Done + Undo */}
             <View style={styles.modalTopBar}>
               <Pressable
                 testID="close-audio-screen-btn"
                 onPress={() => {
                   if (isRecordingVo) setIsRecordingVo(false);
                   setAudioModalOpen(false);
+                  onCloseStudio?.();
                 }}
                 style={styles.modalBackBtn}
               >
@@ -2046,9 +2259,22 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
               </Pressable>
 
               <View style={styles.modalTitleWrap}>
-                <Text style={styles.modalTitle}>CutFit Audio Studio</Text>
-                <Text style={styles.modalSub}>{activeSongTitle} · Royalty-Free</Text>
+                <Text style={styles.modalTitle}>Audio Studio</Text>
+                <Text style={styles.modalSub}>{activeSongTitle} · Drag clips above video</Text>
               </View>
+
+              <Pressable
+                testID="audio-screen-undo-btn"
+                disabled={!canUndo}
+                onPress={() => {
+                  onUndo?.();
+                  setAuditionNote('Undid last edit');
+                }}
+                style={[styles.undoPillBtn, !canUndo && styles.undoPillDisabled]}
+              >
+                <StudioIcon name="undo" size={13} color={canUndo ? theme.textPrimary : theme.textMuted} />
+                <Text style={[styles.undoPillText, !canUndo && { color: theme.textMuted }]}>Undo</Text>
+              </Pressable>
 
               <Pressable
                 testID="modal-audio-scope-btn"
@@ -2081,12 +2307,14 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
                 {proxyVideoSource ? (
                   <Video
                     source={proxyVideoSource}
-                    paused={paused}
+                    paused={!audioModalOpen || paused}
                     muted
+                    viewType={Platform.OS === 'android' ? 1 : 0}
                     disableFocus
                     mixWithOthers="mix"
                     ignoreSilentSwitch="ignore"
                     resizeMode="cover"
+                    onError={() => {}}
                     style={styles.miniMonitorVideo}
                   />
                 ) : (
@@ -2165,33 +2393,7 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
               </View>
             ) : null}
 
-            {/* Dedicated CutFit Audio Sub-Screen Tabs */}
-            <View style={styles.modalTabsBar}>
-              {(
-                [
-                  { id: 'mixer', label: 'Mixer & Duck' },
-                  { id: 'music', label: 'Music' },
-                  { id: 'effects', label: 'Effects' },
-                  { id: 'record', label: 'Record' },
-                  { id: 'voice', label: 'Voice FX' },
-                ] as const
-              ).map(tab => {
-                const active = modalTab === tab.id;
-                return (
-                  <Pressable
-                    key={tab.id}
-                    testID={`audio-modal-tab-${tab.id}`}
-                    onPress={() => setModalTab(tab.id)}
-                    style={[styles.modalTabPill, active && styles.modalTabPillActive]}
-                  >
-                    <Text style={[styles.modalTabText, active && styles.modalTabTextActive]}>
-                      {tab.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
+            {/* Selected Facility Data & Controls */}
             <ScrollView
               style={styles.modalScroll}
               contentContainerStyle={styles.modalScrollContent}
@@ -2206,8 +2408,67 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
               {modalTab === 'music' && renderMusicSection()}
               {modalTab === 'effects' && renderEffectsSection()}
               {modalTab === 'record' && renderRecordSection()}
+              {modalTab === 'ai_speech' && renderAiSpeechSection()}
               {modalTab === 'voice' && renderVoiceFxSection()}
             </ScrollView>
+
+            {/* Bottom 4 Audio Facility Selector (+ Mixer/Voice EQ shortcuts) */}
+            <View style={styles.bottomAudioDockWrap}>
+              <View style={styles.bottomAudioQuickRow}>
+                {(
+                  [
+                    { id: 'mixer', label: 'Mixer & Duck' },
+                    { id: 'voice', label: 'Voice FX' },
+                  ] as const
+                ).map(extra => {
+                  const active = modalTab === extra.id;
+                  return (
+                    <Pressable
+                      key={extra.id}
+                      testID={`audio-modal-tab-${extra.id}`}
+                      onPress={() => setModalTab(extra.id)}
+                      style={[styles.modalTabPill, active && styles.modalTabPillActive]}
+                    >
+                      <Text style={[styles.modalTabText, active && styles.modalTabTextActive]}>
+                        {extra.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <View style={styles.bottom4OptionBar}>
+                {(
+                  [
+                    { id: 'music', icon: 'audio', label: 'Music' },
+                    { id: 'effects', icon: 'sparkles', label: 'Music Effect' },
+                    { id: 'record', icon: 'sound', label: 'Record Audio' },
+                    { id: 'ai_speech', icon: 'filter', label: 'AI Speech' },
+                  ] as Array<{ id: AudioScreenTab; icon: StudioIconName; label: string }>
+                ).map(tab => {
+                  const active = modalTab === tab.id;
+                  return (
+                    <Pressable
+                      key={tab.id}
+                      testID={`audio-modal-tab-${tab.id}`}
+                      onPress={() => setModalTab(tab.id)}
+                      style={[styles.bottomFacilityTile, active && styles.bottomFacilityTileActive]}
+                    >
+                      <StudioIcon
+                        name={tab.icon}
+                        size={17}
+                        color={active ? '#ffffff' : theme.primary}
+                      />
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.bottomFacilityLabel, active && styles.bottomFacilityLabelActive]}
+                      >
+                        {tab.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
           </View>
         )}
       </Modal>
@@ -2879,6 +3140,77 @@ function createAudioStyles(t: ThemePalette) {
     modalTabText: { color: t.textSecondary, fontSize: 11, fontWeight: '800' },
     modalTabTextActive: { color: '#ffffff' },
     modalScroll: { flex: 1 },
-    modalScrollContent: { paddingHorizontal: 14, paddingBottom: 28 },
+    modalScrollContent: { paddingHorizontal: 14, paddingBottom: 20 },
+    undoPillBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: t.border,
+      borderRadius: RADII.pill,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+    },
+    undoPillDisabled: { opacity: 0.42 },
+    undoPillText: { color: t.textPrimary, fontSize: 11, fontWeight: '800' },
+    sfxPinAiSpeech: { backgroundColor: '#7c3aed', borderColor: '#c4b5fd' },
+    videoRefStreamRow: {
+      flex: 1,
+      flexDirection: 'row',
+      gap: 3,
+      height: 26,
+      backgroundColor: t.bg,
+      borderRadius: RADII.sm,
+      borderWidth: 1,
+      borderColor: t.border,
+      padding: 2,
+      overflow: 'hidden',
+    },
+    videoRefClipBlock: {
+      backgroundColor: t.surfaceElevated,
+      borderRadius: 4,
+      borderWidth: 1,
+      borderColor: t.primarySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 4,
+    },
+    videoRefClipText: { color: t.textSecondary, fontSize: 9, fontWeight: '800' },
+    aiSpeechInputBox: {
+      minHeight: 62,
+      textAlignVertical: 'top',
+      paddingTop: 9,
+      paddingBottom: 9,
+    },
+    bottomAudioDockWrap: {
+      backgroundColor: t.surface,
+      borderTopWidth: 1,
+      borderTopColor: t.border,
+      paddingHorizontal: 12,
+      paddingTop: 8,
+      paddingBottom: Platform.OS === 'android' ? 12 : 24,
+      gap: 7,
+    },
+    bottomAudioQuickRow: { flexDirection: 'row', gap: 6 },
+    bottom4OptionBar: { flexDirection: 'row', gap: 6 },
+    bottomFacilityTile: {
+      flex: 1,
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1.2,
+      borderColor: t.border,
+      borderRadius: RADII.md,
+      paddingVertical: 9,
+      paddingHorizontal: 4,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 4,
+    },
+    bottomFacilityTileActive: {
+      backgroundColor: t.primary,
+      borderColor: t.primary,
+    },
+    bottomFacilityLabel: { color: t.textSecondary, fontSize: 10, fontWeight: '900' },
+    bottomFacilityLabelActive: { color: '#ffffff' },
   });
 }

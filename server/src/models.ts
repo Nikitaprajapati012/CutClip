@@ -98,6 +98,7 @@ export const CutClipProjectSchema = z.object({
   quality_preset: QualityPresetSchema.default('4k_60fps'),
   voice_settings: VoiceSettingsSchema.default({}),
   raw_clips: z.array(RawClipAssetSchema).default([]),
+  total_duration_sec: z.number().min(0).optional(),
   target_platforms: z.array(TargetPlatformSchema).default(DEFAULT_PLATFORMS),
   active_blueprint_id: z.string().nullable().optional(),
   error_message: z.string().nullable().optional(),

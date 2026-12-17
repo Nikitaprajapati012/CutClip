@@ -13,7 +13,7 @@ import {
   View,
 } from 'react-native';
 import { launchImageLibrary } from 'react-native-image-picker';
-import LottieView from 'lottie-react-native';
+import { SafeLottieView } from './SafeGuards';
 import {
   getPlanDefinition,
   getRequiredPlanBadge,
@@ -1283,11 +1283,11 @@ export const ReadyTemplatesModal = React.memo(function ReadyTemplatesModal({
                     />
                     <View pointerEvents="none" style={styles.stageLottieOverlay}>
                       {index < 4 ? (
-                        <LottieView
+                        <SafeLottieView
                           source={getLottieAnimationSource(lottiePreset, tpl.accent)}
-                          autoPlay
-                          loop
                           style={styles.stageLottieSize}
+                          fallbackColor={tpl.accent}
+                          fallbackSize={24}
                         />
                       ) : (
                         <StudioIcon name="sparkles" size={24} color={tpl.accent} />

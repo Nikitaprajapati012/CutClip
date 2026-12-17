@@ -1,8 +1,10 @@
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
 import Fastify, { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -1000,7 +1002,7 @@ export function createApp(options?: { dataDir?: string }): FastifyInstance {
       autoCaptions: payload.auto_captions,
     });
     return {
-      project: store.getProject(projectId),
+      project: store.getProject(projectId, true),
       blueprint,
     };
   });
@@ -1160,7 +1162,7 @@ export function createApp(options?: { dataDir?: string }): FastifyInstance {
 
     store.saveBlueprint(blueprint);
     return {
-      project: store.getProject(projectId),
+      project: store.getProject(projectId, true),
       blueprint,
     };
   });
@@ -1306,7 +1308,10 @@ export function createApp(options?: { dataDir?: string }): FastifyInstance {
     store.saveProject(project);
     store.saveBlueprint(blueprint);
 
-    return { project, blueprint };
+    return {
+      project: store.withComputedDuration(project, blueprint),
+      blueprint,
+    };
   });
 
   app.post('/api/projects/:projectId/clips/:clipId', async (req, reply) => {
@@ -1529,14 +1534,14 @@ export function createApp(options?: { dataDir?: string }): FastifyInstance {
     });
 
     return {
-      project: store.getProject(projectId),
+      project: store.getProject(projectId, true),
       blueprint,
     };
   });
 
   app.get('/api/projects/:projectId', async (req, reply) => {
     const { projectId } = req.params as { projectId: string };
-    const project = store.getProject(projectId);
+    const project = store.getProject(projectId, true);
     if (!project) {
       return reply.code(404).send({ detail: 'Project not found.' });
     }
@@ -1736,11 +1741,15 @@ export function createApp(options?: { dataDir?: string }): FastifyInstance {
     }
 
     const { ffmpegBin } = resolveFfmpegBinaries();
-    const jpgBuf = await extractThumbnailJpeg(target, sec, ffmpegBin);
-    await fs.promises.writeFile(cachePath, jpgBuf);
-    reply.header('Content-Type', 'image/jpeg');
-    reply.header('Cache-Control', 'public, max-age=3600');
-    return reply.send(jpgBuf);
+    try {
+      const jpgBuf = await extractThumbnailJpeg(target, sec, ffmpegBin);
+      await fs.promises.writeFile(cachePath, jpgBuf);
+      reply.header('Content-Type', 'image/jpeg');
+      reply.header('Cache-Control', 'public, max-age=3600');
+      return reply.send(jpgBuf);
+    } catch {
+      return reply.code(422).send({ detail: 'Unable to extract video frame yet.' });
+    }
   });
 
   app.get('/api/audio/library/:trackId', async (req, reply) => {
@@ -1818,6 +1827,64 @@ export function createApp(options?: { dataDir?: string }): FastifyInstance {
       stored_name: storedName,
       audio_url: `/api/projects/${projectId}/audio/${storedName}`,
       duration_sec: dur,
+    };
+  });
+
+  app.post('/api/projects/:projectId/audio/tts', async (req, reply) => {
+    const { projectId } = req.params as { projectId: string };
+    const project = store.getProject(projectId);
+    if (!project) return reply.code(404).send({ detail: 'Project not found.' });
+
+    const body = (req.body || {}) as { text?: string; voice_id?: string; rate?: number };
+    const cleanText = (body.text || 'Check this out in sixty frames per second').trim().slice(0, 260);
+    const voiceMap: Record<string, string> = {
+      nova: 'Samantha',
+      atlas: 'Daniel',
+      aria: 'Karen',
+      echo: 'Alex',
+      orion: 'Ralph',
+    };
+    const voiceName = voiceMap[(body.voice_id || 'nova').toLowerCase()] || 'Samantha';
+    const wpm = Math.max(130, Math.min(240, Math.round(175 * Math.max(0.75, Math.min(1.4, Number(body.rate ?? 1.0) || 1.0)))));
+    const assetId = `aud_tts_${crypto.randomUUID().replace(/-/g, '').slice(0, 8)}`;
+    const storedName = `${assetId}.wav`;
+    const outPath = path.join(store.audioDir(projectId), storedName);
+
+    let generated = false;
+    if (process.platform === 'darwin' && fs.existsSync('/usr/bin/say')) {
+      try {
+        const execFileAsync = promisify(execFile);
+        await execFileAsync(
+          '/usr/bin/say',
+          ['-v', voiceName, '-r', String(wpm), '-o', outPath, '--data-format=LEI16@22050', cleanText],
+          { timeout: 12000 },
+        );
+        generated = fs.existsSync(outPath) && fs.statSync(outPath).size > 256;
+      } catch {
+        generated = false;
+      }
+    }
+    if (!generated) {
+      const fallbackWav = ensureSfxPreviewWav(store.audioCacheDir(), 'magic_chime');
+      fs.copyFileSync(fallbackWav, outPath);
+    }
+
+    const { ffmpegBin, ffprobeBin } = resolveFfmpegBinaries();
+    let dur = Math.max(1.2, Math.min(25, cleanText.split(/\s+/).length * 0.45));
+    try {
+      const meta = await probeVideo(outPath, ffmpegBin, ffprobeBin);
+      if (meta.duration_sec > 0.2) dur = Math.round(meta.duration_sec * 100) / 100;
+    } catch {
+      // Keep estimated duration
+    }
+
+    return {
+      asset_id: assetId,
+      stored_name: storedName,
+      audio_url: `/api/projects/${projectId}/audio/${storedName}`,
+      duration_sec: dur,
+      voice: voiceName,
+      text: cleanText,
     };
   });
 

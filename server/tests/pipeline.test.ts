@@ -645,3 +645,109 @@ test('fast project init + parallel per-clip upload updates durations and renders
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('GET /api/projects returns accurate total_duration_sec across multiple and speed-edited segments and handles broken frame requests cleanly', async () => {
+  const tmpDir = makeTempDir('cutclip_ts_dur_');
+  const app = createApp({ dataDir: path.join(tmpDir, 'store') });
+  try {
+    const { ffmpegBin } = resolveFfmpegBinaries();
+    const c1 = path.join(tmpDir, 'c1.mp4');
+    const c2 = path.join(tmpDir, 'c2.mp4');
+    await Promise.all([
+      runCmd(ffmpegBin, ['-y', '-f', 'lavfi', '-i', 'testsrc=size=320x568:rate=30:d=3.0', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', c1]),
+      runCmd(ffmpegBin, ['-y', '-f', 'lavfi', '-i', 'testsrc=size=320x568:rate=30:d=4.0', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', c2]),
+    ]);
+    const mp = buildMultipartBody([
+      { name: 'files', filename: 'c1.mp4', contentType: 'video/mp4', content: fs.readFileSync(c1) },
+      { name: 'files', filename: 'c2.mp4', contentType: 'video/mp4', content: fs.readFileSync(c2) },
+      { name: 'title', value: 'Duration Check' },
+      { name: 'category', value: 'mini_vlog' },
+      { name: 'auto_hook', value: 'false' },
+      { name: 'auto_captions', value: 'false' },
+    ]);
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/projects',
+      headers: { 'content-type': mp.contentType },
+      payload: mp.body,
+    });
+    assert.equal(createRes.statusCode, 200);
+    const created = createRes.json();
+    assert.ok(created.project.total_duration_sec >= 6.5);
+
+    // Double speed on second segment -> total_duration_sec must reflect edited speed duration (~5.0s, not c1's 3.0s)
+    const bp = created.blueprint;
+    bp.timeline_segments[1].speed = 2.0;
+    const putRes = await app.inject({
+      method: 'PUT',
+      url: `/api/projects/${created.project.project_id}/blueprint`,
+      payload: bp,
+    });
+    assert.equal(putRes.statusCode, 200);
+
+    const listRes = await app.inject({ method: 'GET', url: '/api/projects' });
+    assert.equal(listRes.statusCode, 200);
+    const listed = listRes.json().projects.find(
+      (p: { project_id: string }) => p.project_id === created.project.project_id,
+    );
+    assert.ok(listed);
+    assert.ok(listed.total_duration_sec >= 4.7 && listed.total_duration_sec <= 5.4);
+
+    // Generate AI Speech TTS WAV & render with clip-start animation_in (zoom_pop), bundled 3D .cube LUT & halo_bloom VFX
+    const ttsRes = await app.inject({
+      method: 'POST',
+      url: `/api/projects/${created.project.project_id}/audio/tts`,
+      payload: { text: 'Crystal clear studio edit', voice_id: 'nova', rate: 1.0 },
+    });
+    assert.equal(ttsRes.statusCode, 200);
+    const ttsJson = ttsRes.json();
+    assert.ok(ttsJson.audio_url.includes('/audio/aud_tts_'));
+
+    bp.profile.color_lut = 'crystal_clear.cube';
+    bp.profile.video_fx = 'halo_bloom';
+    bp.timeline_segments[0].animation_in = 'zoom_pop';
+    bp.timeline_segments[1].animation_in = 'flash_in';
+    bp.timeline_segments[1].transition_in = 'flash_beat';
+    bp.sfx_events = [
+      {
+        event_id: 'tts_ev_1',
+        sfx_id: 'ai_speech_tts',
+        label: 'AI Speech #1',
+        at_sec: 0.4,
+        volume: 1.0,
+        audio_url: ttsJson.audio_url,
+        duration_sec: ttsJson.duration_sec,
+      },
+    ];
+    const putLutRes = await app.inject({
+      method: 'PUT',
+      url: `/api/projects/${created.project.project_id}/blueprint`,
+      payload: bp,
+    });
+    assert.equal(putLutRes.statusCode, 200);
+
+    const renderRes = await app.inject({
+      method: 'POST',
+      url: `/api/projects/${created.project.project_id}/render?sync=true`,
+      payload: {
+        platforms: ['youtube_shorts'],
+        resolution_tier: '720p',
+        fps: 30,
+        codec: 'h264',
+        bitrate_tier: 'standard',
+      },
+    });
+    assert.equal(renderRes.statusCode, 200);
+    assert.equal(renderRes.json().jobs[0].status, 'completed');
+
+    // Missing project frame must not crash or 500
+    const badFrame = await app.inject({
+      method: 'GET',
+      url: `/api/projects/${created.project.project_id}/media/frame/nonexistent_clip`,
+    });
+    assert.equal(badFrame.statusCode, 404);
+  } finally {
+    await app.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -1115,3 +1115,48 @@ export async function deleteCustomTemplate(
   }
   return true;
 }
+
+export async function generateAiSpeechAudio(
+  apiBase: string,
+  projectId: string,
+  opts: { text: string; voiceId: string; rate?: number },
+): Promise<{
+  asset_id: string;
+  audio_url: string;
+  duration_sec: number;
+  voice: string;
+  text: string;
+}> {
+  if (apiBase && projectId) {
+    try {
+      const res = await fetch(`${apiBase}/api/projects/${projectId}/audio/tts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: opts.text,
+          voice_id: opts.voiceId,
+          rate: opts.rate ?? 1.0,
+        }),
+      });
+      if (res.ok) {
+        return (await res.json()) as {
+          asset_id: string;
+          audio_url: string;
+          duration_sec: number;
+          voice: string;
+          text: string;
+        };
+      }
+    } catch {
+      // Offline fallback returns synthesized duration timing
+    }
+  }
+  const estDur = Math.max(1.4, Math.min(20, opts.text.trim().split(/\s+/).length * 0.45));
+  return {
+    asset_id: `tts_local_${Date.now().toString().slice(-4)}`,
+    audio_url: apiBase ? `${apiBase}/api/audio/sfx/magic_chime` : '',
+    duration_sec: Number(estDur.toFixed(2)),
+    voice: opts.voiceId,
+    text: opts.text,
+  };
+}
