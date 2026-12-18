@@ -125,6 +125,8 @@ test('text-based word deletion excludes segment and updates Facebook ASS caption
 test('canvas dimensions support all aspect ratios', () => {
   assert.deepEqual(canvasDimensions('4k_60fps', '1:1').slice(0, 2), [2160, 2160]);
   assert.deepEqual(canvasDimensions('1080p_30fps', '4:3').slice(0, 2), [1440, 1080]);
+  assert.deepEqual(canvasDimensions('1080p_30fps', '3:4').slice(0, 2), [1080, 1440]);
+  assert.deepEqual(canvasDimensions('1080p_30fps', '21:9').slice(0, 2), [1920, 822]);
   assert.deepEqual(canvasDimensions('720p_30fps', '2.35:1').slice(0, 2), [1280, 544]);
 });
 
@@ -705,9 +707,50 @@ test('GET /api/projects returns accurate total_duration_sec across multiple and 
 
     bp.profile.color_lut = 'crystal_clear.cube';
     bp.profile.video_fx = 'halo_bloom';
+    bp.profile.color_curve = { channel: 'r', shadows: 0.3, midtones: 0.55, highlights: 0.8 };
+    bp.profile.filter_hsl = { hue_deg: 12, sat_boost: 1.15, luma_shift: 0.04 };
+    bp.pip_overlays = [
+      {
+        pip_id: 'pip_key_test',
+        label: 'Keyed Cam',
+        shape: 'rounded',
+        x_pct: 72,
+        y_pct: 25,
+        scale: 1.0,
+        opacity: 1.0,
+        chroma_key_hex: '#22c55e',
+        blend_mode: 'normal',
+        border_color: '#ffffff',
+        border_width: 2,
+        rotation_deg: 0,
+        flip_h: false,
+        flip_v: false,
+        muted: true,
+        shadow: true,
+        start_sec: 0,
+        end_sec: 2.5,
+      },
+    ];
+    bp.canvas.background_blur = true;
+    bp.canvas.background_blur_amount = 18;
+    bp.canvas.background_padding = 10;
     bp.timeline_segments[0].animation_in = 'zoom_pop';
     bp.timeline_segments[1].animation_in = 'flash_in';
     bp.timeline_segments[1].transition_in = 'flash_beat';
+    bp.timeline_segments.push({
+      ...bp.timeline_segments[0],
+      segment_id: 'seg_blank_test',
+      is_hook: false,
+      is_blank: true,
+      source_start_sec: 0,
+      source_end_sec: 1.0,
+      timeline_start_sec: 5.0,
+      timeline_end_sec: 6.0,
+      speed: 1.0,
+      volume: 0,
+      animation_in: 'none',
+      transition_in: 'hard_cut',
+    });
     bp.sfx_events = [
       {
         event_id: 'tts_ev_1',

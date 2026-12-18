@@ -511,56 +511,64 @@ export async function renderBlueprintToMp4(
       const aLabel = `a${idx}`;
       const ptsFactor = Math.round((1.0 / clampedSpeed) * 100000) / 100000;
 
-      const vSteps: string[] = [
-        `[${inI}:v]trim=start=${seg.source_start_sec.toFixed(3)}:end=${seg.source_end_sec.toFixed(3)}`,
-        `setpts=${ptsFactor}*(PTS-STARTPTS)`,
-      ];
-      if (seg.reversed) vSteps.push('reverse');
-
-      const rot = (((Number(seg.rotation_deg ?? 0) || 0) % 360) + 360) % 360;
-      if (rot === 90) vSteps.push('transpose=1');
-      else if (rot === 180) vSteps.push('hflip,vflip');
-      else if (rot === 270) vSteps.push('transpose=2');
-
-      if (seg.flip_h) vSteps.push('hflip');
-      if (seg.flip_v) vSteps.push('vflip');
-
-      const fineRot = Number(seg.fine_rotate_deg ?? 0.0) || 0.0;
-      if (Math.abs(fineRot) > 0.5) {
-        const rad = (fineRot * Math.PI) / 180.0;
-        vSteps.push(`rotate=${rad.toFixed(4)}:fillcolor=black`);
-      }
-
       const cropMode = seg.crop_mode || 'fill';
       const bgHex = (blueprint.canvas.background_hex || '#07090D').replace(/^#/, '');
       const padColor = bgHex.length === 6 ? `0x${bgHex}` : 'black';
 
-      if (cropMode === 'fit') {
+      const vSteps: string[] = [];
+      if (seg.is_blank) {
         vSteps.push(
-          `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:force_divisible_by=2`,
-        );
-        vSteps.push(`pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:${padColor}`);
-      } else if (hasDynamicZoom) {
-        const nFrames = Math.max(2, Math.round(segOutDur * targetFps));
-        vSteps.push(
-          `scale=${targetW}:${targetH}:force_original_aspect_ratio=increase:force_divisible_by=2`,
-        );
-        vSteps.push(
-          `crop=${targetW}:${targetH}:(iw-ow)*${fx.toFixed(3)}:(ih-oh)*${fy.toFixed(3)},fps=${targetFps}`,
-        );
-        vSteps.push(
-          `zoompan=z='${k0.toFixed(3)}+(${(k1 - k0).toFixed(3)})*min(1\\,on/${nFrames})'` +
-            `:d=1:x='min(max(0\\,iw*${fx.toFixed(3)}-(iw/zoom)*${fx.toFixed(3)})\\,iw-iw/zoom)'` +
-            `:y='min(max(0\\,ih*${fy.toFixed(3)}-(ih/zoom)*${fy.toFixed(3)})\\,ih-ih/zoom)'` +
-            `:s=${targetW}x${targetH}:fps=${targetFps}`,
+          `color=c=${padColor}:s=${targetW}x${targetH}:r=${targetFps}:d=${segOutDur.toFixed(3)}`,
+          'format=yuv420p',
         );
       } else {
         vSteps.push(
-          `scale=${preW}:${preH}:force_original_aspect_ratio=increase:force_divisible_by=2`,
+          `[${inI}:v]trim=start=${seg.source_start_sec.toFixed(3)}:end=${seg.source_end_sec.toFixed(3)}`,
+          `setpts=${ptsFactor}*(PTS-STARTPTS)`,
         );
-        vSteps.push(
-          `crop=${targetW}:${targetH}:(iw-ow)*${fx.toFixed(3)}:(ih-oh)*${fy.toFixed(3)}`,
-        );
+        if (seg.reversed) vSteps.push('reverse');
+
+        const rot = (((Number(seg.rotation_deg ?? 0) || 0) % 360) + 360) % 360;
+        if (rot === 90) vSteps.push('transpose=1');
+        else if (rot === 180) vSteps.push('hflip,vflip');
+        else if (rot === 270) vSteps.push('transpose=2');
+
+        if (seg.flip_h) vSteps.push('hflip');
+        if (seg.flip_v) vSteps.push('vflip');
+
+        const fineRot = Number(seg.fine_rotate_deg ?? 0.0) || 0.0;
+        if (Math.abs(fineRot) > 0.5) {
+          const rad = (fineRot * Math.PI) / 180.0;
+          vSteps.push(`rotate=${rad.toFixed(4)}:fillcolor=black`);
+        }
+
+        if (cropMode === 'fit') {
+          vSteps.push(
+            `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:force_divisible_by=2`,
+          );
+          vSteps.push(`pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:${padColor}`);
+        } else if (hasDynamicZoom) {
+          const nFrames = Math.max(2, Math.round(segOutDur * targetFps));
+          vSteps.push(
+            `scale=${targetW}:${targetH}:force_original_aspect_ratio=increase:force_divisible_by=2`,
+          );
+          vSteps.push(
+            `crop=${targetW}:${targetH}:(iw-ow)*${fx.toFixed(3)}:(ih-oh)*${fy.toFixed(3)},fps=${targetFps}`,
+          );
+          vSteps.push(
+            `zoompan=z='${k0.toFixed(3)}+(${(k1 - k0).toFixed(3)})*min(1\\,on/${nFrames})'` +
+              `:d=1:x='min(max(0\\,iw*${fx.toFixed(3)}-(iw/zoom)*${fx.toFixed(3)})\\,iw-iw/zoom)'` +
+              `:y='min(max(0\\,ih*${fy.toFixed(3)}-(ih/zoom)*${fy.toFixed(3)})\\,ih-ih/zoom)'` +
+              `:s=${targetW}x${targetH}:fps=${targetFps}`,
+          );
+        } else {
+          vSteps.push(
+            `scale=${preW}:${preH}:force_original_aspect_ratio=increase:force_divisible_by=2`,
+          );
+          vSteps.push(
+            `crop=${targetW}:${targetH}:(iw-ow)*${fx.toFixed(3)}:(ih-oh)*${fy.toFixed(3)}`,
+          );
+        }
       }
 
       vSteps.push(`fps=${targetFps},setsar=1`);
@@ -675,6 +683,34 @@ export async function renderBlueprintToMp4(
       if (vig > 0.02) {
         vSteps.push(`vignette=angle=${(vig * 0.65).toFixed(3)}`);
       }
+      const cc = blueprint.profile.color_curve;
+      if (
+        !seg.is_blank &&
+        cc &&
+        (Math.abs((cc.shadows ?? 0.25) - 0.25) > 0.02 ||
+          Math.abs((cc.midtones ?? 0.5) - 0.5) > 0.02 ||
+          Math.abs((cc.highlights ?? 0.75) - 0.75) > 0.02)
+      ) {
+        const chName =
+          cc.channel === 'r' ? 'red' : cc.channel === 'g' ? 'green' : cc.channel === 'b' ? 'blue' : 'master';
+        const cSh = Math.max(0.05, Math.min(0.65, Number(cc.shadows ?? 0.25))).toFixed(2);
+        const cMid = Math.max(0.15, Math.min(0.85, Number(cc.midtones ?? 0.5))).toFixed(2);
+        const cHi = Math.max(0.35, Math.min(0.95, Number(cc.highlights ?? 0.75))).toFixed(2);
+        vSteps.push(`curves=${chName}='0/0 0.25/${cSh} 0.5/${cMid} 0.75/${cHi} 1/1'`);
+      }
+      const fhsl = blueprint.profile.filter_hsl;
+      if (
+        !seg.is_blank &&
+        fhsl &&
+        (Math.abs(Number(fhsl.hue_deg ?? 0)) > 0.5 ||
+          Math.abs(Number(fhsl.sat_boost ?? 1.0) - 1.0) > 0.02 ||
+          Math.abs(Number(fhsl.luma_shift ?? 0)) > 0.01)
+      ) {
+        const hDeg = Math.max(-45, Math.min(45, Number(fhsl.hue_deg ?? 0)));
+        const sMul = Math.max(0.4, Math.min(2.0, Number(fhsl.sat_boost ?? 1.0)));
+        const lAdd = Math.max(-0.3, Math.min(0.3, Number(fhsl.luma_shift ?? 0)));
+        vSteps.push(`hue=h=${hDeg.toFixed(1)}:s=${sMul.toFixed(2)}:b=${lAdd.toFixed(2)}`);
+      }
 
       const vfxMode = seg.clip_video_fx || blueprint.profile.video_fx || 'none';
       const fi = Math.max(0.1, Math.min(1.0, Number(blueprint.profile.fx_intensity ?? 0.8) || 0.8));
@@ -780,6 +816,7 @@ export async function renderBlueprintToMp4(
           vSteps.push(
             `scale=w='iw*(1+0.16*max(0,1-t/${animDur.toFixed(2)}))':h='ih*(1+0.16*max(0,1-t/${animDur.toFixed(2)}))':eval=frame`,
             `crop=${targetW}:${targetH}:(iw-ow)/2:(ih-oh)/2`,
+            'setsar=1',
           );
         } else if (animIn === 'flash_in') {
           vSteps.push(`fade=t=in:st=0:d=${Math.min(0.35, animDur).toFixed(2)}:color=white`);
@@ -844,7 +881,7 @@ export async function renderBlueprintToMp4(
         (Number(seg.volume ?? 1.0) || 1.0) * (Number(blueprint.audio_mix.vocal_chain.volume ?? 1.0) || 1.0);
       const segVol = voiceMuted ? 0.0 : Math.max(0.0, Math.min(2.0, rawSegVol));
 
-      if (clipHasAudio[seg.clip_id]) {
+      if (!seg.is_blank && clipHasAudio[seg.clip_id]) {
         const fadeD = Math.min(0.025, segOutDur / 4.0);
         const fadeOutSt = Math.max(0.0, segOutDur - fadeD);
         const vfxAudio = blueprint.audio_mix.vocal_chain.voice_fx || 'original';
@@ -892,18 +929,38 @@ export async function renderBlueprintToMp4(
     filterParts.push(`${concatInputs.join('')}concat=n=${nSegs}:v=1:a=1[v_cat][a_cat]`);
     let curV = 'v_cat';
 
-    const bgPad = Math.max(0, Math.min(24, Math.trunc(Number(blueprint.canvas.background_padding ?? 0) || 0)));
+    const bgBlurEnabled = Boolean(blueprint.canvas.background_blur);
+    const rawBgPad = Math.max(0, Math.min(24, Math.trunc(Number(blueprint.canvas.background_padding ?? 0) || 0)));
+    const bgPad = bgBlurEnabled && rawBgPad === 0 ? 10 : rawBgPad;
     if (bgPad > 0) {
       const scalePad = bgPad * 2;
       const innerW = Math.max(64, Math.trunc((targetW - scalePad * 2) / 2) * 2);
       const innerH = Math.max(64, Math.trunc((targetH - scalePad * 2) / 2) * 2);
-      const padBg = (blueprint.canvas.background_hex || '#07090D').replace(/^#/, '');
-      const padC = padBg.length === 6 ? `0x${padBg}` : 'black';
       const nextV = 'v_pad';
-      filterParts.push(
-        `[${curV}]scale=${innerW}:${innerH}:force_original_aspect_ratio=decrease:force_divisible_by=2,` +
-          `pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:${padC}[${nextV}]`,
-      );
+      if (bgBlurEnabled) {
+        const blurAmt = Math.max(4, Math.min(40, Number(blueprint.canvas.background_blur_amount ?? 20) || 20));
+        const sigma = Math.max(4, Math.min(26, Math.round(blurAmt * 0.65)));
+        filterParts.push(`[${curV}]split[v_bg_raw][v_fg_raw]`);
+        filterParts.push(
+          `[v_bg_raw]scale=${targetW}:${targetH}:force_original_aspect_ratio=increase:force_divisible_by=2,` +
+            `crop=${targetW}:${targetH},gblur=sigma=${sigma},eq=brightness=-0.05:saturation=1.06,setsar=1[v_bg_blur]`,
+        );
+        filterParts.push(
+          `[v_fg_raw]scale=${innerW}:${innerH}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[v_fg_fit]`,
+        );
+        filterParts.push(`[v_bg_blur][v_fg_fit]overlay=(W-w)/2:(H-h)/2:shortest=1[${nextV}]`);
+      } else {
+        const padHex = (
+          blueprint.canvas.background_gradient?.[0] ||
+          blueprint.canvas.background_hex ||
+          '#07090D'
+        ).replace(/^#/, '');
+        const padC = padHex.length === 6 ? `0x${padHex}` : 'black';
+        filterParts.push(
+          `[${curV}]scale=${innerW}:${innerH}:force_original_aspect_ratio=decrease:force_divisible_by=2,` +
+            `pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:${padC},setsar=1[${nextV}]`,
+        );
+      }
       curV = nextV;
     }
 
@@ -996,11 +1053,19 @@ export async function renderBlueprintToMp4(
       }
 
       let pipFinalSrc = pipBordered;
+      if (pip.chroma_key_hex) {
+        const keyHex = pip.chroma_key_hex.replace(/^#/, '');
+        if (/^[0-9a-fA-F]{6}$/.test(keyHex)) {
+          const pipKeyLbl = `v_pkey_${pIdx}`;
+          filterParts.push(`[${pipFinalSrc}]colorkey=0x${keyHex}:0.28:0.12[${pipKeyLbl}]`);
+          pipFinalSrc = pipKeyLbl;
+        }
+      }
       if (Math.abs(pRot % 360.0) > 0.5) {
         const rad = (pRot * Math.PI) / 180.0;
         const pipRotLbl = `v_prot_${pIdx}`;
         filterParts.push(
-          `[${pipBordered}]rotate=${rad.toFixed(4)}:c=none:ow=rotw(${rad.toFixed(4)}):oh=roth(${rad.toFixed(4)})[${pipRotLbl}]`,
+          `[${pipFinalSrc}]rotate=${rad.toFixed(4)}:c=none:ow=rotw(${rad.toFixed(4)}):oh=roth(${rad.toFixed(4)})[${pipRotLbl}]`,
         );
         pipFinalSrc = pipRotLbl;
       }

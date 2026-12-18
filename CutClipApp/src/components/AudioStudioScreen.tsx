@@ -913,7 +913,7 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
                   </View>
                 </View>
               ) : (
-                <Text style={styles.laneEmptyHint}>No background song (Original Audio only)</Text>
+                <Text style={styles.laneEmptyHint}>No music</Text>
               )}
             </View>
           </View>
@@ -926,7 +926,7 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
             </View>
             <View style={styles.laneSfxTrack}>
               {sfxEvents.length === 0 ? (
-                <Text style={styles.laneEmptyHint}>Add Music FX, Record, or AI Speech — drag along stream</Text>
+                <Text style={styles.laneEmptyHint}>+ Audio / FX</Text>
               ) : (
                 sfxEvents.map(ev => (
                   <DraggableSfxCuePin
@@ -987,7 +987,6 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
               style={styles.presetTile}
             >
               <Text style={styles.presetTitle}>{preset.label}</Text>
-              <Text style={styles.presetSub}>{preset.desc}</Text>
             </Pressable>
           ))}
         </ScrollView>
@@ -1261,8 +1260,8 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
             <Text style={styles.audioTitle}>AI Voice Enhance</Text>
             <Text style={styles.audioVal}>
               {vocalChain.voice_enhance_enabled
-                ? `${(vocalChain.voice_enhance_mode || 'studio_crisp').replace(/_/g, ' ').toUpperCase()} · De-Noise Active`
-                : 'Off · Tap to boost vocal clarity & cut room noise'}
+                ? `${(vocalChain.voice_enhance_mode || 'studio_crisp').replace(/_/g, ' ').toUpperCase()} · De-Noise`
+                : 'Off'}
             </Text>
           </View>
           <Pressable
@@ -1789,7 +1788,7 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
     return (
       <View style={styles.sectionStack}>
         <Text style={styles.sectionLabel}>
-          Sound Effects ({visibleSfx.length}) · Tap to place at {currentTime.toFixed(1)}s
+          SFX ({visibleSfx.length})
         </Text>
         <View style={styles.searchBarRow}>
           <TextInput
@@ -1889,13 +1888,8 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
         <View style={styles.recordCard}>
           <Text style={styles.recordHeading}>
             {isRecordingVo
-              ? `Recording Voiceover from ${recordStartSec.toFixed(1)}s`
-              : `Voiceover Narration Studio · Ready at ${currentTime.toFixed(1)}s`}
-          </Text>
-          <Text style={styles.recordSub}>
-            {isRecordingVo
-              ? `Elapsed: ${recordElapsedSec.toFixed(1)}s — Tap Stop to drop take onto timeline`
-              : 'Tap the Mic to record commentary layered cleanly over your video + auto-ducked music'}
+              ? `Recording (${recordElapsedSec.toFixed(1)}s)`
+              : `Voiceover · ${currentTime.toFixed(1)}s`}
           </Text>
 
           <View style={styles.vuMeterRow}>
@@ -1976,12 +1970,12 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
     ];
     return (
       <View testID="ai-speech-section" style={styles.sectionStack}>
-        <Text style={styles.sectionLabel}>AI Speech Generator · Drop above Video Stream</Text>
+        <Text style={styles.sectionLabel}>AI Speech</Text>
         <TextInput
           testID="ai-speech-input"
           value={aiSpeechText}
           onChangeText={setAiSpeechText}
-          placeholder="Type script for AI narrator voiceover..."
+          placeholder="Type script..."
           placeholderTextColor={theme.textMuted}
           multiline
           style={[styles.searchInput, styles.aiSpeechInputBox]}
@@ -2127,13 +2121,7 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
         <View style={styles.guideBox}>
           <Text style={styles.guideTitle}>How Audio Studio Works</Text>
           <Text style={styles.guideLine}>
-            • Tap Music, Effects, Record, or Mixer below (or Audio Screen) to open CutFit Audio Studio.
-          </Text>
-          <Text style={styles.guideLine}>
-            • Use S (Solo) or M (Mute) on VOICE / MUSIC lanes for isolated pro mixing.
-          </Text>
-          <Text style={styles.guideLine}>
-            • Auto-Duck lowers background music automatically while speech is active.
+            • Solo (S) / Mute (M) per lane · Auto-Duck lowers music on speech.
           </Text>
         </View>
       )}
@@ -2260,7 +2248,7 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
 
               <View style={styles.modalTitleWrap}>
                 <Text style={styles.modalTitle}>Audio Studio</Text>
-                <Text style={styles.modalSub}>{activeSongTitle} · Drag clips above video</Text>
+                <Text style={styles.modalSub}>{activeSongTitle}</Text>
               </View>
 
               <Pressable

@@ -22,7 +22,17 @@ export type ResolutionTier = '720p' | '1080p' | '2k' | '4k';
 export type ExportFps = 24 | 30 | 60;
 export type VideoCodec = 'h264' | 'h265';
 export type BitrateTier = 'standard' | 'high' | 'master';
-export type AspectRatioOption = '9:16' | '16:9' | '4:5';
+export type AspectRatioOption =
+  | '9:16'
+  | '16:9'
+  | '4:5'
+  | '3:4'
+  | '1:1'
+  | '4:3'
+  | '3:2'
+  | '2:3'
+  | '2.35:1'
+  | '21:9';
 export type AppMode = 'quick' | 'pro' | 'ai';
 export type { PlanFeatureKey, PlanTierId } from '../data/plans';
 export type AppThemeId =
@@ -78,6 +88,7 @@ export interface TimelineSegment {
   segment_id: string;
   clip_id: string;
   is_hook: boolean;
+  is_blank?: boolean;
   source_start_sec: number;
   source_end_sec: number;
   timeline_start_sec: number;
@@ -140,6 +151,8 @@ export interface PipOverlayItem {
   y_pct: number;
   scale: number;
   opacity?: number;
+  blend_mode?: 'normal' | 'screen' | 'overlay' | 'darken';
+  chroma_key_hex?: string | null;
   border_color?: string;
   border_width?: number;
   rotation_deg?: number;
@@ -253,6 +266,17 @@ export interface CompositionBlueprint {
     visualizer_style?: string;
     fade_matte?: number;
     highlights?: number;
+    color_curve?: {
+      channel: 'rgb' | 'r' | 'g' | 'b';
+      shadows: number;
+      midtones: number;
+      highlights: number;
+    };
+    filter_hsl?: {
+      hue_deg: number;
+      sat_boost: number;
+      luma_shift: number;
+    };
   };
   canvas: {
     aspect_ratio: string;

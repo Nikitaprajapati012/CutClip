@@ -343,8 +343,8 @@ export function ProjectStudioScreen({
       setUploadedClipIds({});
       setClipSyncState(null);
       const bpAspect = data.blueprint?.canvas?.aspect_ratio;
-      if (bpAspect === '9:16' || bpAspect === '16:9' || bpAspect === '4:5') {
-        setAspectRatio(bpAspect);
+      if (bpAspect) {
+        setAspectRatio(bpAspect as AspectRatioOption);
       }
       setJobs(data.jobs || []);
       setStatusMsg(`Resumed "${data.project.title}" — ready to edit.`);
@@ -853,8 +853,8 @@ export function ProjectStudioScreen({
   async function handleBlueprintChange(updated: CompositionBlueprint) {
     setBlueprint(updated);
     const bpAspect = updated.canvas?.aspect_ratio;
-    if (bpAspect === '9:16' || bpAspect === '16:9' || bpAspect === '4:5') {
-      setAspectRatio(bpAspect);
+    if (bpAspect) {
+      setAspectRatio(bpAspect as AspectRatioOption);
     }
     if (!project) return;
     const seq = ++blueprintSaveSeqRef.current;

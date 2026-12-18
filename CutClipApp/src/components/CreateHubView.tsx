@@ -287,15 +287,11 @@ export const CreateHubView = React.memo(function CreateHubView({
             <Text style={styles.heroBtnTitle}>
               {busy ? 'Creating Project...' : 'New Project'}
             </Text>
-            <Text style={styles.heroBtnSub}>
-              {busy
-                ? `${progressStage} (${progressPct}%)`
-                : appMode === 'quick'
-                  ? 'Quick Mode · Auto-cut & fast export'
-                  : appMode === 'ai'
-                    ? 'AI Director · Auto hook, script & captions'
-                    : 'Pro Mode · Multi-track timeline & grading'}
-            </Text>
+            {busy ? (
+              <Text style={styles.heroBtnSub}>
+                {`${progressStage} (${progressPct}%)`}
+              </Text>
+            ) : null}
           </View>
           <Pressable
             testID="new-project-folder-btn"
@@ -418,16 +414,6 @@ export const CreateHubView = React.memo(function CreateHubView({
               <Text style={[styles.quickTileLabel, btn.active && styles.quickTileLabelActive]}>
                 {btn.label}
               </Text>
-              {btn.testID === 'create-mode-prompt' && (
-                <Text style={styles.quickTileSub}>
-                  {hasPlanAccess(planId, 'ai_story_video') ? 'Story Animation' : 'Studio Pro 🔒'}
-                </Text>
-              )}
-              {btn.testID === 'open-ready-templates-btn' && (
-                <Text style={styles.quickTileSub}>
-                  {hasPlanAccess(planId, 'pro_templates') ? 'Seasonal & Pro' : 'Seasonal & Free'}
-                </Text>
-              )}
             </Pressable>
           ))}
         </View>
@@ -766,7 +752,7 @@ export const CreateHubView = React.memo(function CreateHubView({
                 accessibilityLabel="Search saved projects"
                 value={projectSearch}
                 onChangeText={setProjectSearch}
-                placeholder="Search projects by title or niche..."
+                placeholder="Search projects..."
                 placeholderTextColor={theme.textMuted}
                 style={styles.searchInput}
               />
@@ -809,8 +795,8 @@ export const CreateHubView = React.memo(function CreateHubView({
             <StudioIcon name="folder" size={24} color={theme.textMuted} />
             <Text style={styles.emptyProjectsText}>
               {recentProjects.length === 0
-                ? 'No projects yet. Tap + New Project above to pick a video file.'
-                : `No projects matching "${projectSearch}".`}
+                ? 'No projects yet'
+                : `No matches for "${projectSearch}"`}
             </Text>
           </View>
         ) : (
@@ -856,7 +842,7 @@ export const CreateHubView = React.memo(function CreateHubView({
                   </View>
 
                   <View style={styles.projBody}>
-                    <Text numberOfLines={2} style={styles.projTitle}>
+                    <Text numberOfLines={1} style={styles.projTitle}>
                       {proj.title}
                     </Text>
 

@@ -97,7 +97,6 @@ export const SettingsScreen = React.memo(function SettingsScreen({
           <Text accessibilityRole="header" style={styles.headerTitle}>
             Studio Settings
           </Text>
-          <Text style={styles.headerSub}>Themes, Mode &amp; Export Defaults</Text>
         </View>
         <View style={styles.versionBadge}>
           <Text style={styles.versionText}>CutFit v1.0</Text>
@@ -114,9 +113,6 @@ export const SettingsScreen = React.memo(function SettingsScreen({
             <Text style={styles.sectionTitle}>Studio Plans &amp; Unlocks</Text>
             <Text style={styles.activeBadge}>{getPlanDefinition(planId).shortBadge}</Text>
           </View>
-          <Text style={styles.sectionSub}>
-            Select a plan tier to unlock 2K/4K export, Visual FX, Masks, PIP, Speed 20x &amp; AI Story Reels
-          </Text>
           <View style={styles.planTierList}>
             {PLAN_CATALOG.map(pl => {
               const selected = planId === pl.id;
@@ -142,7 +138,6 @@ export const SettingsScreen = React.memo(function SettingsScreen({
                       {selected ? '✓ Active' : pl.priceLabel}
                     </Text>
                   </View>
-                  <Text style={styles.planTierTagline}>{pl.tagline}</Text>
                 </Pressable>
               );
             })}
@@ -155,9 +150,6 @@ export const SettingsScreen = React.memo(function SettingsScreen({
             <Text style={styles.sectionTitle}>App UI &amp; UX Themes ({APP_THEME_LIST.length})</Text>
             <Text style={styles.activeBadge}>{theme.name}</Text>
           </View>
-          <Text style={styles.sectionSub}>
-            Instantly skin every studio surface, gradient orb &amp; accent
-          </Text>
 
           <View style={styles.themeGrid}>
             {APP_THEME_LIST.map(item => {
@@ -189,9 +181,6 @@ export const SettingsScreen = React.memo(function SettingsScreen({
                   </View>
                   <Text numberOfLines={1} style={[styles.themeName, { color: item.textPrimary }]}>
                     {item.name}
-                  </Text>
-                  <Text numberOfLines={1} style={[styles.themeTagline, { color: item.textMuted }]}>
-                    {item.tagline}
                   </Text>
                 </Pressable>
               );
@@ -227,7 +216,6 @@ export const SettingsScreen = React.memo(function SettingsScreen({
                   <Text style={[styles.modeTitle, active && styles.modeTitleActive]}>
                     {m.title}{aiLocked ? ' 🔒' : ''}
                   </Text>
-                  <Text style={styles.modeDesc}>{m.desc}</Text>
                 </Pressable>
               );
             })}
@@ -340,7 +328,6 @@ export const SettingsScreen = React.memo(function SettingsScreen({
             >
               <View style={styles.flexOne}>
                 <Text style={styles.toggleTitle}>{pref.title}</Text>
-                <Text style={styles.toggleSub}>{pref.sub}</Text>
               </View>
               <View style={[styles.switchPill, pref.on && styles.switchPillOn]}>
                 <Text style={[styles.switchText, pref.on && styles.switchTextOn]}>
@@ -358,10 +345,7 @@ export const SettingsScreen = React.memo(function SettingsScreen({
             <Text style={styles.activeBadge}>Original</Text>
           </View>
           <Text style={styles.sectionSub}>
-            • All built-in CutFit music loops, SFX cues, vector icons &amp; color LUT grades are 100% original and royalty-free for commercial creator publishing.
-          </Text>
-          <Text style={styles.sectionSub}>
-            • System Photo Picker &amp; Scoped MediaStore protect private gallery files without broad media storage permissions; supports Android 15/16 16 KB memory page devices.
+            Original royalty-free audio, LUTs &amp; icons · Android 16 KB ready
           </Text>
         </View>
       </ScrollView>

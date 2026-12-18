@@ -31,7 +31,6 @@ import {
   COLOR_FILTERS,
   CROP_MODES,
   EMOJI_SUBGROUPS,
-  NUMERIC_SPEED_CHIPS,
   OVERLAY_BG_OPTIONS,
   OVERLAY_COLOR_SWATCHES,
   OVERLAY_FONT_OPTIONS,
@@ -89,15 +88,23 @@ import {
   CaptionPositionPhone,
   CaptionStyleVisualCard,
   ClipAnimationGraphic,
-  SPEED_RAMP_PRESETS,
-  SpeedEnvelopeGraph,
   TextMotionGraphic,
   TransitionDiagramGraphic,
-  VelocityCurveGraphic,
   VisualFxThumbArtwork,
 } from './StudioMotionVisuals';
 import { StudioIcon, type StudioIconName } from './StudioIcon';
 import { StudioProgressSlider } from './StudioProgressSlider';
+
+function parseAspectRatioValue(ratioStr: string | undefined | null): number {
+  const raw = (ratioStr || '').trim();
+  const match = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(raw);
+  if (match) {
+    const w = parseFloat(match[1]);
+    const h = parseFloat(match[2]);
+    if (w > 0 && h > 0) return w / h;
+  }
+  return 9 / 16;
+}
 
 interface Props {
   theme: ThemePalette;
@@ -788,6 +795,7 @@ function StageMaskOverlay({
   isEditing,
   onCommitPosition,
   onCommitScale,
+  onTapStage,
 }: {
   shape: string;
   scale: number;
@@ -803,6 +811,7 @@ function StageMaskOverlay({
   isEditing: boolean;
   onCommitPosition: (nx: number, ny: number) => void;
   onCommitScale?: (nextScale: number) => void;
+  onTapStage?: () => void;
 }): React.JSX.Element {
   const [livePos, setLivePos] = useState<{ x: number; y: number } | null>(null);
   const [liveScale, setLiveScale] = useState<number | null>(null);
@@ -814,6 +823,7 @@ function StageMaskOverlay({
     stageHeight,
     onCommitPosition,
     onCommitScale,
+    onTapStage,
   });
   latestRef.current = {
     xPct,
@@ -823,6 +833,7 @@ function StageMaskOverlay({
     stageHeight,
     onCommitPosition,
     onCommitScale,
+    onTapStage,
   };
 
   const pan = useRef(
@@ -841,7 +852,10 @@ function StageMaskOverlay({
       onPanResponderRelease: (_, g) => {
         const cur = latestRef.current;
         setLivePos(null);
-        if (Math.abs(g.dx) < 4 && Math.abs(g.dy) < 4) return;
+        if (Math.abs(g.dx) < 8 && Math.abs(g.dy) < 8) {
+          cur.onTapStage?.();
+          return;
+        }
         const w = Math.max(80, cur.stageWidth);
         const h = Math.max(120, cur.stageHeight);
         const nx = Number(Math.max(15, Math.min(85, cur.xPct + (g.dx / w) * 100)).toFixed(1));
@@ -1322,7 +1336,7 @@ function InteractiveCropFrame({
       onPanResponderRelease: (_, g) => {
         const cur = latestRef.current;
         setLiveFocal(null);
-        if (Math.abs(g.dx) < 4 && Math.abs(g.dy) < 4) {
+        if (Math.abs(g.dx) < 8 && Math.abs(g.dy) < 8) {
           cur.onTapStage?.();
           return;
         }
@@ -1943,7 +1957,7 @@ const DraggableResizableVideoClip = React.memo(function DraggableResizableVideoC
           }}
         >
           <Text style={{ color: '#f8fafc', fontSize: 7.5, fontWeight: '900' }}>
-            {seg.is_hook ? 'HOOK' : `C${clipIndex + 1}`}{seg.reversed ? ' · REV' : ''}
+            {seg.is_blank ? 'BLANK' : seg.is_hook ? 'HOOK' : `C${clipIndex + 1}`}{seg.reversed ? ' · REV' : ''}
           </Text>
         </View>
         <View
@@ -2025,6 +2039,8 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   const musicPlayerRef = useRef<VideoRef>(null);
   const sfxPlayerRef = useRef<VideoRef>(null);
   const [videoReloadKey, setVideoReloadKey] = useState(0);
+  const [failedVideoUrls, setFailedVideoUrls] = useState<Record<string, boolean>>({});
+  const didAutoStartPlayRef = useRef(Boolean(proxyVideoUrl));
   const [openAudioModalReq, setOpenAudioModalReq] = useState<{
     tab: 'music' | 'effects' | 'record' | 'mixer' | 'voice';
     seq: number;
@@ -2046,6 +2062,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   const [currentTime, setCurrentTime] = useState(0);
   const currentTimeRef = useRef(0);
   currentTimeRef.current = currentTime;
+  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [stageSize, setStageSize] = useState({ width: 200, height: 300 });
   const [timelineViewportWidth, setTimelineViewportWidth] = useState(280);
   const [timelineZoom, setTimelineZoom] = useState<1 | 2 | 4>(1);
@@ -2103,11 +2120,11 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   ]);
   const [animCat, setAnimCat] = useState<'All' | AnimCategory>('All');
   const [animDurationMs, setAnimDurationMs] = useState<number>(500);
-  const [speedSubTab, setSpeedSubTab] = useState<'normal' | 'curve'>('normal');
   const [captionHighlightHex, setCaptionHighlightHex] = useState<string>('#fde047');
   const [filterCat, setFilterCat] = useState<'All' | FilterCategory>('All');
   const [filterIntensity, setFilterIntensity] = useState<number>(blueprint.profile.filter_intensity ?? 1.0);
   const [filterFxView, setFilterFxView] = useState<'all' | 'filters' | 'fx'>('all');
+  const [showFilterHsl, setShowFilterHsl] = useState(false);
   const [videoFxCat, setVideoFxCat] = useState<VideoFxCategory>('All');
   const [fxIntensity, setFxIntensity] = useState<number>(blueprint.profile.fx_intensity ?? 0.8);
   const [emojiGroupCat, setEmojiGroupCat] = useState<EmojiSubGroup>('All');
@@ -2192,7 +2209,8 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       : '';
 
   useEffect(() => {
-    if (effectiveVideoUrl) {
+    if (effectiveVideoUrl && !didAutoStartPlayRef.current) {
+      didAutoStartPlayRef.current = true;
       setPaused(false);
     }
   }, [effectiveVideoUrl]);
@@ -2259,7 +2277,10 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
     : Math.max(0.25, activePlaybackSeg?.speed ?? 1.0);
   const isHighSpeedStepped = Boolean(effectiveVideoUrl) && !comparingOriginal && playbackSpeedForStepping > 4.0;
   const isReversedPreview = Boolean(effectiveVideoUrl) && !comparingOriginal && Boolean(activePlaybackSeg?.reversed);
-  const useSteppedPlaybackDriver = !effectiveVideoUrl || isHighSpeedStepped || isReversedPreview;
+  const isBlankPreview = !comparingOriginal && Boolean(activePlaybackSeg?.is_blank);
+  const activeVideoFailed = Boolean(effectiveVideoUrl && failedVideoUrls[effectiveVideoUrl]);
+  const useSteppedPlaybackDriver =
+    !effectiveVideoUrl || activeVideoFailed || isHighSpeedStepped || isReversedPreview || isBlankPreview;
 
   const pendingSeekRef = useRef<{
     targetSec: number;
@@ -2325,13 +2346,13 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       const nextT = nextRaw >= computedTotalDuration ? 0 : Number(nextRaw.toFixed(3));
       currentTimeRef.current = nextT;
       setCurrentTime(nextT);
-      if (proxyVideoUrl) {
+      if (proxyVideoUrl && !activeVideoFailed && !isBlankPreview) {
         const { sourceSec } = timelineToSourceRef.current(nextT);
         seekNativeVideo(sourceSec);
       }
     }, stepMs);
     return () => clearInterval(id);
-  }, [proxyVideoUrl, paused, computedTotalDuration, useSteppedPlaybackDriver]);
+  }, [proxyVideoUrl, paused, computedTotalDuration, useSteppedPlaybackDriver, activeVideoFailed, isBlankPreview]);
 
   function handleVideoStageTap() {
     const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
@@ -2341,8 +2362,10 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
     if (!nextPaused) {
       void stopAuditionSound();
       let targetTimeline = currentTimeRef.current;
+      let shouldSeek = false;
       if (targetTimeline >= computedTotalDuration - 0.12) {
         targetTimeline = 0;
+        shouldSeek = true;
       } else if (
         activeTool === 'speed' &&
         selectedSegment &&
@@ -2350,8 +2373,13 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
           targetTimeline >= selectedSegment.timeline_end_sec - 0.08)
       ) {
         targetTimeline = selectedSegment.timeline_start_sec;
+        shouldSeek = true;
       }
-      seekTo(targetTimeline);
+      if (shouldSeek) {
+        seekTo(targetTimeline);
+      } else {
+        syncAudioPlayersToTimeline(targetTimeline);
+      }
     }
     setTapFeedback(nextPaused ? 'pause' : 'play');
     if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
@@ -3190,6 +3218,33 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
     setEditActionHint('✓ Freeze frame inserted at slow-hold speed');
   }
 
+  function insertBlankSegment() {
+    if (!selectedSegment) return;
+    const blankSeg: TimelineSegment = {
+      ...selectedSegment,
+      segment_id: `seg_blank_${Date.now().toString().slice(-4)}`,
+      is_hook: false,
+      is_blank: true,
+      source_start_sec: 0,
+      source_end_sec: 2.0,
+      speed: 1.0,
+      volume: 0,
+      animation_in: 'none',
+      transition_in: 'hard_cut',
+    };
+    const insertIdx = blueprint.timeline_segments.findIndex(
+      s => s.segment_id === selectedSegment.segment_id,
+    );
+    const list = [...blueprint.timeline_segments];
+    list.splice(insertIdx >= 0 ? insertIdx + 1 : list.length, 0, blankSeg);
+    commitBlueprint({
+      ...blueprint,
+      timeline_segments: recomputeTimelinePositions(list),
+    });
+    setSelectedSegId(blankSeg.segment_id);
+    setEditActionHint('✓ Inserted 2.0s blank canvas pause clip');
+  }
+
   function applySpeedToAllSegments(speed: number) {
     const mapped = blueprint.timeline_segments.map(s => ({ ...s, speed }));
     commitBlueprint({
@@ -3711,30 +3766,23 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
 
   const aspect = blueprint.canvas.aspect_ratio;
   const cropMode = activePlaybackSeg?.crop_mode ?? 'fill';
-  const canvasRatioVal =
-    aspect === '16:9'
-      ? 16 / 9
-      : aspect === '4:5'
-        ? 4 / 5
-        : aspect === '1:1'
-          ? 1
-          : aspect === '4:3'
-            ? 4 / 3
-            : aspect === '2.35:1'
-              ? 2.35
-              : 9 / 16;
+  const canvasRatioVal = parseAspectRatioValue(aspect);
   const stageAspect =
-    cropMode === '1:1'
-      ? 1
-      : cropMode === '16:9'
-        ? 16 / 9
-        : cropMode === '4:5'
-          ? 4 / 5
-          : cropMode === '4:3'
-            ? 4 / 3
-            : cropMode === '2.35:1'
-              ? 2.35
-              : canvasRatioVal;
+    cropMode && cropMode !== 'fill' && cropMode !== 'fit' && cropMode !== 'free'
+      ? parseAspectRatioValue(cropMode)
+      : canvasRatioVal;
+  const computedStageBox = (() => {
+    if (viewportSize.width <= 20 || viewportSize.height <= 20) return null;
+    const availW = Math.max(80, viewportSize.width - 4);
+    const availH = Math.max(60, viewportSize.height - 4);
+    let fitW = Math.round(availH * stageAspect);
+    let fitH = Math.round(availH);
+    if (fitW > availW) {
+      fitW = Math.round(availW);
+      fitH = Math.max(48, Math.round(availW / Math.max(0.2, stageAspect)));
+    }
+    return { width: fitW, height: fitH };
+  })();
   const canvasBgColor = blueprint.canvas.background_hex || '#07090D';
   const canvasBgGradient = blueprint.canvas.background_gradient ?? null;
   const canvasBgBlur = Boolean(blueprint.canvas.background_blur);
@@ -3768,6 +3816,13 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   const vignetteVal = blueprint.profile.vignette ?? 0;
   const matteFadeVal = blueprint.profile.fade_matte ?? 0;
   const highlightsVal = blueprint.profile.highlights ?? 0;
+  const colorCurveVal = blueprint.profile.color_curve ?? {
+    channel: 'rgb' as const,
+    shadows: 0.25,
+    midtones: 0.5,
+    highlights: 0.75,
+  };
+  const filterHslVal = blueprint.profile.filter_hsl ?? { hue_deg: 0, sat_boost: 1.0, luma_shift: 0 };
   const maskSourceSeg = activeTool === 'mask' && selectedSegment ? selectedSegment : activePlaybackSeg;
   const activeMaskShape = maskSourceSeg?.mask_shape ?? 'none';
   const activeMaskScale = maskSourceSeg?.mask_scale ?? 1.0;
@@ -3940,8 +3995,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
     }),
   ).current;
 
-  const isCompactFitTool =
-    activeTool === 'trim' || activeTool === 'speed' || activeTool === 'rotate';
+  const hasActiveBottomSheet = activeTool !== null && !panelExpanded && !videoCollapsed;
 
   return (
     <View style={styles.container}>
@@ -3949,7 +4003,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       <View
         style={[
           styles.stageCard,
-          (fullscreenPreview || (!videoCollapsed && (activeTool === null || (isCompactFitTool && !panelExpanded)))) &&
+          (fullscreenPreview || (!videoCollapsed && (activeTool === null || !panelExpanded))) &&
             styles.flexOne,
         ]}
       >
@@ -4164,14 +4218,25 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
 
         <View
           testID="video-stage-viewport"
+          onLayout={e => {
+            const { width, height } = e.nativeEvent.layout;
+            if (width > 20 && height > 20) {
+              setViewportSize(prev =>
+                Math.abs(prev.width - width) > 2 || Math.abs(prev.height - height) > 2
+                  ? { width, height }
+                  : prev,
+              );
+            }
+          }}
           {...stageViewportPan.panHandlers}
           style={[
             styles.stageViewportWrap,
-            (fullscreenPreview || (!videoCollapsed && (activeTool === null || (isCompactFitTool && !panelExpanded)))) &&
+            (fullscreenPreview || (!videoCollapsed && (activeTool === null || !panelExpanded))) &&
               styles.flexOne,
           ]}
         >
           <View
+            testID="video-stage-frame"
             onLayout={e => {
               const { width, height } = e.nativeEvent.layout;
               if (width > 20 && height > 20) {
@@ -4184,14 +4249,13 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 ? styles.videoFrameAutoFill
                 : videoCollapsed
                   ? styles.videoFrameCollapsed
-                  : activeTool === null || (isCompactFitTool && !panelExpanded)
-                    ? styles.videoFrameAutoFill
-                    : panelExpanded
-                      ? styles.videoFrameExpandedSheet
-                      : timelineCollapsed
-                        ? styles.videoFrameMedium
-                        : styles.videoFrameCompact,
-              { aspectRatio: stageAspect, backgroundColor: canvasBgColor, padding: comparingOriginal ? 0 : canvasBgPadding },
+                  : computedStageBox
+                    ? { width: computedStageBox.width, height: computedStageBox.height }
+                    : activeTool === null || !panelExpanded
+                      ? styles.videoFrameAutoFill
+                      : styles.videoFrameExpandedSheet,
+              !computedStageBox && { aspectRatio: stageAspect },
+              { backgroundColor: canvasBgColor },
               !comparingOriginal && canvasFrameStyle === 'rounded' && styles.frameRounded,
               !comparingOriginal && canvasFrameStyle === 'neon' && styles.frameNeon,
               !comparingOriginal && canvasFrameStyle === 'polaroid' && styles.framePolaroid,
@@ -4204,6 +4268,48 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 <View style={[styles.gradStopBottom, { backgroundColor: canvasBgGradient[1] }]} />
               </View>
             ) : null}
+            {!comparingOriginal && canvasBgBlur ? (() => {
+              const liveBlurFrameUri =
+                (!isBlankPreview &&
+                  (thumbUrl(Math.max(0, Math.floor(currentTime)), activePlaybackSeg?.clip_id || firstClipId) ||
+                    sampleThumbUrl)) ||
+                '';
+              const blurIntensityAlpha = Math.min(0.45, Math.max(0.14, canvasBlurAmount / 90));
+              return (
+                <View testID="stage-bg-blur" pointerEvents="none" style={StyleSheet.absoluteFill}>
+                  <View style={[styles.gradStopTop, { backgroundColor: '#1e293b', opacity: 0.9 }]} />
+                  <View style={[styles.gradStopBottom, { backgroundColor: '#0f172a', opacity: 0.95 }]} />
+                  {liveBlurFrameUri ? (
+                    <Image
+                      testID="stage-bg-blur-img"
+                      fadeDuration={0}
+                      pointerEvents="none"
+                      source={{ uri: liveBlurFrameUri }}
+                      blurRadius={Math.max(4, Math.min(35, Math.round(canvasBlurAmount * 0.85)))}
+                      style={[
+                        StyleSheet.absoluteFill,
+                        { opacity: 0.94, transform: [{ scale: 1.16 }] },
+                      ]}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <View
+                      testID="stage-bg-blur-fallback"
+                      style={[
+                        StyleSheet.absoluteFill,
+                        { backgroundColor: 'rgba(148,163,184,0.22)' },
+                      ]}
+                    />
+                  )}
+                  <View
+                    style={[
+                      StyleSheet.absoluteFill,
+                      { backgroundColor: `rgba(7,9,13,${blurIntensityAlpha.toFixed(2)})` },
+                    ]}
+                  />
+                </View>
+              );
+            })() : null}
             {!comparingOriginal && canvasBgPattern !== 'none' && (
               <View
                 testID={`stage-bg-pattern-${canvasBgPattern}`}
@@ -4217,16 +4323,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 ]}
               />
             )}
-            {!comparingOriginal && canvasBgBlur && sampleThumbUrl ? (
-              <Image
-                fadeDuration={0}
-                pointerEvents="none"
-                source={{ uri: sampleThumbUrl }}
-                blurRadius={canvasBlurAmount}
-                style={[StyleSheet.absoluteFill, { opacity: 0.45 }]}
-                resizeMode="cover"
-              />
-            ) : null}
             <View
               pointerEvents="none"
               style={[
@@ -4236,6 +4332,8 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   bottom: comparingOriginal ? 0 : canvasBgPadding,
                   left: comparingOriginal ? 0 : canvasBgPadding,
                   right: comparingOriginal ? 0 : canvasBgPadding,
+                  borderRadius: !comparingOriginal && canvasBgPadding > 0 ? 8 : 0,
+                  overflow: 'hidden',
                   opacity: comparingOriginal ? 1 : Math.max(0.1, Math.min(1, activeClipOpacity)),
                 },
               ]}
@@ -4262,40 +4360,49 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 },
               ]}
             >
-              {isScreenActive && videoSource ? (
-                <Video
-                  key={`${effectiveVideoUrl}_${videoReloadKey}`}
-                  ref={videoRef}
-                  pointerEvents="none"
-                  source={videoSource}
-                  style={StyleSheet.absoluteFill}
-                  resizeMode={!comparingOriginal && cropMode === 'fit' ? 'contain' : 'cover'}
-                  viewType={Platform.OS === 'android' ? 1 : 0}
-                  controls={false}
-                  focusable={false}
-                  shutterColor="transparent"
-                  hideShutterView
-                  disableFocus
-                  mixWithOthers="mix"
-                  ignoreSilentSwitch="ignore"
-                  bufferConfig={VIDEO_BUFFER_CONFIG}
-                  progressUpdateInterval={120}
-                  paused={!isScreenActive || paused || isHighSpeedStepped || isReversedPreview}
-                  volume={Math.max(0, Math.min(1, voiceVol * (activePlaybackSeg?.volume ?? 1)))}
-                  muted={
-                    previewMuted ||
-                    voiceMutedEffective ||
-                    (activePlaybackSeg?.volume ?? 1) === 0 ||
-                    isHighSpeedStepped ||
-                    isReversedPreview
-                  }
+              {!activeVideoFailed && isScreenActive && videoSource ? (
+                <View pointerEvents="none" style={[StyleSheet.absoluteFill, isBlankPreview && { opacity: 0 }]}>
+                  <Video
+                    key={`${effectiveVideoUrl}_${videoReloadKey}`}
+                    ref={videoRef}
+                    pointerEvents="none"
+                    source={videoSource}
+                    style={StyleSheet.absoluteFill}
+                    resizeMode={!comparingOriginal && cropMode === 'fit' ? 'contain' : 'cover'}
+                    viewType={Platform.OS === 'android' ? 1 : 0}
+                    controls={false}
+                    focusable={false}
+                    shutterColor="transparent"
+                    hideShutterView
+                    disableFocus
+                    mixWithOthers="mix"
+                    ignoreSilentSwitch="ignore"
+                    bufferConfig={VIDEO_BUFFER_CONFIG}
+                    progressUpdateInterval={120}
+                    paused={!isScreenActive || paused || isHighSpeedStepped || isReversedPreview || isBlankPreview}
+                    volume={Math.max(0, Math.min(1, voiceVol * (activePlaybackSeg?.volume ?? 1)))}
+                    muted={
+                      previewMuted ||
+                      voiceMutedEffective ||
+                      (activePlaybackSeg?.volume ?? 1) === 0 ||
+                      isHighSpeedStepped ||
+                      isReversedPreview ||
+                      isBlankPreview
+                    }
                   rate={comparingOriginal ? 1.0 : Math.min(4.0, Math.max(0.25, activePlaybackSpeed))}
                   repeat={false}
                   onError={() => {
                     pendingSeekRef.current = null;
-                    setPaused(true);
+                    if (effectiveVideoUrl) {
+                      setFailedVideoUrls(prev =>
+                        prev[effectiveVideoUrl] ? prev : { ...prev, [effectiveVideoUrl]: true },
+                      );
+                    }
                   }}
                   onLoad={() => {
+                    if (effectiveVideoUrl && failedVideoUrls[effectiveVideoUrl]) {
+                      setFailedVideoUrls(prev => ({ ...prev, [effectiveVideoUrl]: false }));
+                    }
                     const { sourceSec } = timelineTimeToSourceTime(currentTimeRef.current);
                     if (sourceSec > 0.05) {
                       seekNativeVideo(sourceSec);
@@ -4387,12 +4494,20 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                     seekTo(0);
                     setVideoReloadKey(k => k + 1);
                   }}
-                />
-              ) : sampleThumbUrl ? (
+                  />
+                </View>
+              ) : (sampleThumbUrl || activeClipId) && !isBlankPreview ? (
                 <Image
                   fadeDuration={0}
                   pointerEvents="none"
-                  source={{ uri: sampleThumbUrl }}
+                  source={{
+                    uri:
+                      (activeVideoFailed
+                        ? thumbUrl(Math.max(0.2, Math.floor(currentTime)), activeClipId)
+                        : '') ||
+                      thumbUrl(Math.max(0.2, Math.floor(currentTime)), activeClipId) ||
+                      sampleThumbUrl,
+                  }}
                   style={StyleSheet.absoluteFill}
                   resizeMode={!comparingOriginal && cropMode === 'fit' ? 'contain' : 'cover'}
                 />
@@ -4482,6 +4597,29 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 ]}
               />
             )}
+            {!comparingOriginal &&
+              (Math.abs(filterHslVal.hue_deg) > 1 ||
+                Math.abs(filterHslVal.sat_boost - 1.0) > 0.03 ||
+                Math.abs(filterHslVal.luma_shift) > 0.02) && (() => {
+                const hNorm = ((filterHslVal.hue_deg % 360) + 360) % 360;
+                const hueCol =
+                  Math.abs(filterHslVal.hue_deg) > 1
+                    ? hNorm < 90
+                      ? `rgba(251,146,60,${Math.min(0.22, Math.abs(filterHslVal.hue_deg) / 180)})`
+                      : hNorm < 210
+                        ? `rgba(52,211,153,${Math.min(0.22, Math.abs(filterHslVal.hue_deg) / 180)})`
+                        : `rgba(96,165,250,${Math.min(0.22, Math.abs(filterHslVal.hue_deg) / 180)})`
+                    : filterHslVal.luma_shift >= 0
+                      ? `rgba(255,255,255,${Math.min(0.24, Math.abs(filterHslVal.luma_shift))})`
+                      : `rgba(2,6,23,${Math.min(0.28, Math.abs(filterHslVal.luma_shift))})`;
+                return (
+                  <View
+                    testID="stage-filter-hsl-overlay"
+                    pointerEvents="none"
+                    style={[StyleSheet.absoluteFill, { backgroundColor: hueCol }]}
+                  />
+                );
+              })()}
             {!comparingOriginal && activeVideoFx.tint !== 'transparent' && (
               <View
                 pointerEvents="none"
@@ -4727,6 +4865,33 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 ]}
               />
             )}
+            {!comparingOriginal &&
+              (Math.abs(colorCurveVal.shadows - 0.25) > 0.02 ||
+                Math.abs(colorCurveVal.midtones - 0.5) > 0.02 ||
+                Math.abs(colorCurveVal.highlights - 0.75) > 0.02) && (() => {
+                const delta =
+                  (colorCurveVal.shadows - 0.25) * 0.5 +
+                  (colorCurveVal.midtones - 0.5) +
+                  (colorCurveVal.highlights - 0.75) * 0.5;
+                const alpha = Math.min(0.26, Math.abs(delta) * 0.36);
+                const tint =
+                  colorCurveVal.channel === 'r'
+                    ? delta >= 0
+                      ? `rgba(248,113,113,${alpha})`
+                      : `rgba(34,211,238,${alpha})`
+                    : colorCurveVal.channel === 'g'
+                      ? delta >= 0
+                        ? `rgba(74,222,128,${alpha})`
+                        : `rgba(217,70,239,${alpha})`
+                      : colorCurveVal.channel === 'b'
+                        ? delta >= 0
+                          ? `rgba(96,165,250,${alpha})`
+                          : `rgba(250,204,21,${alpha})`
+                        : delta >= 0
+                          ? `rgba(255,255,255,${alpha})`
+                          : `rgba(2,6,23,${alpha})`;
+                return <View testID="stage-color-curve-tint" pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: tint }]} />;
+              })()}
             {!comparingOriginal && activeMaskShape !== 'none' && (
               <StageMaskOverlay
                 shape={activeMaskShape}
@@ -4741,6 +4906,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 matteColor={canvasBgColor || '#07090D'}
                 primaryColor={theme.primary}
                 isEditing={activeTool === 'mask'}
+                onTapStage={handleVideoStageTap}
                 onCommitPosition={(nx, ny) => {
                   if (maskSourceSeg) {
                     updateSegment(maskSourceSeg.segment_id, { mask_x_pct: nx, mask_y_pct: ny });
@@ -4972,39 +5138,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
         </View>
       </View>
 
-      {/* ZONE 4: CUTFIT COLLAPSIBLE PARALLEL MULTI-STREAM TIMELINE (VIDEO | TEXT | PIP | MUSIC) */}
-      {!fullscreenPreview && activeTool !== null && timelineCollapsed && (
-        <View testID="timeline-collapsed-bar" style={styles.timelineCollapsedBar}>
-          <Pressable
-            testID="timeline-collapse-toggle"
-            accessibilityRole="button"
-            accessibilityLabel="Expand timeline tracks"
-            onPress={() => {
-              triggerSmoothLayout();
-              setTimelineCollapsed(false);
-              setPanelExpanded(false);
-            }}
-            style={styles.timelineCollapsedPill}
-          >
-            <StudioIcon name="film" size={12} color={theme.primary} />
-            <Text style={styles.timelineCollapsedText}>Timeline · {activeVideoSegments.length} clip(s)</Text>
-            <StudioIcon name="chevronDown" size={12} color={theme.primary} />
-          </Pressable>
-          <View style={styles.timelineMiniScrubWrap}>
-            <View
-              style={[
-                styles.timelineMiniScrubFill,
-                {
-                  width: `${Math.min(100, Math.max(0, (currentTime / Math.max(0.5, computedTotalDuration)) * 100))}%`,
-                },
-              ]}
-            />
-          </View>
-          <Text style={styles.timelineMiniTime}>
-            {currentTime.toFixed(1)}s / {computedTotalDuration.toFixed(1)}s
-          </Text>
-        </View>
-      )}
+      {/* ZONE 4: CUTFIT COLLAPSIBLE PARALLEL MULTI-STREAM TIMELINE (MERGED HANDLE WHEN COLLAPSED TO MAXIMIZE VIDEO STAGE) */}
       {!fullscreenPreview && (activeTool === null || !timelineCollapsed) && (
       <View testID="parallel-timeline-studio" style={[styles.timelineWindow, activeTool !== null && styles.timelineWindowCompact]}>
         <View style={styles.parallelTimelineGrid}>
@@ -5230,7 +5364,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 >
                   {overlays.length === 0 && stickers.length === 0 ? (
                     <Pressable onPress={() => setActiveTool('text')} style={styles.emptyLaneTap}>
-                      <Text style={styles.emptyLaneText}>+ Tap to add Text / Stickers (Drag &amp; Resize)</Text>
+                      <Text style={styles.emptyLaneText}>+ Text / Sticker</Text>
                     </Pressable>
                   ) : (
                     <ScrollView nestedScrollEnabled showsVerticalScrollIndicator={overlays.length + stickers.length > 2}>
@@ -5342,7 +5476,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                       }}
                       style={styles.emptyLaneTap}
                     >
-                      <Text style={styles.emptyLaneText}>+ Tap to add Music track (Drag &amp; Resize)</Text>
+                      <Text style={styles.emptyLaneText}>+ Music</Text>
                     </Pressable>
                   ) : (
                     <DraggableResizableSpanBar
@@ -5419,23 +5553,44 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
           style={styles.sheetHandleWrap}
         >
           <View style={styles.sheetHandleBar}>
-            <Text numberOfLines={1} style={styles.sheetHandleTitle}>
-              {activeTool === 'canvas'
-                ? 'Canvas'
-                : activeTool === 'background'
-                  ? 'Background'
-                  : activeTool === 'trim'
-                  ? 'Edit'
-                  : activeTool === 'filter'
-                    ? 'Filters'
-                    : activeTool === 'transform'
-                      ? 'Crop'
-                      : activeTool === 'text'
-                        ? 'Text'
-                        : activeTool === 'stickers'
-                          ? 'Stickers'
-                          : activeTool.charAt(0).toUpperCase() + activeTool.slice(1)}
-            </Text>
+            <View style={styles.sheetLeftCluster}>
+              {timelineCollapsed && (
+                <View testID="timeline-collapsed-bar">
+                  <Pressable
+                    testID="timeline-collapse-toggle"
+                    accessibilityRole="button"
+                    accessibilityLabel="Expand timeline tracks"
+                    onPress={() => {
+                      triggerSmoothLayout();
+                      setTimelineCollapsed(false);
+                      setPanelExpanded(false);
+                    }}
+                    style={styles.timelineCollapsedPill}
+                  >
+                    <StudioIcon name="film" size={11} color={theme.primary} />
+                    <Text style={styles.timelineCollapsedText}>{activeVideoSegments.length}</Text>
+                    <StudioIcon name="chevronDown" size={11} color={theme.primary} />
+                  </Pressable>
+                </View>
+              )}
+              <Text numberOfLines={1} style={styles.sheetHandleTitle}>
+                {activeTool === 'canvas'
+                  ? 'Canvas'
+                  : activeTool === 'background'
+                    ? 'Background'
+                    : activeTool === 'trim'
+                    ? 'Edit'
+                    : activeTool === 'filter'
+                      ? 'Filters'
+                      : activeTool === 'transform'
+                        ? 'Crop'
+                        : activeTool === 'text'
+                          ? 'Text'
+                          : activeTool === 'stickers'
+                            ? 'Stickers'
+                            : activeTool.charAt(0).toUpperCase() + activeTool.slice(1)}
+              </Text>
+            </View>
             <View testID="edit-apply-scope-bar" style={styles.scopeSegTrack}>
               <Pressable
                 testID="apply-scope-one-btn"
@@ -5446,11 +5601,11 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               >
                 <StudioIcon
                   name="check"
-                  size={11}
+                  size={10}
                   color={applyScope === 'clip' ? theme.onPrimary : theme.textSecondary}
                 />
                 <Text style={[styles.scopeSegText, applyScope === 'clip' && styles.scopeSegTextActive]}>
-                  1 Clip
+                  1
                 </Text>
               </Pressable>
               <Pressable
@@ -5462,7 +5617,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               >
                 <StudioIcon
                   name="doubleCheck"
-                  size={11}
+                  size={10}
                   color={applyScope === 'all' ? theme.onPrimary : theme.textSecondary}
                 />
                 <Text style={[styles.scopeSegText, applyScope === 'all' && styles.scopeSegTextActive]}>
@@ -5527,8 +5682,10 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
         testID="editor-workspace-scroll"
         style={
           activeTool !== null
-            ? isCompactFitTool && !panelExpanded
-              ? styles.workspacePaneSnug
+            ? hasActiveBottomSheet
+              ? timelineCollapsed
+                ? styles.workspacePaneSnugFull
+                : styles.workspacePaneSnugTimeline
               : styles.workspacePane
             : styles.aiStripPane
         }
@@ -5653,33 +5810,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       {/* TOOL 1: CLEAR LABELED CLIP EDIT BAR (NO REPEATS) */}
       {activeTool === 'trim' && selectedSegment && (
         <View testID="clip-edit-icon-bar" style={styles.card}>
-          <View style={styles.rowBetween}>
-            <Text testID="edit-usage-guide" numberOfLines={1} style={[styles.helperNote, styles.flexOne]}>
-              Tap any option below · Use ✓ (1 Clip) or ✓✓ (All) above
-            </Text>
-            <Pressable
-              testID="edit-guide-toggle-btn"
-              accessibilityRole="button"
-              accessibilityLabel="Toggle Edit tool guide"
-              onPress={() => setShowEditGuide(v => !v)}
-              style={[styles.actionPill, showEditGuide && styles.actionPillActive]}
-            >
-              <Text style={[styles.actionPillText, showEditGuide && styles.actionPillTextActive]}>
-                {showEditGuide ? 'Hide Guide' : '? Guide'}
-              </Text>
-            </Pressable>
-          </View>
-          {showEditGuide && (
-            <View testID="edit-guide-card" style={styles.editGuideCard}>
-              <Text style={styles.editGuideText}>
-                • Split: Cuts the selected clip into 2 clips at the red playhead.{'\n'}
-                • Trim In / Out: Cuts the start or end of the clip to the playhead.{'\n'}
-                • Duplicate / Freeze: Clones clip, or inserts a 2s slow still frame.{'\n'}
-                • Order ◀▶ / Shift ◀▶: Moves clip position in timeline or slides source window.{'\n'}
-                • Reverse / Fade / Mute / Vol: Play backwards, 0.5s fade in/out, or audio level.
-              </Text>
-            </View>
-          )}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.iconActionStrip}>
             <Pressable
               testID="split-segment-btn"
@@ -5734,6 +5864,15 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
             >
               <StudioIcon name="freeze" size={16} color={theme.primary} />
               <Text style={styles.clipActionLabel}>Freeze</Text>
+            </Pressable>
+            <Pressable
+              testID="insert-blank-segment-btn"
+              accessibilityLabel="Insert blank canvas pause clip"
+              onPress={insertBlankSegment}
+              style={styles.clipActionTile}
+            >
+              <StudioIcon name="canvas" size={15} color={theme.primary} />
+              <Text style={styles.clipActionLabel}>Blank</Text>
             </Pressable>
             <Pressable
               testID="replace-clip-btn"
@@ -6002,29 +6141,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               </View>
             </View>
 
-            <View style={styles.textSubTabTrack}>
-              {(
-                [
-                  { id: 'normal', label: 'Standard (0.25x–20x)' },
-                  { id: 'curve', label: 'Velocity Ramps' },
-                ] as const
-              ).map(m => {
-                const active = speedSubTab === m.id;
-                return (
-                  <Pressable
-                    key={m.id}
-                    testID={`speed-mode-${m.id}`}
-                    onPress={() => setSpeedSubTab(m.id)}
-                    style={[styles.textSubTabBtn, active && styles.textSubTabBtnActive]}
-                  >
-                    <Text style={[styles.textSubTabText, active && styles.textSubTabTextActive]}>
-                      {m.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
             <StudioProgressSlider
               sliderTestID="speed-progress-slider"
               decTestID="speed-dec-btn"
@@ -6033,13 +6149,16 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               fraction={speedToFraction(curSp)}
               defaultFraction={0.25}
               styles={styles}
-              onChangeFraction={frac =>
-                updateScopedSegments(
-                  selectedSegment.segment_id,
-                  { speed: fractionToSpeed(frac) },
-                  'Speed',
-                )
-              }
+              onChangeFraction={frac => {
+                const nextSp = fractionToSpeed(frac);
+                const reqKey: PlanFeatureKey | null =
+                  nextSp > 10 ? 'speed_20x' : nextSp > 4 ? 'speed_10x' : null;
+                if (reqKey && !hasPlanAccess(planId, reqKey)) {
+                  onRequestUpgrade?.(reqKey, `${formatSpeedLabel(nextSp)} Speed`);
+                  return;
+                }
+                updateScopedSegments(selectedSegment.segment_id, { speed: nextSp }, 'Speed');
+              }}
               onDec={() => {
                 const step = curSp > 5 ? 1.0 : curSp > 2 ? 0.5 : 0.25;
                 updateScopedSegments(
@@ -6050,135 +6169,37 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               }}
               onInc={() => {
                 const step = curSp >= 5 ? 1.0 : curSp >= 2 ? 0.5 : 0.25;
-                updateScopedSegments(
-                  selectedSegment.segment_id,
-                  { speed: Number(Math.min(20.0, curSp + step).toFixed(2)) },
-                  'Speed',
-                );
+                const nextSp = Number(Math.min(20.0, curSp + step).toFixed(2));
+                const reqKey: PlanFeatureKey | null =
+                  nextSp > 10 ? 'speed_20x' : nextSp > 4 ? 'speed_10x' : null;
+                if (reqKey && !hasPlanAccess(planId, reqKey)) {
+                  onRequestUpgrade?.(reqKey, `${formatSpeedLabel(nextSp)} Speed`);
+                  return;
+                }
+                updateScopedSegments(selectedSegment.segment_id, { speed: nextSp }, 'Speed');
               }}
             />
 
-            <SpeedEnvelopeGraph speed={curSp} rawSec={rawSegSec} accent={theme.primary} />
-
-            {speedSubTab === 'normal' ? (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
-                {NUMERIC_SPEED_CHIPS.map(sp => {
-                  const activeSp = Math.abs(curSp - sp) < 0.04;
-                  const reqKey: PlanFeatureKey | null =
-                    sp > 10 ? 'speed_20x' : sp > 4 ? 'speed_10x' : null;
-                  const locked = Boolean(reqKey && !hasPlanAccess(planId, reqKey));
-                  const outSec = Math.max(0.1, rawSegSec / sp);
-                  return (
-                    <Pressable
-                      key={`spd_${sp}`}
-                      testID={`speed-preset-${sp}`}
-                      onPress={() => {
-                        if (locked && reqKey) {
-                          onRequestUpgrade?.(reqKey, `${formatSpeedLabel(sp)} Speed`);
-                          return;
-                        }
-                        updateScopedSegments(selectedSegment.segment_id, { speed: sp }, `${sp}x`);
-                      }}
-                      style={[
-                        styles.visualSpeedCard,
-                        activeSp && styles.visualSpeedCardActive,
-                        locked && styles.lockedBtnOpacity,
-                      ]}
-                    >
-                      <VelocityCurveGraphic
-                        speed={sp}
-                        accent={activeSp ? theme.primary : '#94a3b8'}
-                        width={54}
-                        height={26}
-                      />
-                      <Text style={[styles.visualSpeedMult, activeSp && styles.miniPillTextActive]}>
-                        {formatSpeedLabel(sp)}{locked ? ' 🔒' : ''}
-                      </Text>
-                      <Text style={styles.visualSpeedSub}>{outSec.toFixed(1)}s</Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            ) : (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
-                {SPEED_RAMP_PRESETS.map(rmp => {
-                  const activeRamp = Math.abs(curSp - rmp.speed) < 0.06;
-                  const locked = rmp.speed > 4 && !hasPlanAccess(planId, 'speed_10x');
-                  return (
-                    <Pressable
-                      key={rmp.id}
-                      testID={`speed-ramp-${rmp.id}`}
-                      onPress={() => {
-                        if (locked) {
-                          onRequestUpgrade?.('speed_10x', `${rmp.label} Velocity Curve`);
-                          return;
-                        }
-                        updateScopedSegments(
-                          selectedSegment.segment_id,
-                          {
-                            speed: rmp.speed,
-                            zoom_keyframes: [{ at_sec: 0, scale: rmp.zoomScale ?? 1.1, easing: 'punch' }],
-                          },
-                          `${rmp.label} Curve`,
-                        );
-                      }}
-                      style={[
-                        styles.visualSpeedCard,
-                        { width: 92, borderColor: activeRamp ? rmp.accent : theme.border },
-                        activeRamp && { backgroundColor: `${rmp.accent}1f` },
-                        locked && styles.lockedBtnOpacity,
-                      ]}
-                    >
-                      <VelocityCurveGraphic
-                        points={rmp.points}
-                        accent={rmp.accent}
-                        width={62}
-                        height={28}
-                      />
-                      <Text style={[styles.visualSpeedMult, { fontSize: 11, color: rmp.accent }]}>
-                        {rmp.label}{locked ? ' 🔒' : ''}
-                      </Text>
-                      <Text style={styles.visualSpeedSub}>{rmp.desc}</Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            )}
+            <View testID="speed-scale-ruler" style={styles.speedScaleRow}>
+              {['0.25x', '1x', '2x', '5x', '10x', '20x'].map(tick => (
+                <Text key={tick} style={styles.speedScaleTick}>
+                  {tick}
+                </Text>
+              ))}
+            </View>
           </View>
         );
       })()}
 
-      {/* TOOL 2B: CANVAS (ASPECT RATIO + FIT/FILL + BLUR/COLOR BACKGROUND) */}
+      {/* TOOL 2B: CANVAS (ASPECT RATIO + FILL/FIT + FRAME BORDERS) */}
       {activeTool === 'canvas' && (
         <View testID="canvas-studio-panel" style={styles.card}>
           <View style={styles.rowBetween}>
             <View style={styles.stageActions}>
-              <StudioIcon name="canvas" size={15} color={theme.primary} />
+              <StudioIcon name="canvas" size={14} color={theme.primary} />
               <Text style={styles.cardTitle}>Canvas</Text>
             </View>
             <View style={styles.stageActions}>
-              <Pressable
-                testID="canvas-reset-btn"
-                accessibilityLabel="Reset background"
-                onPress={() =>
-                  commitBlueprint({
-                    ...blueprint,
-                    canvas: {
-                      ...blueprint.canvas,
-                      background_hex: '#07090D',
-                      background_gradient: null,
-                      background_blur: false,
-                      background_blur_amount: 20,
-                      background_padding: 0,
-                      background_pattern: 'none',
-                      frame_style: 'none',
-                    },
-                  })
-                }
-                style={styles.actionPill}
-              >
-                <StudioIcon name="refresh" size={12} color={theme.textSecondary} />
-              </Pressable>
               {selectedSegment && (
                 <Pressable
                   testID="canvas-fit-fill-btn"
@@ -6206,10 +6227,29 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   </Text>
                 </Pressable>
               )}
+              <Pressable
+                testID="canvas-reset-btn"
+                accessibilityLabel="Reset canvas framing"
+                onPress={() =>
+                  commitBlueprint({
+                    ...blueprint,
+                    canvas: {
+                      ...blueprint.canvas,
+                      aspect_ratio: '9:16',
+                      width: 1080,
+                      height: 1920,
+                      frame_style: 'none',
+                    },
+                  })
+                }
+                style={styles.actionPill}
+              >
+                <StudioIcon name="refresh" size={12} color={theme.textSecondary} />
+              </Pressable>
             </View>
           </View>
 
-          {/* Visual Aspect Ratio Boxes */}
+          {/* Aspect Ratio Wireframes */}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
             {CANVAS_ASPECT_PRESETS.map(ca => {
               const active = blueprint.canvas.aspect_ratio === ca.id;
@@ -6251,51 +6291,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
             })}
           </ScrollView>
 
-          {/* Visual Background Color / Gradient / Blur Swatch Circles */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-            {CANVAS_BG_PRESETS.map(bg => {
-              const active = bg.blur
-                ? Boolean(blueprint.canvas.background_blur)
-                : bg.gradient
-                  ? !blueprint.canvas.background_blur &&
-                    blueprint.canvas.background_gradient?.[0] === bg.gradient[0]
-                  : !blueprint.canvas.background_blur &&
-                    !blueprint.canvas.background_gradient &&
-                    (blueprint.canvas.background_hex || '#07090D') === bg.hex;
-              return (
-                <Pressable
-                  key={bg.id}
-                  testID={`canvas-bg-${bg.id}`}
-                  accessibilityLabel={bg.label}
-                  onPress={() =>
-                    commitBlueprint({
-                      ...blueprint,
-                      canvas: {
-                        ...blueprint.canvas,
-                        background_hex: bg.hex,
-                        background_gradient: bg.gradient ?? null,
-                        background_blur: Boolean(bg.blur),
-                      },
-                    })
-                  }
-                  style={[styles.canvasCircleWrap, active && styles.canvasCircleWrapActive]}
-                >
-                  <View style={[styles.canvasCircleSwatch, { backgroundColor: bg.hex }]}>
-                    {bg.gradient ? (
-                      <>
-                        <View style={[styles.swatchHalfTop, { backgroundColor: bg.gradient[0] }]} />
-                        <View style={[styles.swatchHalfBottom, { backgroundColor: bg.gradient[1] }]} />
-                      </>
-                    ) : bg.blur ? (
-                      <StudioIcon name="sparkles" size={14} color="#f8fafc" />
-                    ) : null}
-                  </View>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-
-          {/* Visual Frame & Pattern Icon Strip */}
+          {/* Frame Border Styles */}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
             {CANVAS_FRAME_OPTIONS.map(fr => {
               const active = (blueprint.canvas.frame_style ?? 'none') === fr.id;
@@ -6328,150 +6324,44 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 </Pressable>
               );
             })}
-            {CANVAS_PATTERN_OPTIONS.map(pat => {
-              const active = (blueprint.canvas.background_pattern ?? 'none') === pat.id;
-              return (
-                <Pressable
-                  key={pat.id}
-                  testID={`canvas-pattern-${pat.id}`}
-                  accessibilityLabel={pat.label}
-                  onPress={() =>
-                    commitBlueprint({
-                      ...blueprint,
-                      canvas: { ...blueprint.canvas, background_pattern: pat.id },
-                    })
-                  }
-                  style={[styles.canvasVisualTile, active && styles.canvasVisualTileActive]}
-                >
-                  <View style={styles.canvasPatternPreview}>
-                    {pat.id === 'grid' && (
-                      <View style={styles.canvasPatGridIcon} />
-                    )}
-                    {pat.id === 'dots' && (
-                      <View style={styles.canvasPatDotsRow}>
-                        <View style={styles.canvasPatDot} />
-                        <View style={styles.canvasPatDot} />
-                      </View>
-                    )}
-                    {pat.id === 'stripes' && (
-                      <View style={styles.canvasPatStripeIcon} />
-                    )}
-                    {pat.id === 'vignette_glow' && (
-                      <View style={[styles.canvasPatGlowIcon, { backgroundColor: theme.primary }]} />
-                    )}
-                  </View>
-                  <Text numberOfLines={1} style={[styles.canvasMiniLabel, active && styles.miniPillTextActive]}>
-                    {pat.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
           </ScrollView>
-
-          <StudioProgressSlider
-            sliderTestID="canvas-padding-slider"
-            decTestID="canvas-padding-dec"
-            incTestID="canvas-padding-inc"
-            label="Inset"
-            valueText={`${canvasBgPadding}px`}
-            fraction={canvasBgPadding / 24}
-            defaultFraction={0}
-            styles={styles}
-            onChangeFraction={f =>
-              commitBlueprint({
-                ...blueprint,
-                canvas: { ...blueprint.canvas, background_padding: Math.round(f * 24) },
-              })
-            }
-            onDec={() =>
-              commitBlueprint({
-                ...blueprint,
-                canvas: { ...blueprint.canvas, background_padding: Math.max(0, canvasBgPadding - 4) },
-              })
-            }
-            onInc={() =>
-              commitBlueprint({
-                ...blueprint,
-                canvas: { ...blueprint.canvas, background_padding: Math.min(24, canvasBgPadding + 4) },
-              })
-            }
-          />
-          <StudioProgressSlider
-            sliderTestID="canvas-blur-slider"
-            decTestID="canvas-blur-dec"
-            incTestID="canvas-blur-inc"
-            label="Blur Amt"
-            valueText={`${canvasBlurAmount}px`}
-            fraction={(canvasBlurAmount - 5) / 35}
-            defaultFraction={15 / 35}
-            styles={styles}
-            onChangeFraction={f =>
-              commitBlueprint({
-                ...blueprint,
-                canvas: {
-                  ...blueprint.canvas,
-                  background_blur: true,
-                  background_blur_amount: Math.round(5 + f * 35),
-                },
-              })
-            }
-            onDec={() =>
-              commitBlueprint({
-                ...blueprint,
-                canvas: {
-                  ...blueprint.canvas,
-                  background_blur: true,
-                  background_blur_amount: Math.max(5, canvasBlurAmount - 5),
-                },
-              })
-            }
-            onInc={() =>
-              commitBlueprint({
-                ...blueprint,
-                canvas: {
-                  ...blueprint.canvas,
-                  background_blur: true,
-                  background_blur_amount: Math.min(40, canvasBlurAmount + 5),
-                },
-              })
-            }
-          />
         </View>
       )}
 
-      {/* TOOL 2C: DEDICATED BACKGROUND STUDIO (BLUR / COLOR / GRADIENT / PATTERN / INSET) */}
+      {/* TOOL 2C: DEDICATED BACKGROUND STUDIO (BLUR / COLOR / GRADIENT / PATTERN / MARGIN) */}
       {activeTool === 'background' && (
         <View testID="background-studio-panel" style={styles.card}>
           <View style={styles.rowBetween}>
             <View style={styles.stageActions}>
-              <StudioIcon name="sun" size={15} color={theme.primary} />
-              <Text style={styles.cardTitle}>Background Studio</Text>
+              <StudioIcon name="sun" size={14} color={theme.primary} />
+              <Text style={styles.cardTitle}>Background</Text>
             </View>
             <View style={styles.stageActions}>
-              {selectedSegment && (
-                <Pressable
-                  testID="bg-fit-frame-btn"
-                  onPress={() =>
-                    updateScopedSegments(
-                      selectedSegment.segment_id,
-                      { crop_mode: (selectedSegment.crop_mode ?? 'fill') === 'fit' ? 'fill' : 'fit' },
-                      'Background Fit',
-                    )
-                  }
-                  style={[styles.actionPill, (selectedSegment.crop_mode ?? 'fill') === 'fit' && styles.actionPillActive]}
-                >
-                  <Text
-                    style={[
-                      styles.actionPillText,
-                      (selectedSegment.crop_mode ?? 'fill') === 'fit' && styles.actionPillTextActive,
-                    ]}
-                  >
-                    {(selectedSegment.crop_mode ?? 'fill') === 'fit' ? 'Fit ON' : 'Fit Video'}
-                  </Text>
-                </Pressable>
-              )}
+              <Pressable
+                testID="bg-blur-toggle-btn"
+                onPress={() =>
+                  commitBlueprint({
+                    ...blueprint,
+                    canvas: {
+                      ...blueprint.canvas,
+                      background_blur: !canvasBgBlur,
+                      background_blur_amount: canvasBgBlur ? canvasBlurAmount : Math.max(16, canvasBlurAmount),
+                      background_padding:
+                        !canvasBgBlur && (blueprint.canvas.background_padding ?? 0) === 0
+                          ? 12
+                          : blueprint.canvas.background_padding,
+                    },
+                  })
+                }
+                style={[styles.actionPill, canvasBgBlur && styles.actionPillActive]}
+              >
+                <Text style={[styles.actionPillText, canvasBgBlur && styles.actionPillTextActive]}>
+                  {canvasBgBlur ? `Blur ${canvasBlurAmount}px` : 'Blur'}
+                </Text>
+              </Pressable>
               <Pressable
                 testID="background-reset-btn"
+                accessibilityLabel="Reset background"
                 onPress={() =>
                   commitBlueprint({
                     ...blueprint,
@@ -6493,7 +6383,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
             </View>
           </View>
 
-          <Text style={styles.label}>Color, Gradient &amp; Blur Swatches</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
             {CANVAS_BG_PRESETS.map(bg => {
               const active = bg.blur
@@ -6539,7 +6428,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
             })}
           </ScrollView>
 
-          <Text style={styles.label}>Pattern Texture</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
             {CANVAS_PATTERN_OPTIONS.map(pat => {
               const active = (blueprint.canvas.background_pattern ?? 'none') === pat.id;
@@ -6585,7 +6473,9 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
 
           <StudioProgressSlider
             sliderTestID="bg-padding-slider"
-            label="Frame Margin"
+            decTestID="bg-padding-dec"
+            incTestID="bg-padding-inc"
+            label="Margin"
             valueText={`${canvasBgPadding}px`}
             fraction={canvasBgPadding / 24}
             defaultFraction={0}
@@ -6596,24 +6486,42 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 canvas: { ...blueprint.canvas, background_padding: Math.round(f * 24) },
               })
             }
+            onDec={() =>
+              commitBlueprint({
+                ...blueprint,
+                canvas: { ...blueprint.canvas, background_padding: Math.max(0, canvasBgPadding - 4) },
+              })
+            }
+            onInc={() =>
+              commitBlueprint({
+                ...blueprint,
+                canvas: { ...blueprint.canvas, background_padding: Math.min(24, canvasBgPadding + 4) },
+              })
+            }
           />
           <StudioProgressSlider
             sliderTestID="bg-blur-slider"
-            label="Blur Strength"
-            valueText={`${canvasBlurAmount}px`}
-            fraction={(canvasBlurAmount - 5) / 35}
-            defaultFraction={15 / 35}
+            label="Blur"
+            valueText={canvasBgBlur ? `${canvasBlurAmount}px` : 'Off'}
+            fraction={canvasBgBlur ? canvasBlurAmount / 40 : 0}
+            defaultFraction={0.5}
             styles={styles}
-            onChangeFraction={f =>
+            onChangeFraction={f => {
+              const nextAmt = Math.round(f * 40);
+              const enableBlur = nextAmt >= 3;
               commitBlueprint({
                 ...blueprint,
                 canvas: {
                   ...blueprint.canvas,
-                  background_blur: true,
-                  background_blur_amount: Math.round(5 + f * 35),
+                  background_blur: enableBlur,
+                  background_blur_amount: enableBlur ? Math.max(4, nextAmt) : 0,
+                  background_padding:
+                    enableBlur && (blueprint.canvas.background_padding ?? 0) === 0
+                      ? 12
+                      : blueprint.canvas.background_padding,
                 },
-              })
-            }
+              });
+            }}
           />
         </View>
       )}
@@ -6621,7 +6529,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       {/* TOOL 3: VISUAL ANIMATION & TRANSITION STUDIO */}
       {activeTool === 'animate' && selectedSegment && (
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Visual Motion ({ANIMATION_PRESETS.length}) &amp; Transitions ({TRANSITION_OPTIONS.length})</Text>
+          <Text style={styles.cardTitle}>Motion</Text>
 
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
             {(['All', 'In', 'Out', 'Combo', 'Camera', 'FX'] as const).map(cat => (
@@ -6691,8 +6599,9 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                       return;
                     }
                     updateScopedSegments(selectedSegment.segment_id, { animation_in: an.id }, an.label);
-                    if (selectedSegment.timeline_start_sec !== undefined) {
-                      seekTo(selectedSegment.timeline_start_sec);
+                    const sStart = selectedSegment.timeline_start_sec ?? 0;
+                    if (!selectedSegment.reversed && Math.abs(currentTime - sStart) > 0.12) {
+                      seekTo(sStart);
                     }
                     triggerLiveAnimation(an.id);
                   }}
@@ -6724,13 +6633,12 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   <Text numberOfLines={1} style={[styles.thumbCardLabel, active && styles.thumbCardLabelActive]}>
                     {an.label}{animLocked ? ' 🔒' : ''}
                   </Text>
-                  <Text numberOfLines={1} style={styles.thumbCardSub}>{an.cat}</Text>
                 </Pressable>
               );
             })}
           </ScrollView>
 
-          <Text style={styles.label}>Visual Transitions ({TRANSITION_OPTIONS.length})</Text>
+          <Text style={styles.label}>Transitions</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
             {TRANSITION_OPTIONS.map(tr => {
               const active = selectedSegment.transition_in === tr.id;
@@ -6771,7 +6679,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       {activeTool === 'filter' && (
         <View style={styles.card}>
           <View style={styles.rowBetween}>
-            <Text style={styles.cardTitle}>Filters &amp; Visual FX</Text>
+            <Text style={styles.cardTitle}>Filters &amp; FX</Text>
             <View style={styles.stageActions}>
               <Pressable
                 testID="filter-auto-clarity-btn"
@@ -6809,7 +6717,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                     effectiveColorLut === 'crystal_clear.cube' && styles.actionPillTextActive,
                   ]}
                 >
-                  Auto Clarity
+                  Clarity
                 </Text>
               </Pressable>
               <Pressable
@@ -6847,9 +6755,9 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
           <View style={styles.textSubTabTrack}>
             {(
               [
-                { id: 'all', label: 'All Studio' },
-                { id: 'filters', label: `Filters (${COLOR_FILTERS.length})` },
-                { id: 'fx', label: `Visual FX (${VIDEO_FX_OPTIONS.length})` },
+                { id: 'all', label: 'All' },
+                { id: 'filters', label: 'Filters' },
+                { id: 'fx', label: 'Effects' },
               ] as const
             ).map(vw => {
               const active = filterFxView === vw.id;
@@ -6940,9 +6848,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                       <Text numberOfLines={1} style={[styles.thumbCardLabel, active && styles.thumbCardLabelActive]}>
                         {flt.label}
                       </Text>
-                      <Text numberOfLines={1} style={styles.thumbCardSub}>
-                        {flt.desc}
-                      </Text>
                     </Pressable>
                   );
                 })}
@@ -6952,25 +6857,224 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 sliderTestID="filter-strength-slider"
                 decTestID="filter-strength-dec"
                 incTestID="filter-strength-inc"
-                label="Filter Mix"
+                label="Mix"
                 valueText={`${Math.round(filterIntensity * 100)}%`}
                 fraction={filterIntensity}
                 defaultFraction={1.0}
                 styles={styles}
-                onChangeFraction={frac => setFilterIntensity(Number(frac.toFixed(2)))}
-                onDec={() => setFilterIntensity(v => Number(Math.max(0, v - 0.1).toFixed(2)))}
-                onInc={() => setFilterIntensity(v => Number(Math.min(1, v + 0.1).toFixed(2)))}
+                onChangeFraction={frac => {
+                  const nextV = Number(frac.toFixed(2));
+                  setFilterIntensity(nextV);
+                  commitBlueprint({
+                    ...blueprint,
+                    profile: { ...blueprint.profile, filter_intensity: nextV },
+                  });
+                }}
+                onDec={() => {
+                  const nextV = Number(Math.max(0, filterIntensity - 0.1).toFixed(2));
+                  setFilterIntensity(nextV);
+                  commitBlueprint({
+                    ...blueprint,
+                    profile: { ...blueprint.profile, filter_intensity: nextV },
+                  });
+                }}
+                onInc={() => {
+                  const nextV = Number(Math.min(1, filterIntensity + 0.1).toFixed(2));
+                  setFilterIntensity(nextV);
+                  commitBlueprint({
+                    ...blueprint,
+                    profile: { ...blueprint.profile, filter_intensity: nextV },
+                  });
+                }}
               />
+
+              {/* Filter Options: Quick Strength Presets, Raw Compare & HSL Tuner */}
+              <View testID="filter-options-bar" style={styles.trackStrip}>
+                {[
+                  { id: 'subtle', label: '45%', val: 0.45 },
+                  { id: 'balanced', label: '75%', val: 0.75 },
+                  { id: 'full', label: '100%', val: 1.0 },
+                ].map(opt => {
+                  const activeOpt = Math.abs(filterIntensity - opt.val) < 0.05;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      testID={`filter-opt-${opt.id}`}
+                      onPress={() => {
+                        setFilterIntensity(opt.val);
+                        commitBlueprint({
+                          ...blueprint,
+                          profile: { ...blueprint.profile, filter_intensity: opt.val },
+                        });
+                      }}
+                      style={[styles.miniPill, activeOpt && styles.miniPillActive]}
+                    >
+                      <Text style={[styles.miniPillText, activeOpt && styles.miniPillTextActive]}>
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+                <Pressable
+                  testID="filter-hsl-toggle-btn"
+                  onPress={() => setShowFilterHsl(v => !v)}
+                  style={[styles.miniPill, showFilterHsl && styles.miniPillActive]}
+                >
+                  <Text style={[styles.miniPillText, showFilterHsl && styles.miniPillTextActive]}>
+                    HSL
+                  </Text>
+                </Pressable>
+                <Pressable
+                  testID="filter-compare-btn"
+                  onPress={() => setComparingOriginal(v => !v)}
+                  style={[styles.miniPill, comparingOriginal && styles.miniPillActive]}
+                >
+                  <Text style={[styles.miniPillText, comparingOriginal && styles.miniPillTextActive]}>
+                    {comparingOriginal ? 'Raw ON' : 'Before'}
+                  </Text>
+                </Pressable>
+              </View>
+
+              {showFilterHsl && (
+                <View testID="filter-hsl-panel" style={styles.curvePanel}>
+                  <View style={styles.rowBetween}>
+                    <Text style={styles.label}>HSL</Text>
+                    <Pressable
+                      testID="filter-hsl-reset-btn"
+                      onPress={() =>
+                        commitBlueprint({
+                          ...blueprint,
+                          profile: { ...blueprint.profile, filter_hsl: undefined },
+                        })
+                      }
+                      style={styles.miniPill}
+                    >
+                      <Text style={styles.miniPillText}>Reset</Text>
+                    </Pressable>
+                  </View>
+                  <StudioProgressSlider
+                    sliderTestID="filter-hue-slider"
+                    decTestID="filter-hue-dec"
+                    incTestID="filter-hue-inc"
+                    label="Hue"
+                    valueText={`${filterHslVal.hue_deg >= 0 ? '+' : ''}${Math.round(filterHslVal.hue_deg)}°`}
+                    fraction={(filterHslVal.hue_deg + 45) / 90}
+                    defaultFraction={0.5}
+                    styles={styles}
+                    onChangeFraction={f =>
+                      commitBlueprint({
+                        ...blueprint,
+                        profile: {
+                          ...blueprint.profile,
+                          filter_hsl: { ...filterHslVal, hue_deg: Math.round(-45 + f * 90) },
+                        },
+                      })
+                    }
+                    onDec={() =>
+                      commitBlueprint({
+                        ...blueprint,
+                        profile: {
+                          ...blueprint.profile,
+                          filter_hsl: { ...filterHslVal, hue_deg: Math.max(-45, filterHslVal.hue_deg - 5) },
+                        },
+                      })
+                    }
+                    onInc={() =>
+                      commitBlueprint({
+                        ...blueprint,
+                        profile: {
+                          ...blueprint.profile,
+                          filter_hsl: { ...filterHslVal, hue_deg: Math.min(45, filterHslVal.hue_deg + 5) },
+                        },
+                      })
+                    }
+                  />
+                  <StudioProgressSlider
+                    sliderTestID="filter-hsl-sat-slider"
+                    decTestID="filter-hsl-sat-dec"
+                    incTestID="filter-hsl-sat-inc"
+                    label="Sat"
+                    valueText={`${Math.round(filterHslVal.sat_boost * 100)}%`}
+                    fraction={(filterHslVal.sat_boost - 0.5) / 1.3}
+                    defaultFraction={0.5 / 1.3}
+                    styles={styles}
+                    onChangeFraction={f =>
+                      commitBlueprint({
+                        ...blueprint,
+                        profile: {
+                          ...blueprint.profile,
+                          filter_hsl: { ...filterHslVal, sat_boost: Number((0.5 + f * 1.3).toFixed(2)) },
+                        },
+                      })
+                    }
+                    onDec={() =>
+                      commitBlueprint({
+                        ...blueprint,
+                        profile: {
+                          ...blueprint.profile,
+                          filter_hsl: { ...filterHslVal, sat_boost: Number(Math.max(0.5, filterHslVal.sat_boost - 0.1).toFixed(2)) },
+                        },
+                      })
+                    }
+                    onInc={() =>
+                      commitBlueprint({
+                        ...blueprint,
+                        profile: {
+                          ...blueprint.profile,
+                          filter_hsl: { ...filterHslVal, sat_boost: Number(Math.min(1.8, filterHslVal.sat_boost + 0.1).toFixed(2)) },
+                        },
+                      })
+                    }
+                  />
+                  <StudioProgressSlider
+                    sliderTestID="filter-hsl-luma-slider"
+                    decTestID="filter-hsl-luma-dec"
+                    incTestID="filter-hsl-luma-inc"
+                    label="Light"
+                    valueText={`${filterHslVal.luma_shift >= 0 ? '+' : ''}${Math.round(filterHslVal.luma_shift * 100)}%`}
+                    fraction={(filterHslVal.luma_shift + 0.25) / 0.5}
+                    defaultFraction={0.5}
+                    styles={styles}
+                    onChangeFraction={f =>
+                      commitBlueprint({
+                        ...blueprint,
+                        profile: {
+                          ...blueprint.profile,
+                          filter_hsl: { ...filterHslVal, luma_shift: Number((-0.25 + f * 0.5).toFixed(2)) },
+                        },
+                      })
+                    }
+                    onDec={() =>
+                      commitBlueprint({
+                        ...blueprint,
+                        profile: {
+                          ...blueprint.profile,
+                          filter_hsl: { ...filterHslVal, luma_shift: Number(Math.max(-0.25, filterHslVal.luma_shift - 0.05).toFixed(2)) },
+                        },
+                      })
+                    }
+                    onInc={() =>
+                      commitBlueprint({
+                        ...blueprint,
+                        profile: {
+                          ...blueprint.profile,
+                          filter_hsl: { ...filterHslVal, luma_shift: Number(Math.min(0.25, filterHslVal.luma_shift + 0.05).toFixed(2)) },
+                        },
+                      })
+                    }
+                  />
+                </View>
+              )}
             </>
           )}
 
           {filterFxView !== 'filters' && (
             <>
               <View style={styles.rowBetween}>
-                <Text style={styles.label}>Visual Effects Studio ({VIDEO_FX_OPTIONS.length})</Text>
+                <Text style={styles.label}>Effects</Text>
                 <Pressable onPress={() => toggleTool('adjust')} style={styles.actionPill}>
                   <StudioIcon name="sliders" size={13} color={theme.primary} />
-                  <Text style={styles.actionPillText}>Pro Adjust</Text>
+                  <Text style={styles.actionPillText}>Adjust</Text>
                 </Pressable>
               </View>
 
@@ -7047,7 +7151,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                       <Text numberOfLines={1} style={[styles.effectTitle, active && styles.miniPillTextActive]}>
                         {fx.label}{locked ? ' 🔒' : ''}
                       </Text>
-                      <Text numberOfLines={1} style={styles.effectDesc}>{fx.desc}</Text>
                     </Pressable>
                   );
                 })}
@@ -7098,7 +7201,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       {activeTool === 'adjust' && (
         <View style={styles.card}>
           <View style={styles.rowBetween}>
-            <Text style={styles.cardTitle}>Pro Color Adjust</Text>
+            <Text style={styles.cardTitle}>Adjust</Text>
             <View style={styles.stageActions}>
               <Pressable
                 testID="adjust-auto-enhance-btn"
@@ -7113,7 +7216,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               >
                 <StudioIcon name="sparkles" size={12} color={theme.onPrimary} />
                 <Text style={[styles.actionPillText, styles.actionPillTextActive]}>
-                  Auto Master{!hasPlanAccess(planId, 'ai_auto_master') ? ' 🔒' : ''}
+                  Auto{!hasPlanAccess(planId, 'ai_auto_master') ? ' 🔒' : ''}
                 </Text>
               </Pressable>
               <Pressable
@@ -7129,6 +7232,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                       vignette: 0,
                       fade_matte: 0,
                       highlights: 0,
+                      color_curve: undefined,
                     },
                   })
                 }
@@ -7362,12 +7466,248 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               })
             }
           />
+
+          {/* RGB Tone Curves (Shadows / Midtones / Highlights across Master, R, G, B) */}
+          <View testID="adjust-curves-panel" style={styles.curvePanel}>
+            <View style={styles.rowBetween}>
+              <Text style={styles.label}>Curves</Text>
+              <Pressable
+                testID="curve-reset-btn"
+                onPress={() =>
+                  commitBlueprint({
+                    ...blueprint,
+                    profile: { ...blueprint.profile, color_curve: undefined },
+                  })
+                }
+                style={styles.miniPill}
+              >
+                <Text style={styles.miniPillText}>Reset</Text>
+              </Pressable>
+            </View>
+            <View style={styles.curveBodyRow}>
+              <Svg width={78} height={58} viewBox="0 0 78 58" style={styles.curveSvgBox}>
+                <Rect x={1} y={1} width={76} height={56} rx={6} fill="#0b1220" stroke="#1e293b" strokeWidth={1} />
+                <Path d="M 4 54 L 74 4" stroke="rgba(148,163,184,0.28)" strokeWidth={1} strokeDasharray="3 3" fill="none" />
+                {(() => {
+                  const y0 = 54;
+                  const x1 = 21.5;
+                  const y1 = 54 - colorCurveVal.shadows * 50;
+                  const x2 = 39;
+                  const y2 = 54 - colorCurveVal.midtones * 50;
+                  const x3 = 56.5;
+                  const y3 = 54 - colorCurveVal.highlights * 50;
+                  const strokeCol =
+                    colorCurveVal.channel === 'r'
+                      ? '#f87171'
+                      : colorCurveVal.channel === 'g'
+                        ? '#4ade80'
+                        : colorCurveVal.channel === 'b'
+                          ? '#60a5fa'
+                          : '#e2e8f0';
+                  return (
+                    <>
+                      <Path
+                        d={`M 4 ${y0} L ${x1} ${y1.toFixed(1)} L ${x2} ${y2.toFixed(1)} L ${x3} ${y3.toFixed(1)} L 74 4`}
+                        stroke={strokeCol}
+                        strokeWidth={2}
+                        fill="none"
+                      />
+                      <Circle cx={x1} cy={y1} r={2.8} fill={strokeCol} />
+                      <Circle cx={x2} cy={y2} r={2.8} fill={strokeCol} />
+                      <Circle cx={x3} cy={y3} r={2.8} fill={strokeCol} />
+                    </>
+                  );
+                })()}
+              </Svg>
+              <View style={styles.curveChannelsCol}>
+                <View style={styles.curveChannelRow}>
+                  {(
+                    [
+                      { id: 'rgb', label: 'Master', color: '#e2e8f0' },
+                      { id: 'r', label: 'R', color: '#f87171' },
+                      { id: 'g', label: 'G', color: '#4ade80' },
+                      { id: 'b', label: 'B', color: '#60a5fa' },
+                    ] as const
+                  ).map(ch => {
+                    const activeCh = colorCurveVal.channel === ch.id;
+                    return (
+                      <Pressable
+                        key={ch.id}
+                        testID={`curve-ch-${ch.id}`}
+                        onPress={() =>
+                          commitBlueprint({
+                            ...blueprint,
+                            profile: {
+                              ...blueprint.profile,
+                              color_curve: { ...colorCurveVal, channel: ch.id },
+                            },
+                          })
+                        }
+                        style={[styles.miniPill, activeCh && { borderColor: ch.color, backgroundColor: `${ch.color}22` }]}
+                      >
+                        <Text style={[styles.miniPillText, activeCh && { color: ch.color }]}>{ch.label}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <StudioProgressSlider
+                  sliderTestID="curve-shadows-slider"
+                  decTestID="curve-shadows-dec"
+                  incTestID="curve-shadows-inc"
+                  label="Shadows"
+                  valueText={`${Math.round(colorCurveVal.shadows * 100)}%`}
+                  fraction={colorCurveVal.shadows}
+                  defaultFraction={0.25}
+                  styles={styles}
+                  onChangeFraction={f =>
+                    commitBlueprint({
+                      ...blueprint,
+                      profile: {
+                        ...blueprint.profile,
+                        color_curve: { ...colorCurveVal, shadows: Number(Math.max(0.05, Math.min(0.65, f)).toFixed(2)) },
+                      },
+                    })
+                  }
+                  onDec={() =>
+                    commitBlueprint({
+                      ...blueprint,
+                      profile: {
+                        ...blueprint.profile,
+                        color_curve: { ...colorCurveVal, shadows: Number(Math.max(0.05, colorCurveVal.shadows - 0.05).toFixed(2)) },
+                      },
+                    })
+                  }
+                  onInc={() =>
+                    commitBlueprint({
+                      ...blueprint,
+                      profile: {
+                        ...blueprint.profile,
+                        color_curve: { ...colorCurveVal, shadows: Number(Math.min(0.65, colorCurveVal.shadows + 0.05).toFixed(2)) },
+                      },
+                    })
+                  }
+                />
+                <StudioProgressSlider
+                  sliderTestID="curve-midtones-slider"
+                  decTestID="curve-midtones-dec"
+                  incTestID="curve-midtones-inc"
+                  label="Midtones"
+                  valueText={`${Math.round(colorCurveVal.midtones * 100)}%`}
+                  fraction={colorCurveVal.midtones}
+                  defaultFraction={0.5}
+                  styles={styles}
+                  onChangeFraction={f =>
+                    commitBlueprint({
+                      ...blueprint,
+                      profile: {
+                        ...blueprint.profile,
+                        color_curve: { ...colorCurveVal, midtones: Number(Math.max(0.15, Math.min(0.85, f)).toFixed(2)) },
+                      },
+                    })
+                  }
+                  onDec={() =>
+                    commitBlueprint({
+                      ...blueprint,
+                      profile: {
+                        ...blueprint.profile,
+                        color_curve: { ...colorCurveVal, midtones: Number(Math.max(0.15, colorCurveVal.midtones - 0.05).toFixed(2)) },
+                      },
+                    })
+                  }
+                  onInc={() =>
+                    commitBlueprint({
+                      ...blueprint,
+                      profile: {
+                        ...blueprint.profile,
+                        color_curve: { ...colorCurveVal, midtones: Number(Math.min(0.85, colorCurveVal.midtones + 0.05).toFixed(2)) },
+                      },
+                    })
+                  }
+                />
+                <StudioProgressSlider
+                  sliderTestID="curve-highlights-slider"
+                  decTestID="curve-highlights-dec"
+                  incTestID="curve-highlights-inc"
+                  label="Highs"
+                  valueText={`${Math.round(colorCurveVal.highlights * 100)}%`}
+                  fraction={colorCurveVal.highlights}
+                  defaultFraction={0.75}
+                  styles={styles}
+                  onChangeFraction={f =>
+                    commitBlueprint({
+                      ...blueprint,
+                      profile: {
+                        ...blueprint.profile,
+                        color_curve: { ...colorCurveVal, highlights: Number(Math.max(0.35, Math.min(0.95, f)).toFixed(2)) },
+                      },
+                    })
+                  }
+                  onDec={() =>
+                    commitBlueprint({
+                      ...blueprint,
+                      profile: {
+                        ...blueprint.profile,
+                        color_curve: { ...colorCurveVal, highlights: Number(Math.max(0.35, colorCurveVal.highlights - 0.05).toFixed(2)) },
+                      },
+                    })
+                  }
+                  onInc={() =>
+                    commitBlueprint({
+                      ...blueprint,
+                      profile: {
+                        ...blueprint.profile,
+                        color_curve: { ...colorCurveVal, highlights: Number(Math.min(0.95, colorCurveVal.highlights + 0.05).toFixed(2)) },
+                      },
+                    })
+                  }
+                />
+              </View>
+            </View>
+          </View>
         </View>
       )}
 
       {/* TOOL 5: CROP FRAME RATIO, ZOOM & FRAME SIZE (NO DUPLICATE ROTATE) */}
       {activeTool === 'transform' && selectedSegment && (
         <View style={styles.card}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.cardTitle}>Crop</Text>
+            <View style={styles.stageActions}>
+              <Pressable
+                testID="crop-minimize-btn"
+                accessibilityLabel="Minimize crop frame"
+                onPress={() =>
+                  updateScopedSegments(selectedSegment.segment_id, {
+                    zoom_keyframes: [{ at_sec: 0, scale: Number(Math.min(3.0, segZoom + 0.35).toFixed(2)), easing: 'punch' }],
+                  }, 'Tighten Crop')
+                }
+                style={styles.actionPill}
+              >
+                <StudioIcon name="minimize" size={12} color={theme.primary} />
+                <Text style={styles.actionPillText}>Zoom In</Text>
+              </Pressable>
+              <Pressable
+                testID="crop-maximize-btn"
+                accessibilityLabel="Maximize crop frame"
+                onPress={() =>
+                  updateScopedSegments(selectedSegment.segment_id, {
+                    crop_focal_point: { x: 0.5, y: 0.5 },
+                    zoom_keyframes: [{ at_sec: 0, scale: 1.0, easing: 'punch' }],
+                  }, 'Full Frame')
+                }
+                style={[styles.actionPill, segZoom <= 1.02 && styles.actionPillActive]}
+              >
+                <StudioIcon
+                  name="maximize"
+                  size={12}
+                  color={segZoom <= 1.02 ? theme.onPrimary : theme.primary}
+                />
+                <Text style={[styles.actionPillText, segZoom <= 1.02 && styles.actionPillTextActive]}>
+                  Full 1x
+                </Text>
+              </Pressable>
+            </View>
+          </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
             {CROP_MODES.map(cm => {
               const active = (selectedSegment.crop_mode ?? 'fill') === cm.id;
@@ -7414,7 +7754,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
             }
           />
 
-          <Text style={styles.label}>Camera Keyframe Motion</Text>
+          <Text style={styles.label}>Motion</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
             {(
               [
@@ -7460,42 +7800,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               );
             })}
           </ScrollView>
-
-          <View style={styles.iconActionStrip}>
-            <Pressable
-              testID="crop-minimize-btn"
-              accessibilityLabel="Minimize crop frame"
-              onPress={() =>
-                updateScopedSegments(selectedSegment.segment_id, {
-                  zoom_keyframes: [{ at_sec: 0, scale: Number(Math.min(3.0, segZoom + 0.35).toFixed(2)), easing: 'punch' }],
-                }, 'Tighten Crop')
-              }
-              style={styles.clipActionTile}
-            >
-              <StudioIcon name="minimize" size={16} color={theme.primary} />
-              <Text style={styles.clipActionLabel}>Zoom In</Text>
-            </Pressable>
-            <Pressable
-              testID="crop-maximize-btn"
-              accessibilityLabel="Maximize crop frame"
-              onPress={() =>
-                updateScopedSegments(selectedSegment.segment_id, {
-                  crop_focal_point: { x: 0.5, y: 0.5 },
-                  zoom_keyframes: [{ at_sec: 0, scale: 1.0, easing: 'punch' }],
-                }, 'Full Frame')
-              }
-              style={[styles.clipActionTile, segZoom <= 1.02 && styles.iconActionBtnActive]}
-            >
-              <StudioIcon
-                name="maximize"
-                size={16}
-                color={segZoom <= 1.02 ? theme.onPrimary : theme.primary}
-              />
-              <Text style={[styles.clipActionLabel, segZoom <= 1.02 && styles.clipActionLabelActive]}>
-                Full 1x
-              </Text>
-            </Pressable>
-          </View>
         </View>
       )}
 
@@ -7713,121 +8017,123 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
             })}
           </ScrollView>
           {(selectedSegment.mask_shape ?? 'none') !== 'none' && (
-            <View style={styles.maskFeatherRow}>
-              {[
-                { label: '0px', feather: 0, ringWidth: 1.5, ringOpacity: 0.9 },
-                { label: '8px', feather: 8, ringWidth: 4, ringOpacity: 0.55 },
-                { label: '18px', feather: 18, ringWidth: 7, ringOpacity: 0.3 },
-              ].map(fp => {
-                const activeF = Math.abs((selectedSegment.mask_feather ?? 0) - fp.feather) <= 1.5;
-                return (
-                  <Pressable
-                    key={fp.label}
-                    testID={`mask-feather-preset-${fp.feather}`}
-                    onPress={() =>
-                      updateScopedSegments(
-                        selectedSegment.segment_id,
-                        { mask_feather: fp.feather },
-                        `Feather ${fp.label}`,
-                      )
-                    }
-                    style={[styles.maskFeatherTile, activeF && styles.maskFeatherTileActive]}
-                  >
-                    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-                      <Circle
-                        cx="12"
-                        cy="12"
-                        r="7"
-                        fill={activeF ? theme.primary : theme.textSecondary}
-                        fillOpacity={0.25}
-                        stroke={activeF ? theme.primary : theme.textSecondary}
-                        strokeWidth={fp.ringWidth}
-                        strokeOpacity={fp.ringOpacity}
-                      />
-                    </Svg>
-                    <Text style={[styles.maskTileLabel, activeF && styles.maskTileLabelActive]}>
-                      {fp.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            <>
+              <View style={styles.maskFeatherRow}>
+                {[
+                  { label: '0px', feather: 0, ringWidth: 1.5, ringOpacity: 0.9 },
+                  { label: '8px', feather: 8, ringWidth: 4, ringOpacity: 0.55 },
+                  { label: '18px', feather: 18, ringWidth: 7, ringOpacity: 0.3 },
+                ].map(fp => {
+                  const activeF = Math.abs((selectedSegment.mask_feather ?? 0) - fp.feather) <= 1.5;
+                  return (
+                    <Pressable
+                      key={fp.label}
+                      testID={`mask-feather-preset-${fp.feather}`}
+                      onPress={() =>
+                        updateScopedSegments(
+                          selectedSegment.segment_id,
+                          { mask_feather: fp.feather },
+                          `Feather ${fp.label}`,
+                        )
+                      }
+                      style={[styles.maskFeatherTile, activeF && styles.maskFeatherTileActive]}
+                    >
+                      <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+                        <Circle
+                          cx="12"
+                          cy="12"
+                          r="7"
+                          fill={activeF ? theme.primary : theme.textSecondary}
+                          fillOpacity={0.25}
+                          stroke={activeF ? theme.primary : theme.textSecondary}
+                          strokeWidth={fp.ringWidth}
+                          strokeOpacity={fp.ringOpacity}
+                        />
+                      </Svg>
+                      <Text style={[styles.maskTileLabel, activeF && styles.maskTileLabelActive]}>
+                        {fp.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <StudioProgressSlider
+                sliderTestID="mask-scale-slider"
+                decTestID="mask-scale-dec"
+                incTestID="mask-scale-inc"
+                label="Aperture"
+                valueText={`${Math.round((selectedSegment.mask_scale ?? 1.0) * 100)}%`}
+                fraction={((selectedSegment.mask_scale ?? 1.0) - 0.2) / 0.8}
+                defaultFraction={1.0}
+                styles={styles}
+                onChangeFraction={f =>
+                  updateScopedSegments(selectedSegment.segment_id, {
+                    mask_scale: Number(Math.max(0.2, Math.min(1.0, 0.2 + f * 0.8)).toFixed(2)),
+                  }, 'Mask Scale')
+                }
+                onDec={() =>
+                  updateScopedSegments(selectedSegment.segment_id, {
+                    mask_scale: Number(Math.max(0.2, (selectedSegment.mask_scale ?? 1.0) - 0.15).toFixed(2)),
+                  }, 'Mask Scale')
+                }
+                onInc={() =>
+                  updateScopedSegments(selectedSegment.segment_id, {
+                    mask_scale: Number(Math.min(1.0, (selectedSegment.mask_scale ?? 1.0) + 0.15).toFixed(2)),
+                  }, 'Mask Scale')
+                }
+              />
+              <StudioProgressSlider
+                sliderTestID="mask-rotate-slider"
+                decTestID="mask-rotate-dec"
+                incTestID="mask-rotate-inc"
+                label="Angle"
+                valueText={`${(selectedSegment.mask_rotation_deg ?? 0) >= 0 ? '+' : ''}${Math.round(selectedSegment.mask_rotation_deg ?? 0)}°`}
+                fraction={((selectedSegment.mask_rotation_deg ?? 0) + 45) / 90}
+                defaultFraction={0.5}
+                styles={styles}
+                onChangeFraction={f =>
+                  updateScopedSegments(selectedSegment.segment_id, {
+                    mask_rotation_deg: Number((-45 + f * 90).toFixed(0)),
+                  }, 'Mask Angle')
+                }
+                onDec={() =>
+                  updateScopedSegments(selectedSegment.segment_id, {
+                    mask_rotation_deg: Math.max(-45, (selectedSegment.mask_rotation_deg ?? 0) - 5),
+                  }, 'Mask Angle')
+                }
+                onInc={() =>
+                  updateScopedSegments(selectedSegment.segment_id, {
+                    mask_rotation_deg: Math.min(45, (selectedSegment.mask_rotation_deg ?? 0) + 5),
+                  }, 'Mask Angle')
+                }
+              />
+              <StudioProgressSlider
+                sliderTestID="mask-feather-slider"
+                decTestID="mask-feather-dec"
+                incTestID="mask-feather-inc"
+                label="Soft Edge"
+                valueText={`${Math.round(selectedSegment.mask_feather ?? 0)}px`}
+                fraction={(selectedSegment.mask_feather ?? 0) / 20}
+                defaultFraction={0}
+                styles={styles}
+                onChangeFraction={f =>
+                  updateScopedSegments(selectedSegment.segment_id, {
+                    mask_feather: Number(Math.max(0, Math.min(20, f * 20)).toFixed(1)),
+                  }, 'Soft Edge')
+                }
+                onDec={() =>
+                  updateScopedSegments(selectedSegment.segment_id, {
+                    mask_feather: Number(Math.max(0, (selectedSegment.mask_feather ?? 0) - 4).toFixed(1)),
+                  }, 'Soft Edge')
+                }
+                onInc={() =>
+                  updateScopedSegments(selectedSegment.segment_id, {
+                    mask_feather: Number(Math.min(20, (selectedSegment.mask_feather ?? 0) + 4).toFixed(1)),
+                  }, 'Soft Edge')
+                }
+              />
+            </>
           )}
-          <StudioProgressSlider
-            sliderTestID="mask-scale-slider"
-            decTestID="mask-scale-dec"
-            incTestID="mask-scale-inc"
-            label="Aperture"
-            valueText={`${Math.round((selectedSegment.mask_scale ?? 1.0) * 100)}%`}
-            fraction={((selectedSegment.mask_scale ?? 1.0) - 0.2) / 0.8}
-            defaultFraction={1.0}
-            styles={styles}
-            onChangeFraction={f =>
-              updateScopedSegments(selectedSegment.segment_id, {
-                mask_scale: Number(Math.max(0.2, Math.min(1.0, 0.2 + f * 0.8)).toFixed(2)),
-              }, 'Mask Scale')
-            }
-            onDec={() =>
-              updateScopedSegments(selectedSegment.segment_id, {
-                mask_scale: Number(Math.max(0.2, (selectedSegment.mask_scale ?? 1.0) - 0.15).toFixed(2)),
-              }, 'Mask Scale')
-            }
-            onInc={() =>
-              updateScopedSegments(selectedSegment.segment_id, {
-                mask_scale: Number(Math.min(1.0, (selectedSegment.mask_scale ?? 1.0) + 0.15).toFixed(2)),
-              }, 'Mask Scale')
-            }
-          />
-          <StudioProgressSlider
-            sliderTestID="mask-rotate-slider"
-            decTestID="mask-rotate-dec"
-            incTestID="mask-rotate-inc"
-            label="Angle"
-            valueText={`${(selectedSegment.mask_rotation_deg ?? 0) >= 0 ? '+' : ''}${Math.round(selectedSegment.mask_rotation_deg ?? 0)}°`}
-            fraction={((selectedSegment.mask_rotation_deg ?? 0) + 45) / 90}
-            defaultFraction={0.5}
-            styles={styles}
-            onChangeFraction={f =>
-              updateScopedSegments(selectedSegment.segment_id, {
-                mask_rotation_deg: Number((-45 + f * 90).toFixed(0)),
-              }, 'Mask Angle')
-            }
-            onDec={() =>
-              updateScopedSegments(selectedSegment.segment_id, {
-                mask_rotation_deg: Math.max(-45, (selectedSegment.mask_rotation_deg ?? 0) - 5),
-              }, 'Mask Angle')
-            }
-            onInc={() =>
-              updateScopedSegments(selectedSegment.segment_id, {
-                mask_rotation_deg: Math.min(45, (selectedSegment.mask_rotation_deg ?? 0) + 5),
-              }, 'Mask Angle')
-            }
-          />
-          <StudioProgressSlider
-            sliderTestID="mask-feather-slider"
-            decTestID="mask-feather-dec"
-            incTestID="mask-feather-inc"
-            label="Soft Edge"
-            valueText={`${Math.round(selectedSegment.mask_feather ?? 0)}px`}
-            fraction={(selectedSegment.mask_feather ?? 0) / 20}
-            defaultFraction={0}
-            styles={styles}
-            onChangeFraction={f =>
-              updateScopedSegments(selectedSegment.segment_id, {
-                mask_feather: Number(Math.max(0, Math.min(20, f * 20)).toFixed(1)),
-              }, 'Soft Edge')
-            }
-            onDec={() =>
-              updateScopedSegments(selectedSegment.segment_id, {
-                mask_feather: Number(Math.max(0, (selectedSegment.mask_feather ?? 0) - 4).toFixed(1)),
-              }, 'Soft Edge')
-            }
-            onInc={() =>
-              updateScopedSegments(selectedSegment.segment_id, {
-                mask_feather: Number(Math.min(20, (selectedSegment.mask_feather ?? 0) + 4).toFixed(1)),
-              }, 'Soft Edge')
-            }
-          />
           <StudioProgressSlider
             sliderTestID="clip-opacity-slider"
             decTestID="clip-opacity-dec"
@@ -7860,7 +8166,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       {activeTool === 'pip' && (
         <View style={styles.card}>
           <View style={styles.rowBetween}>
-            <Text style={styles.cardTitle}>PIP Studio ({pipOverlays.length})</Text>
+            <Text style={styles.cardTitle}>PIP ({pipOverlays.length})</Text>
             <View style={styles.stageActions}>
               <Pressable testID="pip-import-media-btn" onPress={handleImportPipMedia} style={[styles.actionPill, styles.actionPillActive]}>
                 <Text style={styles.actionPillTextActive}>+ Media</Text>
@@ -7912,11 +8218,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
             ))}
           </ScrollView>
 
-          {pipOverlays.length === 0 ? (
-            <Text style={styles.helperNote}>
-              Add a PIP cutout to overlay a synced reaction cam, angle cut, or shape frame — drag on video or resize corner ⤡.
-            </Text>
-          ) : (() => {
+          {pipOverlays.length === 0 ? null : (() => {
             const activePip = pipOverlays.find(p => p.pip_id === selectedPipId) ?? pipOverlays[pipOverlays.length - 1];
             if (!activePip) return null;
             const uniqueClipSources = Array.from(new Set(activeVideoSegments.map(s => s.clip_id))).filter(Boolean);
@@ -8036,6 +8338,34 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   >
                     <Text style={styles.miniPillText}>Full Clip</Text>
                   </Pressable>
+                  <Pressable
+                    testID="pip-chroma-btn"
+                    onPress={() =>
+                      handleUpdatePip(activePip.pip_id, {
+                        chroma_key_hex: activePip.chroma_key_hex ? null : '#22c55e',
+                      })
+                    }
+                    style={[styles.miniPill, Boolean(activePip.chroma_key_hex) && styles.miniPillActive]}
+                  >
+                    <Text style={[styles.miniPillText, Boolean(activePip.chroma_key_hex) && styles.miniPillTextActive]}>
+                      {activePip.chroma_key_hex ? 'Green Key ON' : 'Green Key'}
+                    </Text>
+                  </Pressable>
+                  {(['normal', 'screen', 'overlay', 'darken'] as const).map(bm => {
+                    const activeBm = (activePip.blend_mode ?? 'normal') === bm;
+                    return (
+                      <Pressable
+                        key={bm}
+                        testID={`pip-blend-${bm}`}
+                        onPress={() => handleUpdatePip(activePip.pip_id, { blend_mode: bm })}
+                        style={[styles.miniPill, activeBm && styles.miniPillActive]}
+                      >
+                        <Text style={[styles.miniPillText, activeBm && styles.miniPillTextActive]}>
+                          {bm.charAt(0).toUpperCase() + bm.slice(1)}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
                   <Pressable
                     testID="pip-duplicate-btn"
                     onPress={() => handleDuplicatePip(activePip)}
@@ -8199,13 +8529,10 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       {/* TOOL 6: STANDARD CLEAN TEXT SELECTION STUDIO */}
       {activeTool === 'text' && (
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Text &amp; Captions Studio</Text>
-
-          {/* Clean Standard 4-Tab Sub-Switcher */}
           <View style={styles.textSubTabTrack}>
             {(
               [
-                { id: 'add', label: 'Add Text' },
+                { id: 'add', label: 'Add' },
                 { id: 'style', label: 'Styles' },
                 { id: 'animate', label: 'Motion' },
                 { id: 'captions', label: 'Captions' },
@@ -8677,7 +9004,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
             return (
               <View style={styles.subTabBody}>
                 <Text style={styles.label}>
-                  Kinetic Text Motion {activeOv ? `(${activeOv.text})` : '(Select or add text)'}
+                  Motion{activeOv ? ` · ${activeOv.text}` : ''}
                 </Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
                   {TEXT_ANIM_OPTIONS.map(an => {
@@ -8817,7 +9144,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                       <CaptionStyleVisualCard styleId={st.id} accentHex={captionHighlightHex} />
                       <View style={styles.rowBetween}>
                         <Text style={styles.styleChipTitle}>{st.label}</Text>
-                        <Text style={styles.styleChipSub}>{st.desc}</Text>
                       </View>
                     </Pressable>
                   );
@@ -8989,16 +9315,16 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
 
 const createStyles = (t: ThemePalette) =>
   StyleSheet.create({
-    container: { flex: 1, gap: 6 },
+    container: { flex: 1, gap: 3 },
     flexOne: { flex: 1 },
     stageCard: {
       backgroundColor: t.surface,
       borderRadius: RADII.lg,
-      paddingHorizontal: 11,
-      paddingVertical: 8,
+      paddingHorizontal: 8,
+      paddingVertical: 5,
       borderWidth: 1,
       borderColor: t.border,
-      gap: 5,
+      gap: 3,
       ...CARD_ELEVATION,
     },
     stageExportPill: {
@@ -9862,11 +10188,13 @@ const createStyles = (t: ThemePalette) =>
     tracksShortcutText: { color: t.textSecondary, fontSize: 11, fontWeight: '800' },
     tracksShortcutTextActive: { color: t.primary },
     workspacePane: { flex: 1, minHeight: 175 },
-    workspacePaneSnug: { flexGrow: 0, maxHeight: 230 },
+    workspacePaneSnug: { flexGrow: 0, flexShrink: 1, maxHeight: 265 },
+    workspacePaneSnugFull: { flexGrow: 0, flexShrink: 1, maxHeight: 272 },
+    workspacePaneSnugTimeline: { flexGrow: 0, flexShrink: 1, maxHeight: 215 },
     aiStripPane: { flexGrow: 0, maxHeight: 46 },
-    workspaceBody: { paddingBottom: 14, gap: 8 },
+    workspaceBody: { paddingBottom: 2, gap: 4 },
     sheetHandleWrap: {
-      gap: 4,
+      gap: 2,
     },
     sheetHandleBar: {
       flexDirection: 'row',
@@ -9876,9 +10204,15 @@ const createStyles = (t: ThemePalette) =>
       borderRadius: RADII.sm,
       borderWidth: 1,
       borderColor: t.border,
-      paddingHorizontal: 8,
-      paddingVertical: 5,
+      paddingHorizontal: 7,
+      paddingVertical: 3,
+      gap: 4,
+    },
+    sheetLeftCluster: {
+      flexDirection: 'row',
+      alignItems: 'center',
       gap: 6,
+      flexShrink: 1,
     },
     sheetHandleTitle: {
       color: t.textPrimary,
@@ -10305,11 +10639,11 @@ const createStyles = (t: ThemePalette) =>
     card: {
       backgroundColor: t.surface,
       borderRadius: RADII.lg,
-      paddingHorizontal: 11,
-      paddingVertical: 9,
+      paddingHorizontal: 9,
+      paddingVertical: 7,
       borderWidth: 1,
       borderColor: t.border,
-      gap: 7,
+      gap: 5,
       ...CARD_ELEVATION,
     },
     rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
@@ -10376,6 +10710,43 @@ const createStyles = (t: ThemePalette) =>
       borderColor: t.primary,
     },
     speedBadgeText: { color: t.primary, fontSize: 11, fontWeight: '900' },
+    speedScaleRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      paddingHorizontal: 36,
+      marginTop: -2,
+    },
+    speedScaleTick: {
+      color: t.textMuted,
+      fontSize: 10,
+      fontWeight: '700',
+    },
+    curvePanel: {
+      marginTop: 4,
+      paddingTop: 10,
+      borderTopWidth: 1,
+      borderTopColor: t.border,
+      gap: 8,
+    },
+    curveBodyRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 10,
+    },
+    curveSvgBox: {
+      marginTop: 2,
+    },
+    curveChannelsCol: {
+      flex: 1,
+      gap: 4,
+    },
+    curveChannelRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 5,
+      marginBottom: 2,
+    },
     // Animate & Filter Visual Thumbnails
     thumbStrip: { flexDirection: 'row', gap: 8, paddingVertical: 2 },
     maskTile: {

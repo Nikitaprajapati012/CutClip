@@ -286,14 +286,18 @@ export const TRANSITION_OPTIONS: Array<{ id: string; label: string }> = [
 ];
 
 export const CROP_MODES: Array<{ id: string; label: string; ratioHint: string }> = [
-  { id: 'fill', label: 'Fill', ratioHint: 'Full Screen' },
-  { id: 'fit', label: 'Fit', ratioHint: 'No Crop' },
-  { id: 'free', label: 'Free Frame', ratioHint: 'Custom Box' },
+  { id: 'fill', label: 'Fill', ratioHint: 'Full' },
+  { id: 'fit', label: 'Fit', ratioHint: 'Fit' },
+  { id: 'free', label: 'Free', ratioHint: 'Custom' },
   { id: '1:1', label: '1:1', ratioHint: 'Square' },
-  { id: '4:5', label: '4:5', ratioHint: 'IG Portrait' },
+  { id: '4:5', label: '4:5', ratioHint: 'Feed' },
+  { id: '3:4', label: '3:4', ratioHint: 'Portrait' },
   { id: '4:3', label: '4:3', ratioHint: 'Classic' },
-  { id: '16:9', label: '16:9', ratioHint: 'Widescreen' },
-  { id: '2.35:1', label: '2.35:1', ratioHint: 'Anamorphic' },
+  { id: '3:2', label: '3:2', ratioHint: 'Photo' },
+  { id: '2:3', label: '2:3', ratioHint: 'Tall' },
+  { id: '16:9', label: '16:9', ratioHint: 'Wide' },
+  { id: '2.35:1', label: '2.35:1', ratioHint: 'Cinema' },
+  { id: '21:9', label: '21:9', ratioHint: 'Ultra' },
 ];
 
 export const CANVAS_ASPECT_PRESETS: Array<{
@@ -304,11 +308,15 @@ export const CANVAS_ASPECT_PRESETS: Array<{
   height: number;
 }> = [
   { id: '9:16', label: '9:16', platform: 'Reels / Shorts', width: 2160, height: 3840 },
-  { id: '16:9', label: '16:9', platform: 'YouTube', width: 3840, height: 2160 },
   { id: '4:5', label: '4:5', platform: 'IG Feed', width: 2160, height: 2700 },
+  { id: '3:4', label: '3:4', platform: 'Portrait', width: 2160, height: 2880 },
   { id: '1:1', label: '1:1', platform: 'Square', width: 2160, height: 2160 },
   { id: '4:3', label: '4:3', platform: 'Classic', width: 2880, height: 2160 },
+  { id: '3:2', label: '3:2', platform: 'DSLR', width: 3240, height: 2160 },
+  { id: '2:3', label: '2:3', platform: 'Tall Photo', width: 2160, height: 3240 },
+  { id: '16:9', label: '16:9', platform: 'YouTube', width: 3840, height: 2160 },
   { id: '2.35:1', label: '2.35:1', platform: 'Cinema', width: 3840, height: 1634 },
+  { id: '21:9', label: '21:9', platform: 'UltraWide', width: 3840, height: 1646 },
 ];
 
 export const CANVAS_BG_PRESETS: Array<{
@@ -1180,8 +1188,13 @@ export const FPS_OPTIONS: Array<{ id: ExportFps; label: string; sub: string }> =
 
 export const ASPECT_OPTIONS: Array<{ id: AspectRatioOption; label: string; sub: string }> = [
   { id: '9:16', label: '9:16', sub: 'Reels/Shorts' },
+  { id: '4:5', label: '4:5', sub: 'IG Feed' },
+  { id: '3:4', label: '3:4', sub: 'Portrait' },
+  { id: '1:1', label: '1:1', sub: 'Square' },
+  { id: '4:3', label: '4:3', sub: 'Classic' },
   { id: '16:9', label: '16:9', sub: 'YouTube' },
-  { id: '4:5', label: '4:5', sub: 'FB Feed' },
+  { id: '2.35:1', label: '2.35:1', sub: 'Cinema' },
+  { id: '21:9', label: '21:9', sub: 'UltraWide' },
 ];
 
 export const CODEC_OPTIONS: Array<{ id: VideoCodec; label: string }> = [

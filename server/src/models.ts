@@ -147,6 +147,21 @@ export const BlueprintProfileSchema = z.object({
   visualizer_style: z.string().default('none'),
   fade_matte: z.number().default(0.0),
   highlights: z.number().default(0.0),
+  color_curve: z
+    .object({
+      channel: z.enum(['rgb', 'r', 'g', 'b']).default('rgb'),
+      shadows: z.number().default(0.25),
+      midtones: z.number().default(0.5),
+      highlights: z.number().default(0.75),
+    })
+    .optional(),
+  filter_hsl: z
+    .object({
+      hue_deg: z.number().default(0),
+      sat_boost: z.number().default(1.0),
+      luma_shift: z.number().default(0),
+    })
+    .optional(),
 });
 export type BlueprintProfile = z.infer<typeof BlueprintProfileSchema>;
 
@@ -184,6 +199,7 @@ export const TimelineSegmentSchema = z.object({
   segment_id: z.string(),
   clip_id: z.string(),
   is_hook: z.boolean().default(false),
+  is_blank: z.boolean().optional(),
   source_start_sec: z.number().min(0),
   source_end_sec: z.number().min(0),
   timeline_start_sec: z.number().min(0),
@@ -229,6 +245,8 @@ export const PipOverlayItemSchema = z.object({
   y_pct: z.number().default(24.0),
   scale: z.number().default(1.0),
   opacity: z.number().default(1.0),
+  blend_mode: z.enum(['normal', 'screen', 'overlay', 'darken']).optional(),
+  chroma_key_hex: z.string().nullable().optional(),
   border_color: z.string().default('#ffffff'),
   border_width: z.number().default(2.0),
   rotation_deg: z.number().default(0.0),

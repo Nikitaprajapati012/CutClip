@@ -268,7 +268,6 @@ export const ExportSettingsView = React.memo(function ExportSettingsView({
                 <Text style={[styles.optTitle, active && styles.optTitleActive]}>
                   {opt.label}
                 </Text>
-                <Text style={styles.optSub}>{opt.sub}</Text>
               </Pressable>
             );
           })}
@@ -361,7 +360,6 @@ export const ExportSettingsView = React.memo(function ExportSettingsView({
         >
           <View style={styles.storageInfo}>
             <Text style={styles.storageTitle}>Auto-Save to CutFit Gallery</Text>
-            <Text style={styles.storageSub}>Save finished renders straight to your device album</Text>
           </View>
           <View style={[styles.autoSavePill, autoSaveGallery && styles.autoSavePillOn]}>
             <Text style={[styles.autoSaveText, !autoSaveGallery && styles.autoSaveTextOff]}>
