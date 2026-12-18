@@ -3888,7 +3888,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       : songVol;
   const musicPausedNow =
     paused ||
-    previewMuted ||
     musicMutedEffective ||
     !liveMonitorEnabled ||
     isHighSpeedStepped ||
@@ -4110,11 +4109,28 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               >
                 <StudioIcon name="redo" size={13} color={theme.textPrimary} />
               </Pressable>
-              <Pressable onPress={() => setPreviewMuted(m => !m)} style={styles.miniIconBtn}>
+              <Pressable
+                testID="mute-raw-speaker-btn"
+                accessibilityLabel="Mute raw video speaker"
+                onPress={() => setPreviewMuted(true)}
+                style={[styles.miniIconBtn, previewMuted && styles.safeToggleActive]}
+              >
                 <StudioIcon
-                  name={previewMuted ? 'mute' : 'sound'}
+                  name="mute"
                   size={13}
-                  color={previewMuted ? theme.dangerText : theme.primary}
+                  color={previewMuted ? '#f43f5e' : theme.textMuted}
+                />
+              </Pressable>
+              <Pressable
+                testID="unmute-raw-speaker-btn"
+                accessibilityLabel="Unmute raw video speaker"
+                onPress={() => setPreviewMuted(false)}
+                style={[styles.miniIconBtn, !previewMuted && styles.safeToggleActive]}
+              >
+                <StudioIcon
+                  name="sound"
+                  size={13}
+                  color={!previewMuted ? theme.primary : theme.textMuted}
                 />
               </Pressable>
               <Pressable

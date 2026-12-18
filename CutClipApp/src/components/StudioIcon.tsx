@@ -59,7 +59,8 @@ export type StudioIconName =
   | 'canvas'
   | 'freeze'
   | 'duplicate'
-  | 'reverse';
+  | 'reverse'
+  | 'mic';
 
 interface Props {
   name: StudioIconName;
@@ -414,6 +415,14 @@ export function StudioIcon({ name, size = 18, color = '#f8fafc' }: Props): React
         <>
           <Polyline points="1 4 1 10 7 10" {...strokeProps} />
           <Path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" {...strokeProps} />
+        </>
+      )}
+      {name === 'mic' && (
+        <>
+          <Rect x="9" y="2" width="6" height="11" rx="3" {...strokeProps} />
+          <Path d="M5 10a7 7 0 0 0 14 0" {...strokeProps} />
+          <Line x1="12" y1="17" x2="12" y2="22" {...strokeProps} />
+          <Line x1="8" y1="22" x2="16" y2="22" {...strokeProps} />
         </>
       )}
     </Svg>
