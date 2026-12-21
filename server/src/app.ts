@@ -18,11 +18,13 @@ import {
 } from './director.js';
 import {
   analyzeFaceFocalPoints,
+  convertImageToVideoClip,
   detectSilencesFfmpeg,
   extractAudioWav,
   extractThumbnailJpeg,
   generateDemoVideo,
   generateProxyVideo,
+  isImageFilePath,
   probeVideo,
   resolveFfmpegBinaries,
   transcribeAudio,
@@ -46,6 +48,7 @@ import {
   ResolutionTier,
   TargetPlatform,
   TargetPlatformSchema,
+  TimelineSegmentSchema,
   VideoCodec,
 } from './models.js';
 import {
@@ -1357,31 +1360,68 @@ export function createApp(options?: { dataDir?: string }): FastifyInstance {
     }
 
     const { ffmpegBin, ffprobeBin } = resolveFfmpegBinaries();
-    const meta = await probeVideo(rawPath, ffmpegBin, ffprobeBin);
+    let mediaPath = rawPath;
+    if (isImageFilePath(rawPath)) {
+      const convertedPath = path.join(store.projectDir(projectId), `${clipId}_photo.mp4`);
+      await convertImageToVideoClip(rawPath, convertedPath, ffmpegBin, 3.0);
+      mediaPath = convertedPath;
+    }
+    const meta = await probeVideo(mediaPath, ffmpegBin, ffprobeBin);
 
     const updatedResult = await withProjectLock(projectId, () => {
       const proj = store.getProject(projectId);
       const bp = store.getActiveBlueprint(projectId);
       if (!proj) return null;
 
-      const clip = proj.raw_clips.find(c => c.clip_id === clipId);
-      if (!clip) return null;
-
-      clip.uri = rawPath;
-      clip.proxy_uri = rawPath;
-      clip.duration_sec = meta.duration_sec;
-      clip.width = meta.width;
-      clip.height = meta.height;
-      clip.fps = meta.fps;
+      let clip = proj.raw_clips.find(c => c.clip_id === clipId);
+      let isNewAppend = false;
+      if (!clip) {
+        if (!clipId.startsWith('add_')) return null;
+        isNewAppend = true;
+        clip = {
+          clip_id: clipId,
+          filename: safeName,
+          uri: mediaPath,
+          proxy_uri: mediaPath,
+          duration_sec: meta.duration_sec,
+          width: meta.width,
+          height: meta.height,
+          fps: meta.fps,
+        };
+        proj.raw_clips.push(clip);
+      } else {
+        clip.uri = mediaPath;
+        clip.proxy_uri = mediaPath;
+        clip.duration_sec = meta.duration_sec;
+        clip.width = meta.width;
+        clip.height = meta.height;
+        clip.fps = meta.fps;
+      }
 
       if (bp) {
-        const segsForClip = bp.timeline_segments.filter(s => s.clip_id === clipId && !s.is_hook);
-        if (segsForClip.length === 1 && segsForClip[0].source_start_sec === 0) {
-          segsForClip[0].source_end_sec = Math.max(0.2, meta.duration_sec);
-        }
-        const hookSeg = bp.timeline_segments.find(s => s.clip_id === clipId && s.is_hook);
-        if (hookSeg && hookSeg.source_end_sec > meta.duration_sec) {
-          hookSeg.source_end_sec = Math.max(0.2, Math.min(3.0, meta.duration_sec));
+        if (isNewAppend) {
+          const lastSeg = bp.timeline_segments[bp.timeline_segments.length - 1];
+          const tStart = lastSeg ? lastSeg.timeline_end_sec : 0;
+          const dur = Math.max(0.2, meta.duration_sec);
+          bp.timeline_segments.push(
+            TimelineSegmentSchema.parse({
+              segment_id: `seg_${clipId}`,
+              clip_id: clipId,
+              source_start_sec: 0,
+              source_end_sec: dur,
+              timeline_start_sec: Number(tStart.toFixed(3)),
+              timeline_end_sec: Number((tStart + dur).toFixed(3)),
+            }),
+          );
+        } else {
+          const segsForClip = bp.timeline_segments.filter(s => s.clip_id === clipId && !s.is_hook);
+          if (segsForClip.length === 1 && segsForClip[0].source_start_sec === 0) {
+            segsForClip[0].source_end_sec = Math.max(0.2, meta.duration_sec);
+          }
+          const hookSeg = bp.timeline_segments.find(s => s.clip_id === clipId && s.is_hook);
+          if (hookSeg && hookSeg.source_end_sec > meta.duration_sec) {
+            hookSeg.source_end_sec = Math.max(0.2, Math.min(3.0, meta.duration_sec));
+          }
         }
         const recalc = recalculateTimelineFromWords(bp);
         store.saveBlueprint(recalc);
@@ -1407,14 +1447,14 @@ export function createApp(options?: { dataDir?: string }): FastifyInstance {
     }
 
     // Serialized low-priority proxy generation only for >1080p/4K or non-MP4 clips
-    if (Math.max(meta.width, meta.height) > 1920 || path.extname(rawPath).toLowerCase() !== '.mp4') {
+    if (Math.max(meta.width, meta.height) > 1920 || path.extname(mediaPath).toLowerCase() !== '.mp4') {
       const pdir = store.projectDir(projectId);
       scheduleSerializedProxyTask(async () => {
-        if (isClosing || !fs.existsSync(rawPath)) return;
+        if (isClosing || !fs.existsSync(mediaPath)) return;
         const finalProxy = path.join(pdir, `${clipId}_proxy.mp4`);
         const tmpProxy = path.join(pdir, `${clipId}_proxy.tmp.mp4`);
         if (!fs.existsSync(finalProxy)) {
-          await generateProxyVideo(rawPath, tmpProxy, ffmpegBin);
+          await generateProxyVideo(mediaPath, tmpProxy, ffmpegBin);
           if (!isClosing && fs.existsSync(tmpProxy)) {
             fs.renameSync(tmpProxy, finalProxy);
           } else {
@@ -1474,12 +1514,18 @@ export function createApp(options?: { dataDir?: string }): FastifyInstance {
     }
 
     const savedClips = await mapWithConcurrency(pendingFiles, 4, async item => {
-      const meta = await probeVideo(item.rawPath, ffmpegBin, ffprobeBin);
+      let mediaPath = item.rawPath;
+      if (isImageFilePath(item.rawPath)) {
+        const convertedPath = path.join(path.dirname(item.rawPath), `${item.clipId}_photo.mp4`);
+        await convertImageToVideoClip(item.rawPath, convertedPath, ffmpegBin, 3.0);
+        mediaPath = convertedPath;
+      }
+      const meta = await probeVideo(mediaPath, ffmpegBin, ffprobeBin);
       return {
         clip_id: item.clipId,
         filename: item.safeName,
-        uri: item.rawPath,
-        proxy_uri: item.rawPath,
+        uri: mediaPath,
+        proxy_uri: mediaPath,
         duration_sec: meta.duration_sec,
         width: meta.width,
         height: meta.height,

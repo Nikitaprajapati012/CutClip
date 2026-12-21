@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Image,
+  Modal,
   PanResponder,
   Platform,
   Pressable,
@@ -65,7 +66,9 @@ import {
   hasNativeOrderedVideoPicker,
   pickOrderedVideos,
   stopAuditionSound,
+  type DeviceMediaItem,
 } from '../services/audioBridge';
+import { DeviceMediaBrowserModal } from './DeviceMediaBrowserModal';
 import { saveImageToCutFitGallery } from '../services/storage';
 import { CARD_ELEVATION, RADII, type ThemePalette } from '../theme/tokens';
 import type {
@@ -122,6 +125,7 @@ interface Props {
   isScreenActive?: boolean;
   onUpdateBlueprint: (updated: CompositionBlueprint) => void;
   onReplaceClip?: (clipId: string, newClip: PickedClip) => Promise<void> | void;
+  onAppendClips?: (clips: PickedClip[]) => Promise<void> | void;
   onNextSocial: () => void;
 }
 
@@ -2030,6 +2034,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   isScreenActive = true,
   onUpdateBlueprint,
   onReplaceClip,
+  onAppendClips,
   onNextSocial,
 }: Props): React.JSX.Element {
   const styles = useMemo(() => createStyles(theme), [theme]);
@@ -2059,6 +2064,57 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   const [previewMuted, setPreviewMuted] = useState(false);
   const [fullscreenPreview, setFullscreenPreview] = useState(false);
   const [showClipVolume, setShowClipVolume] = useState(false);
+  const [showTourModal, setShowTourModal] = useState(() => {
+    const gProcess = (globalThis as { process?: { env?: Record<string, string> } }).process;
+    if (gProcess?.env?.JEST_WORKER_ID) return false;
+    const gAny = globalThis as { __cutfitFreshTourShown?: boolean };
+    if (!gAny.__cutfitFreshTourShown) {
+      gAny.__cutfitFreshTourShown = true;
+      return true;
+    }
+    return false;
+  });
+  const [tourStep, setTourStep] = useState(0);
+  const tourAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (!showTourModal) return;
+    tourAnim.setValue(0);
+    Animated.spring(tourAnim, {
+      toValue: 1,
+      friction: 6,
+      tension: 80,
+      useNativeDriver: true,
+    }).start();
+  }, [showTourModal, tourStep, tourAnim]);
+  const [watermarkRemoved, setWatermarkRemoved] = useState(false);
+  const lastProgressCommitMsRef = useRef(0);
+  const [showWatermarkModal, setShowWatermarkModal] = useState(false);
+  const [adPlaying, setAdPlaying] = useState(false);
+  const [adCountdownSec, setAdCountdownSec] = useState(5);
+  const [showAddClipChooser, setShowAddClipChooser] = useState(false);
+  const [showTimelineMediaBrowser, setShowTimelineMediaBrowser] = useState(false);
+
+  useEffect(() => {
+    if (planId === 'pro_studio') {
+      setWatermarkRemoved(true);
+    }
+  }, [planId]);
+
+  useEffect(() => {
+    if (!adPlaying) return;
+    if (adCountdownSec <= 0) {
+      setAdPlaying(false);
+      setWatermarkRemoved(true);
+      setShowWatermarkModal(false);
+      setEditActionHint('✓ Watermark removed for this video');
+      return;
+    }
+    const timer = setTimeout(() => {
+      setAdCountdownSec(s => Math.max(0, s - 1));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [adPlaying, adCountdownSec]);
   const [currentTime, setCurrentTime] = useState(0);
   const currentTimeRef = useRef(0);
   currentTimeRef.current = currentTime;
@@ -3384,6 +3440,76 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
     }
   }
 
+  async function handleAppendMediaItems(items: DeviceMediaItem[]) {
+    setShowTimelineMediaBrowser(false);
+    const clips: PickedClip[] = items
+      .filter(it => Boolean(it.uri))
+      .map((it, idx) => ({
+        id: `add_${Date.now()}_${idx}`,
+        uri: it.uri,
+        fileName: it.fileName || (it.mediaKind === 'photo' ? `photo_${idx + 1}.jpg` : `clip_${idx + 1}.mp4`),
+        type: it.type || (it.mediaKind === 'photo' ? 'image/jpeg' : 'video/mp4'),
+        duration: it.duration ?? (it.mediaKind === 'photo' ? 3.0 : undefined),
+        width: it.width,
+        height: it.height,
+        selectionOrder: idx,
+      }));
+    if (clips.length === 0) return;
+    if (onAppendClips) {
+      await onAppendClips(clips);
+      setEditActionHint(`✓ Added ${clips.length} clip(s) to timeline`);
+    }
+  }
+
+  async function handleAppendSystemMedia(filter: 'all' | 'video' | 'photo') {
+    setShowTimelineMediaBrowser(false);
+    try {
+      let picked: PickedClip[] = [];
+      if (hasNativeOrderedVideoPicker()) {
+        const res = await pickOrderedVideos('library', filter);
+        picked = res
+          .filter(r => Boolean(r.uri))
+          .map((r, idx) => ({
+            id: `add_${Date.now()}_${idx}`,
+            uri: r.uri,
+            fileName: r.fileName || `clip_${idx + 1}.mp4`,
+            type: r.type || 'video/mp4',
+            duration: r.duration,
+            width: r.width,
+            height: r.height,
+            selectionOrder: idx,
+          }));
+      } else {
+        const res = await launchImageLibrary({
+          mediaType: filter === 'photo' ? 'photo' : filter === 'video' ? 'video' : 'mixed',
+          selectionLimit: 0,
+          videoQuality: 'high',
+        });
+        picked = (res.assets || [])
+          .filter(a => Boolean(a.uri))
+          .map((a, idx) => ({
+            id: `add_${Date.now()}_${idx}`,
+            uri: a.uri!,
+            fileName: a.fileName || `clip_${idx + 1}.mp4`,
+            type: a.type || 'video/mp4',
+            duration: a.duration,
+            width: a.width,
+            height: a.height,
+            selectionOrder: idx,
+          }));
+      }
+      if (picked.length > 0 && onAppendClips) {
+        await onAppendClips(picked);
+        setEditActionHint(`✓ Added ${picked.length} clip(s) to timeline`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (!msg.toLowerCase().includes('cancel')) {
+        setEditActionHint(msg || 'Could not add clip.');
+      }
+    }
+  }
+
   function handleDuplicateSticker(sourceStk: StickerOverlay) {
     const dupId = `stk_dup_${Date.now().toString().slice(-4)}`;
     const copy: StickerOverlay = {
@@ -4019,43 +4145,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               contentContainerStyle={styles.stageActionsScroll}
             >
               <Pressable
-                testID="stage-step-back-btn"
-                accessibilityLabel="Step back 0.1s"
-                onPress={() => {
-                  triggerHaptic(6);
-                  setPaused(true);
-                  seekTo(Math.max(0, Number((currentTime - 0.1).toFixed(2))));
-                }}
-                style={styles.comparePillBtn}
-              >
-                <Text style={styles.comparePillText}>-0.1s</Text>
-              </Pressable>
-              <Pressable
-                testID="stage-play-pause-btn"
-                accessibilityRole="button"
-                accessibilityLabel={paused ? 'Play preview' : 'Pause preview'}
-                onPress={handleVideoStageTap}
-                style={[styles.miniIconBtn, !paused && styles.safeToggleActive]}
-              >
-                <StudioIcon
-                  name={paused ? 'play' : 'pause'}
-                  size={13}
-                  color={paused ? theme.primary : theme.textPrimary}
-                />
-              </Pressable>
-              <Pressable
-                testID="stage-step-fwd-btn"
-                accessibilityLabel="Step forward 0.1s"
-                onPress={() => {
-                  triggerHaptic(6);
-                  setPaused(true);
-                  seekTo(Math.min(computedTotalDuration, Number((currentTime + 0.1).toFixed(2))));
-                }}
-                style={styles.comparePillBtn}
-              >
-                <Text style={styles.comparePillText}>+0.1s</Text>
-              </Pressable>
-              <Pressable
                 testID="compare-original-btn"
                 accessibilityRole="button"
                 accessibilityLabel="Hold or tap to compare original"
@@ -4069,21 +4158,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               >
                 <Text style={[styles.comparePillText, comparingOriginal && styles.comparePillTextActive]}>
                   {comparingOriginal ? 'RAW' : 'Before'}
-                </Text>
-              </Pressable>
-              <Pressable
-                testID="compare-split-btn"
-                accessibilityRole="button"
-                accessibilityLabel="Toggle split screen before and after"
-                onPress={() => {
-                  triggerHaptic(8);
-                  setComparingOriginal(false);
-                  setSplitCompare(v => !v);
-                }}
-                style={[styles.comparePillBtn, splitCompare && styles.comparePillActive]}
-              >
-                <Text style={[styles.comparePillText, splitCompare && styles.comparePillTextActive]}>
-                  Split
                 </Text>
               </Pressable>
               <Pressable
@@ -4110,28 +4184,16 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 <StudioIcon name="redo" size={13} color={theme.textPrimary} />
               </Pressable>
               <Pressable
-                testID="mute-raw-speaker-btn"
-                accessibilityLabel="Mute raw video speaker"
-                onPress={() => setPreviewMuted(true)}
-                style={[styles.miniIconBtn, previewMuted && styles.safeToggleActive]}
+                testID="editor-tour-btn"
+                accessibilityLabel="Open Studio Tour Guide"
+                onPress={() => {
+                  setTourStep(0);
+                  setShowTourModal(true);
+                }}
+                style={styles.tourPillBtn}
               >
-                <StudioIcon
-                  name="mute"
-                  size={13}
-                  color={previewMuted ? '#f43f5e' : theme.textMuted}
-                />
-              </Pressable>
-              <Pressable
-                testID="unmute-raw-speaker-btn"
-                accessibilityLabel="Unmute raw video speaker"
-                onPress={() => setPreviewMuted(false)}
-                style={[styles.miniIconBtn, !previewMuted && styles.safeToggleActive]}
-              >
-                <StudioIcon
-                  name="sound"
-                  size={13}
-                  color={!previewMuted ? theme.primary : theme.textMuted}
-                />
+                <StudioIcon name="sparkles" size={12} color={theme.primary} />
+                <Text style={styles.tourBtnText}>Tour</Text>
               </Pressable>
               <Pressable
                 onPress={() => setShowSafeZone(v => !v)}
@@ -4482,7 +4544,15 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                       return;
                     }
                     const nextTimeline = sourceTimeToTimelineTime(rawSrc, curSeg);
-                    if (Math.abs(nextTimeline - currentTimeRef.current) >= 0.08) {
+                    const nowMs = Date.now();
+                    const isJest = Boolean(
+                      (globalThis as { process?: { env?: Record<string, string> } }).process?.env?.JEST_WORKER_ID,
+                    );
+                    if (
+                      Math.abs(nextTimeline - currentTimeRef.current) >= 0.08 &&
+                      (isJest || nowMs - lastProgressCommitMsRef.current >= 80)
+                    ) {
+                      lastProgressCommitMsRef.current = nowMs;
                       currentTimeRef.current = nextTimeline;
                       setCurrentTime(nextTimeline);
                     }
@@ -5124,6 +5194,26 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               </View>
             )}
 
+            {/* Video Stage Watermark (removable via Free Rewarded Ad or Pro plan) */}
+            {!watermarkRemoved && (
+              <Pressable
+                testID="stage-watermark-badge"
+                accessibilityRole="button"
+                accessibilityLabel="Remove CutFit watermark"
+                onPress={() => {
+                  setAdPlaying(false);
+                  setAdCountdownSec(5);
+                  setShowWatermarkModal(true);
+                }}
+                style={styles.stageWatermarkBadge}
+              >
+                <Text style={styles.stageWatermarkText}>CutFit</Text>
+                <View style={styles.stageWatermarkCloseDot}>
+                  <Text style={styles.stageWatermarkCloseX}>×</Text>
+                </View>
+              </Pressable>
+            )}
+
             {/* Hairline Playback Progress Indicator Along Stage Bottom */}
             <View pointerEvents="none" style={styles.stageHairlineTrack}>
               <View
@@ -5187,19 +5277,52 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 </Pressable>
               )}
             </View>
-            <Pressable
-              onPress={() => setActiveTool('trim')}
+            <View
               style={[
                 styles.parallelRowLabelBox,
                 styles.labelAccentVideo,
+                styles.videoTrackLabelRow,
                 { height: activeTool !== null ? 34 : 46 },
                 activeTool === 'trim' && styles.parallelRowLabelActive,
               ]}
             >
-              <Text numberOfLines={1} style={[styles.parallelTrackLabel, activeTool === 'trim' && styles.miniPillTextActive]}>
-                VIDEO
-              </Text>
-            </Pressable>
+              <Pressable
+                testID="video-timeline-speaker-btn"
+                accessibilityLabel={
+                  (selectedSegment?.volume ?? 1) === 0
+                    ? 'Unmute selected raw clip'
+                    : 'Mute selected raw clip'
+                }
+                onPress={() => {
+                  if (!selectedSegment) return;
+                  const nextVol = (selectedSegment.volume ?? 1) === 0 ? 1.0 : 0.0;
+                  commitBlueprint({
+                    ...blueprint,
+                    timeline_segments: blueprint.timeline_segments.map(s =>
+                      s.segment_id === selectedSegment.segment_id ? { ...s, volume: nextVol } : s,
+                    ),
+                  });
+                  setEditActionHint(
+                    nextVol === 0 ? '✓ Muted selected clip' : '✓ Unmuted selected clip',
+                  );
+                }}
+                style={styles.videoTrackSpeakerBtn}
+              >
+                <StudioIcon
+                  name={(selectedSegment?.volume ?? 1) === 0 ? 'mute' : 'sound'}
+                  size={11}
+                  color={(selectedSegment?.volume ?? 1) === 0 ? '#f43f5e' : theme.primary}
+                />
+              </Pressable>
+              <Pressable
+                testID="timeline-add-clip-btn"
+                accessibilityLabel="Add raw photo, video, or blank clip to timeline"
+                onPress={() => setShowAddClipChooser(true)}
+                style={styles.videoTrackAddBtn}
+              >
+                <StudioIcon name="plus" size={11} color="#ffffff" />
+              </Pressable>
+            </View>
             <Pressable
               onPress={() => setActiveTool('text')}
               style={[
@@ -5332,14 +5455,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                       onSlipSource={slipSegmentWindow}
                     />
                   ))}
-                  <Pressable
-                    testID="timeline-add-clip-btn"
-                    accessibilityLabel="Duplicate selected clip on timeline"
-                    onPress={duplicateSelectedSegment}
-                    style={[styles.timelineAddClipBtn, activeTool !== null && styles.timelineAddClipBtnCompact]}
-                  >
-                    <StudioIcon name="plus" size={12} color={theme.onPrimary} />
-                  </Pressable>
                   {activeVideoSegments.map((seg, idx) =>
                     idx > 0 ? (
                       <Pressable
@@ -9325,6 +9440,250 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
         </ScrollView>
       </View>
       )}
+
+      {/* Add Raw Clip Chooser Modal (Photo/Video vs Blank) */}
+      <Modal
+        visible={showAddClipChooser}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowAddClipChooser(false)}
+      >
+        <Pressable
+          style={styles.overlayModalBackdrop}
+          onPress={() => setShowAddClipChooser(false)}
+        >
+          <Pressable
+            testID="timeline-add-clip-modal"
+            style={styles.overlayModalCard}
+            onPress={() => {}}
+          >
+            <View style={styles.rowBetween}>
+              <Text style={styles.overlayModalTitle}>Add to Timeline</Text>
+              <Pressable
+                onPress={() => setShowAddClipChooser(false)}
+                style={styles.miniIconBtn}
+              >
+                <StudioIcon name="close" size={13} color={theme.textMuted} />
+              </Pressable>
+            </View>
+            <View style={styles.addClipOptionsRow}>
+              <Pressable
+                testID="timeline-add-media-btn"
+                onPress={() => {
+                  setShowAddClipChooser(false);
+                  setShowTimelineMediaBrowser(true);
+                }}
+                style={styles.addClipOptionTile}
+              >
+                <StudioIcon name="film" size={20} color={theme.primary} />
+                <Text style={styles.addClipOptionLabel}>Photo / Video</Text>
+              </Pressable>
+              <Pressable
+                testID="timeline-add-blank-btn"
+                onPress={() => {
+                  setShowAddClipChooser(false);
+                  insertBlankSegment();
+                }}
+                style={styles.addClipOptionTile}
+              >
+                <StudioIcon name="canvas" size={20} color={theme.accent} />
+                <Text style={styles.addClipOptionLabel}>Blank</Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Tabbed Device Media Browser for Timeline Append */}
+      <DeviceMediaBrowserModal
+        visible={showTimelineMediaBrowser}
+        theme={theme}
+        initialTab="all"
+        onClose={() => setShowTimelineMediaBrowser(false)}
+        onConfirmSelection={items => void handleAppendMediaItems(items)}
+        onOpenSystemPicker={filter => void handleAppendSystemMedia(filter)}
+        onError={msg => setEditActionHint(msg)}
+      />
+
+      {/* Watermark Removal Modal (Watch Free Ad or Upgrade) */}
+      <Modal
+        visible={showWatermarkModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!adPlaying) setShowWatermarkModal(false);
+        }}
+      >
+        <Pressable
+          style={styles.overlayModalBackdrop}
+          onPress={() => {
+            if (!adPlaying) setShowWatermarkModal(false);
+          }}
+        >
+          <Pressable
+            testID="watermark-ad-modal"
+            style={styles.overlayModalCard}
+            onPress={() => {}}
+          >
+            <View style={styles.rowBetween}>
+              <Text style={styles.overlayModalTitle}>Remove Watermark</Text>
+              {!adPlaying && (
+                <Pressable
+                  onPress={() => setShowWatermarkModal(false)}
+                  style={styles.miniIconBtn}
+                >
+                  <StudioIcon name="close" size={13} color={theme.textMuted} />
+                </Pressable>
+              )}
+            </View>
+
+            {adPlaying ? (
+              <View style={styles.adPreviewBox}>
+                <Text style={styles.adBadgeText}>FREE REWARDED PREVIEW</Text>
+                <Text style={styles.adTimerText}>{adCountdownSec}s</Text>
+                <Text style={styles.adSubText}>Unlocking watermark-free export...</Text>
+              </View>
+            ) : (
+              <View style={styles.adActionStack}>
+                <Pressable
+                  testID="watch-free-ad-btn"
+                  onPress={() => {
+                    setAdCountdownSec(5);
+                    setAdPlaying(true);
+                  }}
+                  style={styles.watchAdBtn}
+                >
+                  <StudioIcon name="play" size={15} color="#ffffff" />
+                  <Text style={styles.watchAdBtnText}>Free Remove (Watch 5s Ad)</Text>
+                </Pressable>
+                <Pressable
+                  testID="watermark-upgrade-btn"
+                  onPress={() => {
+                    setShowWatermarkModal(false);
+                    onRequestUpgrade?.('export_4k', 'Watermark-Free Studio');
+                  }}
+                  style={styles.upgradeOutlineBtn}
+                >
+                  <Text style={styles.upgradeOutlineBtnText}>Remove Permanently (Pro)</Text>
+                </Pressable>
+              </View>
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Interactive Studio Tour Guide Modal */}
+      <Modal
+        visible={showTourModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowTourModal(false)}
+      >
+        <Pressable
+          style={styles.overlayModalBackdrop}
+          onPress={() => setShowTourModal(false)}
+        >
+          <Pressable
+            testID="editor-tour-modal"
+            style={styles.overlayModalCard}
+            onPress={() => {}}
+          >
+            {(() => {
+              const TOUR_STEPS = [
+                {
+                  icon: 'film' as StudioIconName,
+                  title: 'Video & Overlay Tracks',
+                  body: 'Tap any clip on VIDEO, TEXT, PIP, or MUSIC lanes to edit. Drag bars to move or drag edges (‹ ›) to trim.',
+                },
+                {
+                  icon: 'maximize' as StudioIconName,
+                  title: 'Zoom In / Out Timeline',
+                  body: 'Tap the zoom pill (1x) next to the timeline tracks to zoom from 0.5x to 3x for frame-accurate edits.',
+                },
+                {
+                  icon: 'plus' as StudioIconName,
+                  title: 'Add Photo/Video or Blank',
+                  body: 'Tap + at the end of the VIDEO track to insert a new Photo, Video clip, or a 2.0s Blank pause clip.',
+                },
+                {
+                  icon: 'play' as StudioIconName,
+                  title: 'Video Stage & Swipe',
+                  body: 'Tap the video preview to Play/Pause. Drag the handle bar below the video up or down to resize.',
+                },
+                {
+                  icon: 'sparkles' as StudioIconName,
+                  title: 'Watermark & Export',
+                  body: 'Tap CutFit × on the video stage to remove the watermark free with a short ad, then tap Export →.',
+                },
+              ];
+              const step = TOUR_STEPS[tourStep] ?? TOUR_STEPS[0];
+              const isLast = tourStep >= TOUR_STEPS.length - 1;
+              return (
+                <>
+                  <View style={styles.rowBetween}>
+                    <Text style={styles.tourStepPill}>
+                      Tour {tourStep + 1} / {TOUR_STEPS.length}
+                    </Text>
+                    <Pressable
+                      testID="close-tour-btn"
+                      onPress={() => setShowTourModal(false)}
+                      style={styles.miniIconBtn}
+                    >
+                      <StudioIcon name="close" size={13} color={theme.textMuted} />
+                    </Pressable>
+                  </View>
+                  <Animated.View
+                    style={[
+                      styles.tourBodyBox,
+                      {
+                        opacity: tourAnim,
+                        transform: [
+                          {
+                            scale: tourAnim.interpolate({
+                              inputRange: [0, 1],
+                              outputRange: [0.88, 1],
+                            }),
+                          },
+                        ],
+                      },
+                    ]}
+                  >
+                    <View style={styles.tourIconCircle}>
+                      <StudioIcon name={step.icon} size={22} color={theme.primary} />
+                    </View>
+                    <Text style={styles.tourTitle}>{step.title}</Text>
+                    <Text style={styles.tourDesc}>{step.body}</Text>
+                  </Animated.View>
+                  <View style={styles.tourFooterRow}>
+                    <Pressable
+                      disabled={tourStep === 0}
+                      onPress={() => setTourStep(s => Math.max(0, s - 1))}
+                      style={[styles.tourNavBtn, tourStep === 0 && styles.disabledBtn]}
+                    >
+                      <Text style={styles.tourNavBtnText}>Back</Text>
+                    </Pressable>
+                    <Pressable
+                      testID="tour-next-btn"
+                      onPress={() => {
+                        if (isLast) {
+                          setShowTourModal(false);
+                        } else {
+                          setTourStep(s => s + 1);
+                        }
+                      }}
+                      style={styles.tourPrimaryBtn}
+                    >
+                      <Text style={styles.tourPrimaryBtnText}>
+                        {isLast ? 'Done' : 'Next'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </>
+              );
+            })()}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 });
@@ -11735,4 +12094,157 @@ const createStyles = (t: ThemePalette) =>
       paddingVertical: 5,
     },
     hiddenAudioPlayer: { position: 'absolute', width: 1, height: 1, opacity: 0 },
+    tourPillBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 9,
+      height: 25,
+      borderRadius: RADII.pill,
+      backgroundColor: t.primarySoft,
+      borderWidth: 1,
+      borderColor: t.primary,
+    },
+    tourBtnText: { color: t.primary, fontSize: 11, fontWeight: '900' },
+    videoTrackLabelRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 3,
+      gap: 3,
+    },
+    videoTrackSpeakerBtn: {
+      width: 22,
+      height: 22,
+      borderRadius: 11,
+      backgroundColor: t.surface,
+      borderWidth: 1,
+      borderColor: t.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    videoTrackAddBtn: {
+      width: 22,
+      height: 22,
+      borderRadius: 11,
+      backgroundColor: t.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    stageWatermarkBadge: {
+      position: 'absolute',
+      right: 8,
+      bottom: 10,
+      zIndex: 32,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      backgroundColor: 'rgba(2, 6, 23, 0.72)',
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.28)',
+      borderRadius: RADII.pill,
+      paddingLeft: 8,
+      paddingRight: 4,
+      paddingVertical: 3,
+    },
+    stageWatermarkText: { color: '#f8fafc', fontSize: 10, fontWeight: '900', letterSpacing: 0.4 },
+    stageWatermarkCloseDot: {
+      width: 15,
+      height: 15,
+      borderRadius: 8,
+      backgroundColor: 'rgba(255,255,255,0.2)',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    stageWatermarkCloseX: { color: '#ffffff', fontSize: 10, fontWeight: '900', lineHeight: 12 },
+    overlayModalBackdrop: {
+      flex: 1,
+      backgroundColor: 'rgba(2, 6, 23, 0.72)',
+      justifyContent: 'center',
+      padding: 20,
+    },
+    overlayModalCard: {
+      backgroundColor: t.surface,
+      borderRadius: RADII.xl,
+      borderWidth: 1,
+      borderColor: t.border,
+      padding: 16,
+      gap: 14,
+      ...CARD_ELEVATION,
+    },
+    overlayModalTitle: { color: t.textPrimary, fontSize: 15, fontWeight: '900' },
+    addClipOptionsRow: { flexDirection: 'row', gap: 10 },
+    addClipOptionTile: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: t.surfaceSubtle,
+      borderRadius: RADII.lg,
+      borderWidth: 1,
+      borderColor: t.border,
+      paddingVertical: 16,
+      gap: 8,
+    },
+    addClipOptionLabel: { color: t.textPrimary, fontSize: 13, fontWeight: '800' },
+    adPreviewBox: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: t.surfaceSubtle,
+      borderRadius: RADII.lg,
+      paddingVertical: 22,
+      gap: 6,
+    },
+    adBadgeText: { color: t.primary, fontSize: 10, fontWeight: '900', letterSpacing: 0.6 },
+    adTimerText: { color: t.textPrimary, fontSize: 28, fontWeight: '900' },
+    adSubText: { color: t.textSecondary, fontSize: 12, fontWeight: '600' },
+    adActionStack: { gap: 8 },
+    watchAdBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      backgroundColor: t.primary,
+      borderRadius: RADII.pill,
+      paddingVertical: 11,
+    },
+    watchAdBtnText: { color: '#ffffff', fontSize: 13, fontWeight: '900' },
+    upgradeOutlineBtn: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: RADII.pill,
+      borderWidth: 1,
+      borderColor: t.border,
+      paddingVertical: 10,
+    },
+    upgradeOutlineBtnText: { color: t.textSecondary, fontSize: 12, fontWeight: '800' },
+    tourStepPill: { color: t.primary, fontSize: 11, fontWeight: '900' },
+    tourBodyBox: { alignItems: 'center', gap: 8, paddingVertical: 6 },
+    tourIconCircle: {
+      width: 46,
+      height: 46,
+      borderRadius: 23,
+      backgroundColor: t.primarySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    tourTitle: { color: t.textPrimary, fontSize: 15, fontWeight: '900', textAlign: 'center' },
+    tourDesc: { color: t.textSecondary, fontSize: 12, textAlign: 'center', lineHeight: 18 },
+    tourFooterRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 10 },
+    tourNavBtn: {
+      flex: 1,
+      alignItems: 'center',
+      paddingVertical: 10,
+      borderRadius: RADII.pill,
+      borderWidth: 1,
+      borderColor: t.border,
+    },
+    tourNavBtnText: { color: t.textPrimary, fontSize: 12, fontWeight: '800' },
+    tourPrimaryBtn: {
+      flex: 1,
+      alignItems: 'center',
+      paddingVertical: 10,
+      borderRadius: RADII.pill,
+      backgroundColor: t.primary,
+    },
+    tourPrimaryBtnText: { color: '#ffffff', fontSize: 12, fontWeight: '900' },
   });

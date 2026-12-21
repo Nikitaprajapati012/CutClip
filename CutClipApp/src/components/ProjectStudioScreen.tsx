@@ -47,7 +47,11 @@ import {
   hasNativeOrderedVideoPicker,
   pickOrderedVideos,
 } from '../services/audioBridge';
-import { getGalleryFolderLabel, saveVideoToCutFitGallery } from '../services/storage';
+import {
+  ensureMediaReadWritePermissions,
+  getGalleryFolderLabel,
+  saveVideoToCutFitGallery,
+} from '../services/storage';
 import { RADII, SPACING, resolveTheme, type ThemePalette } from '../theme/tokens';
 import type {
   AppMode,
@@ -212,6 +216,7 @@ export function ProjectStudioScreen({
 
   useEffect(() => {
     void refreshRecentProjects();
+    void ensureMediaReadWritePermissions('all');
   }, [refreshRecentProjects]);
 
   const selectPlanRef = useRef<
@@ -449,6 +454,44 @@ export function ProjectStudioScreen({
         setErrorMsg(
           `Clip replace sync failed: ${err instanceof Error ? err.message : 'network error'}`,
         );
+      }
+    },
+    [project, apiBase],
+  );
+
+  const handleAppendClips = useCallback(
+    async (newClips: PickedClip[]) => {
+      if (!project || newClips.length === 0) return;
+      setStatusMsg(`Adding ${newClips.length} clip(s) to timeline...`);
+      for (let idx = 0; idx < newClips.length; idx += 1) {
+        const clipItem = newClips[idx];
+        const cid = `add_${Date.now()}_${idx}`;
+        const norm = normalizePickedClipForUpload(clipItem, idx);
+        setLocalClipUris(prev => ({ ...prev, [cid]: norm.uri }));
+        try {
+          const res = await runWithApiFallback(base =>
+            uploadSingleProjectClip(base, project.project_id, cid, clipItem, idx),
+          );
+          if (!isMountedRef.current) return;
+          setUploadedClipIds(prev => ({ ...prev, [cid]: true }));
+          if (res.blueprint) {
+            setBlueprint(res.blueprint);
+          }
+          setProject(curr =>
+            curr
+              ? { ...curr, raw_clips: [...curr.raw_clips, res.clip] }
+              : curr,
+          );
+        } catch (err) {
+          if (!isMountedRef.current) return;
+          setErrorMsg(
+            `Add clip failed: ${err instanceof Error ? err.message : 'network error'}`,
+          );
+          return;
+        }
+      }
+      if (isMountedRef.current) {
+        setStatusMsg(`Added ${newClips.length} clip(s) to timeline.`);
       }
     },
     [project, apiBase],
@@ -1226,6 +1269,7 @@ export function ProjectStudioScreen({
                 isScreenActive={effectiveTab === 'editor'}
                 onUpdateBlueprint={handleBlueprintChange}
                 onReplaceClip={handleReplaceClip}
+                onAppendClips={handleAppendClips}
                 onNextSocial={handleNextSocial}
               />
             </StudioErrorBoundary>

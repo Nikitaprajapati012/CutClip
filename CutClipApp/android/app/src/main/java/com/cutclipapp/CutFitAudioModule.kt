@@ -2,6 +2,7 @@ package com.cutclipapp
 
 import android.Manifest
 import android.app.Activity
+import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
@@ -85,14 +86,17 @@ class CutFitAudioModule(private val reactCtx: ReactApplicationContext) :
                 )
               } catch (_: Exception) {
               }
-              val fastMeta = queryVideoMetaFast(uri, "clip_${index + 1}.mp4")
-              val mime = reactCtx.contentResolver.getType(uri)?.takeIf { it.startsWith("video/") }
-                  ?: "video/mp4"
+              val rawMime = reactCtx.contentResolver.getType(uri)
+              val isImage = rawMime?.startsWith("image/") == true
+              val fallbackName = if (isImage) "photo_${index + 1}.jpg" else "clip_${index + 1}.mp4"
+              val fastMeta = queryVideoMetaFast(uri, fallbackName)
+              val mime = rawMime?.takeIf { it.startsWith("video/") || it.startsWith("image/") }
+                  ?: if (isImage) "image/jpeg" else "video/mp4"
               val item = Arguments.createMap().apply {
                 putString("uri", uri.toString())
                 putString("fileName", fastMeta.first)
                 putString("type", mime)
-                putDouble("duration", fastMeta.second)
+                putDouble("duration", if (isImage && fastMeta.second <= 0.0) 3.0 else fastMeta.second)
                 putInt("width", fastMeta.third)
                 putInt("height", 0)
                 putInt("selectionOrder", index)
@@ -263,7 +267,150 @@ class CutFitAudioModule(private val reactCtx: ReactApplicationContext) :
   }
 
   @ReactMethod
-  fun pickOrderedVideos(source: String, promise: Promise) {
+  fun queryDeviceMedia(mediaFilter: String, limit: Int, promise: Promise) {
+    val maxItems = limit.coerceIn(1, 300)
+    val filter = mediaFilter.lowercase()
+    pickerExecutor.submit {
+      try {
+        data class MediaRow(
+            val uri: String,
+            val fileName: String,
+            val type: String,
+            val mediaKind: String,
+            val duration: Double,
+            val width: Int,
+            val height: Int,
+            val dateModified: Long,
+        )
+
+        val rows = ArrayList<MediaRow>()
+        val cr = reactCtx.contentResolver
+
+        if (filter == "all" || filter == "video") {
+          val vCols = arrayOf(
+              MediaStore.Video.Media._ID,
+              MediaStore.Video.Media.DISPLAY_NAME,
+              MediaStore.Video.Media.MIME_TYPE,
+              MediaStore.Video.Media.DURATION,
+              MediaStore.Video.Media.WIDTH,
+              MediaStore.Video.Media.HEIGHT,
+              MediaStore.Video.Media.DATE_MODIFIED,
+          )
+          cr.query(
+              MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+              vCols,
+              null,
+              null,
+              "${MediaStore.Video.Media.DATE_MODIFIED} DESC",
+          )?.use { c ->
+            val idIdx = c.getColumnIndex(MediaStore.Video.Media._ID)
+            val nameIdx = c.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
+            val mimeIdx = c.getColumnIndex(MediaStore.Video.Media.MIME_TYPE)
+            val durIdx = c.getColumnIndex(MediaStore.Video.Media.DURATION)
+            val wIdx = c.getColumnIndex(MediaStore.Video.Media.WIDTH)
+            val hIdx = c.getColumnIndex(MediaStore.Video.Media.HEIGHT)
+            val dateIdx = c.getColumnIndex(MediaStore.Video.Media.DATE_MODIFIED)
+            var count = 0
+            while (c.moveToNext() && count < maxItems) {
+              if (idIdx < 0) continue
+              val id = c.getLong(idIdx)
+              val uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
+              val name = if (nameIdx >= 0) c.getString(nameIdx) ?: "clip_$id.mp4" else "clip_$id.mp4"
+              val mime = if (mimeIdx >= 0) c.getString(mimeIdx) ?: "video/mp4" else "video/mp4"
+              val durMs = if (durIdx >= 0) c.getLong(durIdx) else 0L
+              val w = if (wIdx >= 0) c.getInt(wIdx) else 0
+              val h = if (hIdx >= 0) c.getInt(hIdx) else 0
+              val dateMod = if (dateIdx >= 0) c.getLong(dateIdx) else 0L
+              rows.add(
+                  MediaRow(
+                      uri = uri.toString(),
+                      fileName = name,
+                      type = mime,
+                      mediaKind = "video",
+                      duration = durMs / 1000.0,
+                      width = w,
+                      height = h,
+                      dateModified = dateMod,
+                  ),
+              )
+              count += 1
+            }
+          }
+        }
+
+        if (filter == "all" || filter == "photo") {
+          val iCols = arrayOf(
+              MediaStore.Images.Media._ID,
+              MediaStore.Images.Media.DISPLAY_NAME,
+              MediaStore.Images.Media.MIME_TYPE,
+              MediaStore.Images.Media.WIDTH,
+              MediaStore.Images.Media.HEIGHT,
+              MediaStore.Images.Media.DATE_MODIFIED,
+          )
+          cr.query(
+              MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+              iCols,
+              null,
+              null,
+              "${MediaStore.Images.Media.DATE_MODIFIED} DESC",
+          )?.use { c ->
+            val idIdx = c.getColumnIndex(MediaStore.Images.Media._ID)
+            val nameIdx = c.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
+            val mimeIdx = c.getColumnIndex(MediaStore.Images.Media.MIME_TYPE)
+            val wIdx = c.getColumnIndex(MediaStore.Images.Media.WIDTH)
+            val hIdx = c.getColumnIndex(MediaStore.Images.Media.HEIGHT)
+            val dateIdx = c.getColumnIndex(MediaStore.Images.Media.DATE_MODIFIED)
+            var count = 0
+            while (c.moveToNext() && count < maxItems) {
+              if (idIdx < 0) continue
+              val id = c.getLong(idIdx)
+              val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+              val name = if (nameIdx >= 0) c.getString(nameIdx) ?: "photo_$id.jpg" else "photo_$id.jpg"
+              val mime = if (mimeIdx >= 0) c.getString(mimeIdx) ?: "image/jpeg" else "image/jpeg"
+              val w = if (wIdx >= 0) c.getInt(wIdx) else 0
+              val h = if (hIdx >= 0) c.getInt(hIdx) else 0
+              val dateMod = if (dateIdx >= 0) c.getLong(dateIdx) else 0L
+              rows.add(
+                  MediaRow(
+                      uri = uri.toString(),
+                      fileName = name,
+                      type = mime,
+                      mediaKind = "photo",
+                      duration = 3.0,
+                      width = w,
+                      height = h,
+                      dateModified = dateMod,
+                  ),
+              )
+              count += 1
+            }
+          }
+        }
+
+        rows.sortByDescending { it.dateModified }
+        val out = Arguments.createArray()
+        rows.take(maxItems).forEach { r ->
+          val map = Arguments.createMap().apply {
+            putString("uri", r.uri)
+            putString("fileName", r.fileName)
+            putString("type", r.type)
+            putString("mediaKind", r.mediaKind)
+            putDouble("duration", r.duration)
+            putInt("width", r.width)
+            putInt("height", r.height)
+            putDouble("dateModified", r.dateModified.toDouble())
+          }
+          out.pushMap(map)
+        }
+        promise.resolve(out)
+      } catch (e: Exception) {
+        promise.reject("QUERY_MEDIA_FAILED", e.message ?: "Failed to query device media", e)
+      }
+    }
+  }
+
+  @ReactMethod
+  fun pickOrderedVideos(source: String, mediaFilter: String, promise: Promise) {
     val activity = reactCtx.currentActivity
     if (activity == null) {
       promise.reject("NO_ACTIVITY", "No active Android activity")
@@ -274,11 +421,29 @@ class CutFitAudioModule(private val reactCtx: ReactApplicationContext) :
       pickVideosPromise = null
     }
     pickVideosPromise = promise
+    val filter = mediaFilter.lowercase()
+    val mimeType = when (filter) {
+      "photo" -> "image/*"
+      "video" -> "video/*"
+      else -> "*/*"
+    }
+    val extraMimes = when (filter) {
+      "all" -> arrayOf("image/*", "video/*")
+      else -> null
+    }
+    val chooserTitle = when (filter) {
+      "photo" -> "Select Photos in Order"
+      "video" -> "Select Video Clips in Order"
+      else -> "Select Photos & Videos in Order"
+    }
     try {
       val useOrderedLibrary = source != "folder" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
       if (useOrderedLibrary) {
         val pickIntent = Intent("android.provider.action.PICK_IMAGES").apply {
-          type = "video/*"
+          type = mimeType
+          if (extraMimes != null) {
+            putExtra(Intent.EXTRA_MIME_TYPES, extraMimes)
+          }
           putExtra("android.provider.extra.PICK_IMAGES_IN_ORDER", true)
           try {
             putExtra("android.provider.extra.PICK_IMAGES_MAX", MediaStore.getPickImagesMaxLimit())
@@ -293,18 +458,21 @@ class CutFitAudioModule(private val reactCtx: ReactApplicationContext) :
       }
 
       val docIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-        type = "video/*"
+        type = mimeType
+        if (extraMimes != null) {
+          putExtra(Intent.EXTRA_MIME_TYPES, extraMimes)
+        }
         addCategory(Intent.CATEGORY_OPENABLE)
         putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
       }
       activity.startActivityForResult(
-          Intent.createChooser(docIntent, "Select Video Clips in Order"),
+          Intent.createChooser(docIntent, chooserTitle),
           pickVideosRequestCode,
       )
     } catch (e: Exception) {
       pickVideosPromise = null
-      promise.reject("PICK_LAUNCH_FAILED", e.message ?: "Cannot open video picker", e)
+      promise.reject("PICK_LAUNCH_FAILED", e.message ?: "Cannot open media picker", e)
     }
   }
 

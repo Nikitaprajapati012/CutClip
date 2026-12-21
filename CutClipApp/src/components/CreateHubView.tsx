@@ -15,7 +15,11 @@ import { launchImageLibrary } from 'react-native-image-picker';
 import {
   hasNativeOrderedVideoPicker,
   pickOrderedVideos,
+  type DeviceMediaItem,
+  type MediaFilterType,
 } from '../services/audioBridge';
+import { ensureMediaReadWritePermissions } from '../services/storage';
+import { DeviceMediaBrowserModal } from './DeviceMediaBrowserModal';
 import { hasPlanAccess } from '../data/plans';
 import {
   AI_CHARACTER_TEMPLATES,
@@ -147,6 +151,7 @@ export const CreateHubView = React.memo(function CreateHubView({
   const [showReadyTemplatesModal, setShowReadyTemplatesModal] = useState(false);
   const [projectSearch, setProjectSearch] = useState('');
   const [projectFilterCat, setProjectFilterCat] = useState<'all' | ContentCategory>('all');
+  const [mediaBrowserOpen, setMediaBrowserOpen] = useState(false);
 
   const progressPct = Math.max(0, Math.min(100, Math.round(creationProgress?.percent ?? 0)));
   const progressStage = creationProgress?.stage || 'Loading project...';
@@ -173,9 +178,51 @@ export const CreateHubView = React.memo(function CreateHubView({
   const selectedNiche =
     NICHE_CARDS.find(n => n.id === category) ?? NICHE_CARDS[0];
 
-  async function handleDirectFileExplorer(source: 'library' | 'folder' = 'library') {
+  function handleMediaBrowserConfirm(items: DeviceMediaItem[]) {
+    setMediaBrowserOpen(false);
+    const next: PickedClip[] = items
+      .filter(a => Boolean(a.uri))
+      .map((a, i) => {
+        const isImg = a.mediaKind === 'photo' || String(a.type || '').toLowerCase().startsWith('image/');
+        const baseClip: PickedClip = {
+          id: `${Date.now()}_${i}`,
+          uri: a.uri,
+          fileName: a.fileName || (isImg ? `photo_${i + 1}.jpg` : `clip_${i + 1}.mp4`),
+          type: a.type || (isImg ? 'image/jpeg' : 'video/mp4'),
+          duration: a.duration ?? (isImg ? 3.0 : undefined),
+          width: a.width,
+          height: a.height,
+          selectionOrder: i,
+        };
+        const norm = normalizePickedClipForUpload(baseClip, i);
+        return {
+          ...baseClip,
+          uri: norm.uri,
+          fileName: norm.name,
+          type: norm.type,
+        };
+      });
+    if (next.length === 0) {
+      onError('No readable photo or video file was selected.');
+      return;
+    }
+    onStartNewProject();
+    onChangeClips(next);
+    onUploadAndEdit(next);
+  }
+
+  async function handleDirectFileExplorer(
+    source: 'library' | 'folder' = 'library',
+    selectedFilter: MediaFilterType = 'all',
+  ) {
     onError('');
     try {
+      const hasPerms = await ensureMediaReadWritePermissions(selectedFilter);
+      if (!hasPerms) {
+        onError('Storage read & write permission is required to select media.');
+        return;
+      }
+
       let rawAssets: Array<{
         uri?: string;
         fileName?: string;
@@ -189,7 +236,7 @@ export const CreateHubView = React.memo(function CreateHubView({
 
       if (hasNativeOrderedVideoPicker()) {
         try {
-          rawAssets = await pickOrderedVideos(source);
+          rawAssets = await pickOrderedVideos(source, selectedFilter);
         } catch (nativeErr) {
           const msg = nativeErr instanceof Error ? nativeErr.message : String(nativeErr);
           if (msg.toLowerCase().includes('cancel')) return;
@@ -197,14 +244,19 @@ export const CreateHubView = React.memo(function CreateHubView({
         }
       } else {
         const res = await launchImageLibrary({
-          mediaType: 'video',
+          mediaType:
+            selectedFilter === 'photo'
+              ? 'photo'
+              : selectedFilter === 'video'
+                ? 'video'
+                : 'mixed',
           selectionLimit: 0,
           videoQuality: 'high',
         });
         if (res.didCancel) return;
         if (res.errorCode || res.errorMessage) {
           onError(
-            res.errorMessage || `Could not open video library (${res.errorCode}).`,
+            res.errorMessage || `Could not open media library (${res.errorCode}).`,
           );
           return;
         }
@@ -215,12 +267,13 @@ export const CreateHubView = React.memo(function CreateHubView({
         .filter(a => Boolean(a.uri))
         .sort((a, b) => (a.selectionOrder ?? 0) - (b.selectionOrder ?? 0))
         .map((a, i) => {
+          const isImg = String(a.type || '').toLowerCase().startsWith('image/');
           const baseClip: PickedClip = {
             id: `${Date.now()}_${i}`,
             uri: a.uri!,
-            fileName: a.fileName || `clip_${i + 1}.mp4`,
-            type: a.type || 'video/mp4',
-            duration: a.duration,
+            fileName: a.fileName || (isImg ? `photo_${i + 1}.jpg` : `clip_${i + 1}.mp4`),
+            type: a.type || (isImg ? 'image/jpeg' : 'video/mp4'),
+            duration: a.duration ?? (isImg ? 3.0 : undefined),
             width: a.width,
             height: a.height,
             fileSize: a.fileSize,
@@ -235,7 +288,7 @@ export const CreateHubView = React.memo(function CreateHubView({
           };
         });
       if (next.length === 0) {
-        onError('No readable video file was selected.');
+        onError('No readable photo or video file was selected.');
         return;
       }
       onStartNewProject();
@@ -266,7 +319,7 @@ export const CreateHubView = React.memo(function CreateHubView({
           accessibilityLabel="New Project - open file explorer"
           disabled={busy}
           onPress={() => {
-            handleDirectFileExplorer();
+            setMediaBrowserOpen(true);
           }}
           style={({ pressed }) => [
             styles.newProjectHeroBtn,
@@ -299,7 +352,7 @@ export const CreateHubView = React.memo(function CreateHubView({
             accessibilityLabel="Select unlimited clips in order from source folder"
             disabled={busy}
             onPress={() => {
-              void handleDirectFileExplorer('folder');
+              void handleDirectFileExplorer('folder', 'all');
             }}
             style={styles.heroFolderPill}
           >
@@ -418,6 +471,19 @@ export const CreateHubView = React.memo(function CreateHubView({
           ))}
         </View>
       </View>
+
+      <DeviceMediaBrowserModal
+        visible={mediaBrowserOpen}
+        theme={theme}
+        initialTab="all"
+        onClose={() => setMediaBrowserOpen(false)}
+        onConfirmSelection={handleMediaBrowserConfirm}
+        onOpenSystemPicker={filter => {
+          setMediaBrowserOpen(false);
+          void handleDirectFileExplorer('library', filter);
+        }}
+        onError={onError}
+      />
 
       <ReadyTemplatesModal
         visible={showReadyTemplatesModal}
@@ -980,6 +1046,50 @@ const createStyles = (t: ThemePalette) =>
       justifyContent: 'center',
     },
     quickActionRow: { flexDirection: 'row', gap: 9 },
+    mediaSheetBackdrop: {
+      flex: 1,
+      backgroundColor: 'rgba(2, 6, 23, 0.72)',
+      justifyContent: 'flex-end',
+      padding: 14,
+      paddingBottom: 24,
+    },
+    mediaSheetCard: {
+      backgroundColor: t.surface,
+      borderRadius: RADII.xl,
+      borderWidth: 1,
+      borderColor: t.border,
+      padding: 16,
+      gap: 14,
+      ...CARD_ELEVATION,
+    },
+    mediaChooserGrid: {
+      flexDirection: 'row',
+      gap: 10,
+    },
+    mediaChooserTile: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: t.surfaceSubtle,
+      borderRadius: RADII.lg,
+      borderWidth: 1,
+      borderColor: t.border,
+      paddingVertical: 16,
+      gap: 8,
+    },
+    mediaChooserIconCircle: {
+      width: 42,
+      height: 42,
+      borderRadius: 21,
+      backgroundColor: t.primarySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    mediaChooserLabel: {
+      color: t.textPrimary,
+      fontSize: 13,
+      fontWeight: '900',
+    },
     quickTile: {
       flex: 1,
       backgroundColor: t.surfaceSubtle,

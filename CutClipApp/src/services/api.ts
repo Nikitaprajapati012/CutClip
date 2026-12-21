@@ -89,6 +89,14 @@ const VIDEO_EXT_TO_MIME: Record<string, string> = {
   '.mkv': 'video/x-matroska',
   '.3gp': 'video/3gpp',
   '.avi': 'video/x-msvideo',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.bmp': 'image/bmp',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif',
 };
 
 const MIME_TO_VIDEO_EXT: Record<string, string> = {
@@ -98,6 +106,14 @@ const MIME_TO_VIDEO_EXT: Record<string, string> = {
   'video/x-matroska': '.mkv',
   'video/3gpp': '.3gp',
   'video/x-msvideo': '.avi',
+  'image/jpeg': '.jpg',
+  'image/jpg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+  'image/bmp': '.bmp',
+  'image/heic': '.heic',
+  'image/heif': '.heif',
 };
 
 export function normalizePickedClipForUpload(
@@ -133,7 +149,8 @@ export function normalizePickedClipForUpload(
     : `${cleanFileName}${validExt}`;
 
   const safeType =
-    rawType.startsWith('video/') && rawType !== 'video/*'
+    (rawType.startsWith('video/') && rawType !== 'video/*') ||
+    (rawType.startsWith('image/') && rawType !== 'image/*')
       ? rawType
       : VIDEO_EXT_TO_MIME[validExt] || 'video/mp4';
 

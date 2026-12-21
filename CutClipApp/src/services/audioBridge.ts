@@ -22,9 +22,23 @@ export interface OrderedPickedVideo {
   selectionOrder?: number;
 }
 
+export type MediaFilterType = 'all' | 'video' | 'photo';
+
+export interface DeviceMediaItem {
+  uri: string;
+  fileName: string;
+  type: string;
+  mediaKind: 'video' | 'photo';
+  duration: number;
+  width?: number;
+  height?: number;
+  dateModified?: number;
+}
+
 interface CutFitAudioNativeInterface {
   requestMicPermission?(): Promise<boolean>;
-  pickOrderedVideos?(source: 'library' | 'folder'): Promise<OrderedPickedVideo[]>;
+  queryDeviceMedia?(mediaFilter: MediaFilterType, limit: number): Promise<DeviceMediaItem[]>;
+  pickOrderedVideos?(source: 'library' | 'folder', mediaFilter?: MediaFilterType): Promise<OrderedPickedVideo[]>;
   pickLocalAudio(): Promise<PickedAudioResult>;
   startLiveRecording(): Promise<{ uri: string; name: string }>;
   stopLiveRecording(): Promise<PickedAudioResult>;
@@ -45,6 +59,22 @@ export function hasNativeAudioModule(): boolean {
   return Boolean(mod && typeof mod.pickLocalAudio === 'function');
 }
 
+export function hasNativeMediaBrowser(): boolean {
+  const mod = getNativeAudio();
+  return Boolean(mod && typeof mod.queryDeviceMedia === 'function');
+}
+
+export async function queryDeviceMedia(
+  mediaFilter: MediaFilterType = 'all',
+  limit = 150,
+): Promise<DeviceMediaItem[]> {
+  const mod = getNativeAudio();
+  if (!mod?.queryDeviceMedia) {
+    return [];
+  }
+  return mod.queryDeviceMedia(mediaFilter, limit);
+}
+
 export function hasNativeOrderedVideoPicker(): boolean {
   const mod = getNativeAudio();
   return Boolean(mod && typeof mod.pickOrderedVideos === 'function');
@@ -52,12 +82,13 @@ export function hasNativeOrderedVideoPicker(): boolean {
 
 export async function pickOrderedVideos(
   source: 'library' | 'folder' = 'library',
+  mediaFilter: MediaFilterType = 'all',
 ): Promise<OrderedPickedVideo[]> {
   const mod = getNativeAudio();
   if (!mod?.pickOrderedVideos) {
     throw new Error('Ordered video picker requires an updated Android or iOS native build.');
   }
-  const items = await mod.pickOrderedVideos(source);
+  const items = await mod.pickOrderedVideos(source, mediaFilter);
   return [...items].sort((a, b) => (a.selectionOrder ?? 0) - (b.selectionOrder ?? 0));
 }
 

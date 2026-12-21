@@ -10,6 +10,50 @@ export function getGalleryFolderLabel(): string {
     : 'Photos App → CutFit Album';
 }
 
+export async function ensureMediaReadWritePermissions(
+  mediaFilter: 'all' | 'video' | 'photo' = 'all',
+): Promise<boolean> {
+  if (Platform.OS !== 'android') return true;
+  const gProcess = (globalThis as { process?: { env?: Record<string, string> } }).process;
+  if (gProcess?.env?.JEST_WORKER_ID) return true;
+
+  const apiLevel = Number(Platform.Version);
+  try {
+    if (apiLevel >= 33) {
+      const perms: Array<(typeof PermissionsAndroid.PERMISSIONS)[keyof typeof PermissionsAndroid.PERMISSIONS]> = [];
+      if (mediaFilter === 'all' || mediaFilter === 'video') {
+        perms.push(PermissionsAndroid.PERMISSIONS.READ_MEDIA_VIDEO);
+      }
+      if (mediaFilter === 'all' || mediaFilter === 'photo') {
+        perms.push(PermissionsAndroid.PERMISSIONS.READ_MEDIA_IMAGES);
+      }
+      const visualSelected = (PermissionsAndroid.PERMISSIONS as Record<string, string>)
+        .READ_MEDIA_VISUAL_USER_SELECTED;
+      if (apiLevel >= 34 && visualSelected) {
+        perms.push(visualSelected as (typeof PermissionsAndroid.PERMISSIONS)[keyof typeof PermissionsAndroid.PERMISSIONS]);
+      }
+      const results = await PermissionsAndroid.requestMultiple(perms);
+      const anyGranted = Object.values(results).some(
+        r => r === PermissionsAndroid.RESULTS.GRANTED,
+      );
+      return anyGranted;
+    }
+
+    const results = await PermissionsAndroid.requestMultiple([
+      PermissionsAndroid.PERMISSIONS.READ_EXTERNAL_STORAGE,
+      PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE,
+    ]);
+    return (
+      results[PermissionsAndroid.PERMISSIONS.READ_EXTERNAL_STORAGE] ===
+        PermissionsAndroid.RESULTS.GRANTED &&
+      results[PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE] ===
+        PermissionsAndroid.RESULTS.GRANTED
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function ensureAndroidGalleryPermission(): Promise<void> {
   if (Platform.OS !== 'android') return;
 

@@ -188,8 +188,16 @@ test('App renders create hub with 3 bottom tabs, separate SettingsScreen with UI
 
     const newProjBtn = tree.root.findByProps({ testID: 'new-project-btn' });
     const { launchImageLibrary } = require('react-native-image-picker');
-    await ReactTestRenderer.act(() => {
+    await ReactTestRenderer.act(async () => {
       newProjBtn.props.onPress();
+    });
+    expect(tree.root.findByProps({ testID: 'device-media-browser-modal' })).toBeTruthy();
+    expect(tree.root.findByProps({ testID: 'media-filter-all' })).toBeTruthy();
+    expect(tree.root.findByProps({ testID: 'media-filter-video' })).toBeTruthy();
+    expect(tree.root.findByProps({ testID: 'media-filter-photo' })).toBeTruthy();
+    const systemPickerBtn = tree.root.findByProps({ testID: 'media-browser-system-btn' });
+    await ReactTestRenderer.act(async () => {
+      await systemPickerBtn.props.onPress();
     });
     expect(launchImageLibrary).toHaveBeenCalled();
 
@@ -448,15 +456,15 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'clip-mask-circle' }).props.onPress();
   });
-  const playLabelBefore = tree.root.findByProps({ testID: 'stage-play-pause-btn' }).props.accessibilityLabel;
+  const pausedBefore = tree.root.findByProps({ testID: 'mock-video-player' }).props.paused;
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'video-stage-pressable' }).props.onPress();
   });
-  expect(tree.root.findByProps({ testID: 'stage-play-pause-btn' }).props.accessibilityLabel).not.toBe(playLabelBefore);
+  expect(tree.root.findByProps({ testID: 'mock-video-player' }).props.paused).toBe(!pausedBefore);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'video-stage-pressable' }).props.onPress();
   });
-  expect(tree.root.findByProps({ testID: 'stage-play-pause-btn' }).props.accessibilityLabel).toBe(playLabelBefore);
+  expect(tree.root.findByProps({ testID: 'mock-video-player' }).props.paused).toBe(pausedBefore);
 
   // Animate expanded 32 FX & live effect + visual transition card
   const animateTab = tree.root.findByProps({ testID: 'editor-tool-animate' });
@@ -664,14 +672,14 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   });
   expect(latestBp.stickers?.[2].animation).toBe('bounce');
 
-  // Stage Play/Pause header pill works cleanly while editing
-  const stagePlayPauseBtn = tree.root.findByProps({ testID: 'stage-play-pause-btn' });
+  // Video stage tap toggles Play/Pause cleanly while editing
+  const stageTap = tree.root.findByProps({ testID: 'video-stage-pressable' });
   await ReactTestRenderer.act(() => {
-    stagePlayPauseBtn.props.onPress();
+    stageTap.props.onPress();
   });
   expect(tree.root.findByProps({ testID: 'mock-video-player' }).props.paused).toBe(true);
   await ReactTestRenderer.act(() => {
-    stagePlayPauseBtn.props.onPress();
+    stageTap.props.onPress();
   });
   expect(tree.root.findByProps({ testID: 'mock-video-player' }).props.paused).toBe(false);
   const firstStkId = latestBp.stickers?.[0].sticker_id;
@@ -1101,7 +1109,11 @@ test('real-device clip normalization, parallel API probe, and CreateHubView pick
 
   const newProjBtn = tree.root.findByProps({ testID: 'new-project-btn' });
   await ReactTestRenderer.act(async () => {
-    await newProjBtn.props.onPress();
+    newProjBtn.props.onPress();
+  });
+  const systemPickerBtn = tree.root.findByProps({ testID: 'media-browser-system-btn' });
+  await ReactTestRenderer.act(async () => {
+    await systemPickerBtn.props.onPress();
   });
   expect(onError).toHaveBeenLastCalledWith(expect.stringContaining('permission'));
   expect(onStartNewProject).not.toHaveBeenCalled();
@@ -1117,7 +1129,10 @@ test('real-device clip normalization, parallel API probe, and CreateHubView pick
     ],
   });
   await ReactTestRenderer.act(async () => {
-    await newProjBtn.props.onPress();
+    newProjBtn.props.onPress();
+  });
+  await ReactTestRenderer.act(async () => {
+    await tree.root.findByProps({ testID: 'media-browser-system-btn' }).props.onPress();
   });
   expect(onStartNewProject).toHaveBeenCalled();
   expect(onUploadAndEdit).toHaveBeenCalledWith([
@@ -1385,14 +1400,14 @@ test('Speed tool, source-to-timeline progress mapping, high-speed stepped mode, 
   const timeText = tree.root.findByProps({ testID: 'stage-timecode' }).props.children.join('');
   expect(timeText).toBe('1.0s / 8.0s');
 
-  // Play / Pause button pauses cleanly and resumes at 2x without resetting playhead
-  const playPauseBtn = tree.root.findByProps({ testID: 'stage-play-pause-btn' });
+  // Video stage tap pauses cleanly and resumes at 2x without resetting playhead
+  const stagePress = tree.root.findByProps({ testID: 'video-stage-pressable' });
   await ReactTestRenderer.act(() => {
-    playPauseBtn.props.onPress();
+    stagePress.props.onPress();
   });
   expect(videoNode().props.paused).toBe(true);
   await ReactTestRenderer.act(() => {
-    playPauseBtn.props.onPress();
+    stagePress.props.onPress();
   });
   expect(videoNode().props.paused).toBe(false);
   expect(videoNode().props.rate).toBe(2.0);
@@ -2260,19 +2275,14 @@ test('Smooth & Pro upgrades: 4x timeline zoom, frame step, split curtain, Auto M
   });
   expect(zoomBtn().find(n => String(n.type) === 'Text').props.children.join('')).toBe('4x');
 
-  // 2. Frame Step +0.1s / -0.1s & Split Compare Curtain
+  // 2. Tour Guide & Before Compare
   await ReactTestRenderer.act(() => {
-    tree.root.findByProps({ testID: 'stage-step-fwd-btn' }).props.onPress();
+    tree.root.findByProps({ testID: 'editor-tour-btn' }).props.onPress();
   });
-  expect(tree.root.findByProps({ testID: 'stage-timecode' }).props.children.join('')).toContain('0.1');
+  expect(tree.root.findByProps({ testID: 'editor-tour-modal' })).toBeTruthy();
   await ReactTestRenderer.act(() => {
-    tree.root.findByProps({ testID: 'stage-step-back-btn' }).props.onPress();
+    tree.root.findByProps({ testID: 'close-tour-btn' }).props.onPress();
   });
-  expect(tree.root.findByProps({ testID: 'stage-timecode' }).props.children.join('')).toContain('0.0');
-  await ReactTestRenderer.act(() => {
-    tree.root.findByProps({ testID: 'compare-split-btn' }).props.onPress();
-  });
-  expect(tree.root.findByProps({ testID: 'stage-split-compare-curtain' })).toBeTruthy();
 
   // 3. Adjust 1-Tap AI Auto Master & Crop Camera Motion Keyframes (Push In)
   await ReactTestRenderer.act(() => {

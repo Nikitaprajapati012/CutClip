@@ -128,6 +128,7 @@ function DraggableSfxCuePin({
   styles,
   onSeek,
   onMove,
+  onDragStateChange,
 }: {
   ev: SfxEvent;
   totalDuration: number;
@@ -135,16 +136,22 @@ function DraggableSfxCuePin({
   styles: ReturnType<typeof createAudioStyles>;
   onSeek: () => void;
   onMove: (nextAtSec: number) => void;
+  onDragStateChange?: (dragging: boolean) => void;
 }): React.JSX.Element {
   const [dragAt, setDragAt] = useState<number | null>(null);
-  const ref = useRef({ at: ev.at_sec, total: totalDuration, width: laneWidth, onSeek, onMove });
-  ref.current = { at: ev.at_sec, total: totalDuration, width: laneWidth, onSeek, onMove };
+  const ref = useRef({ at: ev.at_sec, total: totalDuration, width: laneWidth, onSeek, onMove, onDragStateChange });
+  ref.current = { at: ev.at_sec, total: totalDuration, width: laneWidth, onSeek, onMove, onDragStateChange };
 
   const pan = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
+      onStartShouldSetPanResponderCapture: () => true,
       onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 2,
+      onMoveShouldSetPanResponderCapture: (_, g) => Math.abs(g.dx) > 2,
       onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        ref.current.onDragStateChange?.(true);
+      },
       onPanResponderMove: (_, g) => {
         const cur = ref.current;
         const delta = g.dx * (cur.total / Math.max(100, cur.width));
@@ -152,6 +159,7 @@ function DraggableSfxCuePin({
       },
       onPanResponderRelease: (_, g) => {
         const cur = ref.current;
+        cur.onDragStateChange?.(false);
         setDragAt(null);
         if (Math.abs(g.dx) < 4) {
           cur.onSeek();
@@ -160,7 +168,10 @@ function DraggableSfxCuePin({
         const delta = g.dx * (cur.total / Math.max(100, cur.width));
         cur.onMove(Number(Math.max(0, Math.min(cur.total - 0.25, cur.at + delta)).toFixed(2)));
       },
-      onPanResponderTerminate: () => setDragAt(null),
+      onPanResponderTerminate: () => {
+        ref.current.onDragStateChange?.(false);
+        setDragAt(null);
+      },
     }),
   ).current;
 
@@ -250,6 +261,7 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
   const [musicSourceTab, setMusicSourceTab] = useState<'online' | 'local'>('online');
   const [musicSearch, setMusicSearch] = useState('');
   const [recordLaneWidth, setRecordLaneWidth] = useState(240);
+  const [draggingVoicePin, setDraggingVoicePin] = useState(false);
   const [sfxSearch, setSfxSearch] = useState('');
   const [sfxCat, setSfxCat] = useState<SfxCategory>('All');
   const [auditionNote, setAuditionNote] = useState<string>('');
@@ -691,7 +703,10 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
       try {
         await startMicRecording();
         setIsRecordingVo(true);
-        setAuditionNote(`Live mic recording from ${currentTime.toFixed(1)}s...`);
+        if (paused) {
+          onTogglePlayPause();
+        }
+        setAuditionNote(`Recording from ${currentTime.toFixed(1)}s...`);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Microphone unavailable';
         setAuditionNote(msg);
@@ -700,6 +715,9 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
     }
 
     setIsRecordingVo(false);
+    if (!paused) {
+      onTogglePlayPause();
+    }
     let recordedUri: string | undefined;
     let recordedDur = Math.max(0.4, recordElapsedSec || 1.5);
     let recordedName = `voiceover_${Date.now().toString().slice(-4)}.m4a`;
@@ -1949,6 +1967,7 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
                   styles={styles}
                   onSeek={() => onSeekTo(ev.at_sec)}
                   onMove={nextAt => handleMoveSfxCue(ev.event_id, nextAt)}
+                  onDragStateChange={setDraggingVoicePin}
                 />
               ))
             )}
@@ -2510,6 +2529,7 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
 
             {/* Selected Facility Data & Controls (Bottom-anchored on Record so video stays big) */}
             <ScrollView
+              scrollEnabled={!draggingVoicePin}
               style={modalTab === 'record' ? styles.modalScrollCompact : styles.modalScroll}
               contentContainerStyle={[
                 styles.modalScrollContent,

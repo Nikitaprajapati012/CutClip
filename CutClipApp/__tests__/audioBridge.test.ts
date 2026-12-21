@@ -39,7 +39,7 @@ describe('audioBridge cross-platform Android & iOS parity', () => {
 
     expect(hasNativeOrderedVideoPicker()).toBe(true);
     const ordered = await pickOrderedVideos('folder');
-    expect(pickOrderedVideosMock).toHaveBeenCalledWith('folder');
+    expect(pickOrderedVideosMock).toHaveBeenCalledWith('folder', 'all');
     expect(ordered.map(c => c.fileName)).toEqual(['a.mp4', 'm.mp4', 'z.mp4']);
   });
 

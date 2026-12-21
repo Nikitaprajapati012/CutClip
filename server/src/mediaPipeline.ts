@@ -268,6 +268,62 @@ export async function generateProxyVideo(
   ]);
 }
 
+const IMAGE_EXTENSIONS = new Set([
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.webp',
+  '.gif',
+  '.bmp',
+  '.heic',
+  '.heif',
+]);
+
+export function isImageFilePath(filePath: string): boolean {
+  return IMAGE_EXTENSIONS.has(path.extname(filePath).toLowerCase());
+}
+
+export async function convertImageToVideoClip(
+  imagePath: string,
+  outMp4Path: string,
+  ffmpegBin: string,
+  durationSec = 3.0,
+): Promise<void> {
+  await runCmd(ffmpegBin, [
+    '-y',
+    '-loop',
+    '1',
+    '-i',
+    imagePath,
+    '-f',
+    'lavfi',
+    '-i',
+    'anullsrc=channel_layout=stereo:sample_rate=44100',
+    '-t',
+    String(durationSec),
+    '-vf',
+    "scale='min(1920,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease,pad=ceil(iw/2)*2:ceil(ih/2)*2",
+    '-c:v',
+    'libx264',
+    '-preset',
+    'ultrafast',
+    '-crf',
+    '22',
+    '-pix_fmt',
+    'yuv420p',
+    '-r',
+    '30',
+    '-c:a',
+    'aac',
+    '-b:a',
+    '128k',
+    '-shortest',
+    '-movflags',
+    '+faststart',
+    outMp4Path,
+  ]);
+}
+
 export async function detectSilencesFfmpeg(
   wavPath: string,
   ffmpegBin: string,
