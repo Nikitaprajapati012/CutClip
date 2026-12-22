@@ -1137,17 +1137,6 @@ export function ProjectStudioScreen({
               <Text numberOfLines={1} accessibilityRole="header" style={styles.brand}>
                 {effectiveTab === 'export' ? 'EXPORT STUDIO' : 'CUTFIT'}
               </Text>
-              <Pressable
-                testID="plan-header-pill"
-                accessibilityRole="button"
-                accessibilityLabel={`Current plan ${activePlan.name}. Tap to switch plans`}
-                onPress={() => openUpgradeFor(undefined)}
-                style={[styles.planHeaderPill, { borderColor: activePlan.accentHex, backgroundColor: `${activePlan.accentHex}20` }]}
-              >
-                <Text numberOfLines={1} style={[styles.planHeaderPillText, { color: activePlan.accentHex }]}>
-                  {activePlan.id === 'pro_studio' ? 'PRO' : activePlan.shortBadge}
-                </Text>
-              </Pressable>
             </View>
             <Text numberOfLines={1} style={styles.brandSub}>
               {effectiveTab === 'editor'
@@ -1172,40 +1161,17 @@ export function ProjectStudioScreen({
             >
               <Text style={styles.homeChipText}>Home</Text>
             </Pressable>
-          ) : (
-            <View
-              accessibilityRole="tablist"
-              accessibilityLabel="Application modes"
-              style={styles.modeTrack}
-            >
-              {APP_MODES.map(m => {
-                const active = appMode === m.id;
-                const locked = m.id === 'ai' && !hasPlanAccess(planId, 'ai_story_video');
-                return (
-                  <Pressable
-                    key={m.id}
-                    testID={`app-mode-${m.id}`}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: active }}
-                    accessibilityLabel={`${m.label} mode`}
-                    onPress={() => {
-                      if (locked) {
-                        openUpgradeFor('ai_story_video', 'AI Storyteller Mode');
-                        return;
-                      }
-                      setAppMode(m.id);
-                    }}
-                    style={[styles.modePill, active && styles.modePillActive]}
-                  >
-                    <Text style={[styles.modePillText, active && styles.modePillTextActive]}>
-                      {m.label}{locked ? '🔒' : ''}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          )}
+          ) : null}
 
+          {effectiveTab === 'editor' && (
+            <Pressable
+              testID="editor-next-export-btn"
+              onPress={handleNextSocial}
+              style={styles.headerExportPill}
+            >
+              <Text style={styles.headerExportText}>Export →</Text>
+            </Pressable>
+          )}
           <Pressable
             testID="settings-open-btn"
             accessibilityRole="button"
@@ -1489,6 +1455,15 @@ const createStyles = (t: ThemePalette) =>
       justifyContent: 'center',
     },
     homeChipText: { color: t.textPrimary, fontSize: 11, fontWeight: '800' },
+    headerExportPill: {
+      paddingHorizontal: 10,
+      height: 30,
+      borderRadius: RADII.pill,
+      backgroundColor: t.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    headerExportText: { color: t.onPrimary, fontSize: 11, fontWeight: '900' },
     headerLogo: { width: 34, height: 34, borderRadius: 10 },
     brandTitleLine: { flexDirection: 'row', alignItems: 'center', gap: 5 },
     planHeaderPill: {

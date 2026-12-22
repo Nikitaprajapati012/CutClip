@@ -1610,6 +1610,8 @@ export const ReadyTemplatesModal = React.memo(function ReadyTemplatesModal({
                 removeClippedSubviews={Platform.OS === 'android'}
                 ListHeaderComponent={listHeader}
                 renderItem={({ item, index }) => renderTemplateCard(item, index)}
+                numColumns={2}
+                columnWrapperStyle={{ gap: 10 }}
               />
             );
           })()}
@@ -1897,24 +1899,24 @@ function createStyles(t: ThemePalette) {
     swatchDotSm: { width: 7, height: 7, borderRadius: 4, borderWidth: 0.8, borderColor: 'rgba(255,255,255,0.45)' },
     featuredMeta: { color: 'rgba(255,255,255,0.78)', fontSize: 9.5, fontWeight: '700' },
     tplCard: {
+      flex: 1,
       backgroundColor: t.surface,
       borderRadius: RADII.lg,
       borderWidth: 1,
       borderColor: t.border,
-      padding: 12,
-      gap: 10,
+      padding: 10,
+      gap: 8,
       overflow: 'hidden',
-      ...CARD_ELEVATION,
     },
     accentStrip: { height: 3, width: '100%', borderRadius: 2 },
     cardBodyRow: { flexDirection: 'row', gap: 11, alignItems: 'stretch' },
     stageThumb: {
       width: '100%',
-      height: 168,
+      height: 204,
       borderRadius: RADII.md,
-      borderWidth: 1.5,
+      borderWidth: 1,
       overflow: 'hidden',
-      padding: 12,
+      padding: 10,
       alignItems: 'center',
       justifyContent: 'space-between',
       position: 'relative',

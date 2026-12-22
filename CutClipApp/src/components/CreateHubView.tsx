@@ -828,31 +828,6 @@ export const CreateHubView = React.memo(function CreateHubView({
                 </Pressable>
               )}
             </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.starterRow}>
-              {(
-                [
-                  { id: 'all', label: 'All' },
-                  { id: 'cooking_food', label: 'Cooking' },
-                  { id: 'mini_vlog', label: 'Vlog' },
-                  { id: 'travel', label: 'Travel' },
-                  { id: 'grwm_gurwm', label: 'GRWM' },
-                  { id: 'corporate_explainer', label: 'Corporate' },
-                ] as Array<{ id: 'all' | ContentCategory; label: string }>
-              ).map(f => {
-                const active = projectFilterCat === f.id;
-                return (
-                  <Pressable
-                    key={f.id}
-                    onPress={() => setProjectFilterCat(f.id)}
-                    style={[styles.miniPill, active && styles.miniPillActive]}
-                  >
-                    <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
-                      {f.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
           </>
         )}
 
@@ -898,9 +873,6 @@ export const CreateHubView = React.memo(function CreateHubView({
                     ) : (
                       <StudioIcon name="film" size={24} color={theme.textMuted} />
                     )}
-                    <View style={[styles.projCatBadgeOverlay, { borderColor: niche.color }]}>
-                      <Text style={styles.projCatText}>{niche.label}</Text>
-                    </View>
                     <View style={styles.projDurBadgeOverlay}>
                       <StudioIcon name="clock" size={9} color="#f8fafc" />
                       <Text style={styles.projDurOverlayText}>{durText}</Text>

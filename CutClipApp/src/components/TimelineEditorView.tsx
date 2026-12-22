@@ -2076,6 +2076,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   });
   const [tourStep, setTourStep] = useState(0);
   const tourAnim = useRef(new Animated.Value(0)).current;
+  const tourLoopAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     if (!showTourModal) return;
@@ -2086,7 +2087,16 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       tension: 80,
       useNativeDriver: true,
     }).start();
-  }, [showTourModal, tourStep, tourAnim]);
+    tourLoopAnim.setValue(0);
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(tourLoopAnim, { toValue: 1, duration: 950, useNativeDriver: true }),
+        Animated.timing(tourLoopAnim, { toValue: 0, duration: 950, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [showTourModal, tourStep, tourAnim, tourLoopAnim]);
   const [watermarkRemoved, setWatermarkRemoved] = useState(false);
   const lastProgressCommitMsRef = useRef(0);
   const [showWatermarkModal, setShowWatermarkModal] = useState(false);
@@ -2177,7 +2187,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   const [animCat, setAnimCat] = useState<'All' | AnimCategory>('All');
   const [animDurationMs, setAnimDurationMs] = useState<number>(500);
   const [captionHighlightHex, setCaptionHighlightHex] = useState<string>('#fde047');
-  const [filterCat, setFilterCat] = useState<'All' | FilterCategory>('All');
+  const [filterCat, setFilterCat] = useState<FilterCategory>('Enhance');
   const [filterIntensity, setFilterIntensity] = useState<number>(blueprint.profile.filter_intensity ?? 1.0);
   const [filterFxView, setFilterFxView] = useState<'all' | 'filters' | 'fx'>('all');
   const [showFilterHsl, setShowFilterHsl] = useState(false);
@@ -2640,7 +2650,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
 
   function handleVideoStageVerticalScroll(dy: number) {
     const cur = videoGestureStateRef.current;
-    if (dy > 20) {
+    if (dy > 12) {
       triggerSmoothLayout();
       if (cur.videoCollapsed) {
         setVideoCollapsed(false);
@@ -2653,7 +2663,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       }
       return;
     }
-    if (dy < -20) {
+    if (dy < -12) {
       triggerSmoothLayout();
       if (cur.fullscreenPreview) {
         setFullscreenPreview(false);
@@ -4124,7 +4134,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
 
   return (
     <View style={styles.container}>
-      {/* BIG HERO VIDEO REVIEW STAGE */}
+      {/* BIG HERO VIDEO REVIEW STAGE (Starts directly after header, zero clutter labels) */}
       <View
         style={[
           styles.stageCard,
@@ -4132,167 +4142,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
             styles.flexOne,
         ]}
       >
-        <View style={styles.stageHeader}>
-          <View style={styles.stageTopActionsBar}>
-            <Text testID="stage-timecode" numberOfLines={1} style={styles.timecode}>
-              {currentTime.toFixed(1)}s / {computedTotalDuration.toFixed(1)}s
-            </Text>
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={styles.flexOne}
-              contentContainerStyle={styles.stageActionsScroll}
-            >
-              <Pressable
-                testID="compare-original-btn"
-                accessibilityRole="button"
-                accessibilityLabel="Hold or tap to compare original"
-                onPress={() => {
-                  setSplitCompare(false);
-                  setComparingOriginal(v => !v);
-                }}
-                onPressIn={() => setComparingOriginal(true)}
-                onPressOut={() => setComparingOriginal(false)}
-                style={[styles.comparePillBtn, comparingOriginal && styles.comparePillActive]}
-              >
-                <Text style={[styles.comparePillText, comparingOriginal && styles.comparePillTextActive]}>
-                  {comparingOriginal ? 'RAW' : 'Before'}
-                </Text>
-              </Pressable>
-              <Pressable
-                testID="stage-capture-frame-btn"
-                accessibilityRole="button"
-                accessibilityLabel="Capture current video frame"
-                onPress={() => void handleCaptureCurrentFrame()}
-                style={styles.miniIconBtn}
-              >
-                <StudioIcon name="camera" size={13} color={theme.primary} />
-              </Pressable>
-              <Pressable
-                onPress={handleUndo}
-                disabled={undoStack.length === 0}
-                style={[styles.miniIconBtn, undoStack.length === 0 && styles.disabledBtn]}
-              >
-                <StudioIcon name="undo" size={13} color={theme.textPrimary} />
-              </Pressable>
-              <Pressable
-                onPress={handleRedo}
-                disabled={redoStack.length === 0}
-                style={[styles.miniIconBtn, redoStack.length === 0 && styles.disabledBtn]}
-              >
-                <StudioIcon name="redo" size={13} color={theme.textPrimary} />
-              </Pressable>
-              <Pressable
-                testID="editor-tour-btn"
-                accessibilityLabel="Open Studio Tour Guide"
-                onPress={() => {
-                  setTourStep(0);
-                  setShowTourModal(true);
-                }}
-                style={styles.tourPillBtn}
-              >
-                <StudioIcon name="sparkles" size={12} color={theme.primary} />
-                <Text style={styles.tourBtnText}>Tour</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setShowSafeZone(v => !v)}
-                style={[styles.miniIconBtn, showSafeZone && styles.safeToggleActive]}
-              >
-                <StudioIcon
-                  name="shield"
-                  size={13}
-                  color={showSafeZone ? '#f43f5e' : theme.textMuted}
-                />
-              </Pressable>
-              <Pressable
-                testID="stage-fullscreen-btn"
-                accessibilityLabel={fullscreenPreview ? 'Exit fullscreen preview' : 'Fullscreen preview'}
-                onPress={() => {
-                  triggerSmoothLayout();
-                  setVideoCollapsed(false);
-                  setFullscreenPreview(v => !v);
-                }}
-                style={[styles.miniIconBtn, fullscreenPreview && styles.safeToggleActive]}
-              >
-                <StudioIcon
-                  name={fullscreenPreview ? 'minimize' : 'maximize'}
-                  size={13}
-                  color={fullscreenPreview ? theme.primary : theme.textMuted}
-                />
-              </Pressable>
-            </ScrollView>
-            <Pressable
-              testID="editor-next-export-btn"
-              onPress={onNextSocial}
-              style={styles.stageExportPill}
-            >
-              <Text style={styles.stageExportText}>Export →</Text>
-            </Pressable>
-          </View>
-
-          {activeTool === null && (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.stageMetaScroll}
-          >
-            <Pressable onPress={() => setActiveTool('canvas')} style={styles.stageMetaChip}>
-              <Text numberOfLines={1} style={styles.stageBadge}>
-                {aspect}
-              </Text>
-            </Pressable>
-            {isAiPromptProject && (
-              <View style={styles.aiLiveBadge}>
-                <Text numberOfLines={1} style={styles.aiLiveText}>AI</Text>
-              </View>
-            )}
-            <Pressable onPress={() => setActiveTool('filter')} style={[styles.lutMiniBadge, { borderColor: activeFilter.swatch }]}>
-              <Text numberOfLines={1} style={styles.lutMiniText}>{activeFilter.label}</Text>
-            </Pressable>
-            <Pressable onPress={() => setActiveTool('speed')} style={styles.speedPillMini}>
-              <Text numberOfLines={1} style={styles.speedPillMiniText}>
-                {formatSpeedLabel(activePlaybackSpeed)}
-              </Text>
-            </Pressable>
-            {activeMaskShape !== 'none' && (
-              <Pressable onPress={() => setActiveTool('mask')} style={styles.speedPillMini}>
-                <Text numberOfLines={1} style={styles.speedPillMiniText}>
-                  Mask: {CLIP_MASK_OPTIONS.find(m => m.id === activeMaskShape)?.label ?? activeMaskShape}
-                </Text>
-              </Pressable>
-            )}
-            {pipOverlays.length > 0 && (
-              <Pressable onPress={() => setActiveTool('pip')} style={styles.speedPillMini}>
-                <Text numberOfLines={1} style={styles.speedPillMiniText}>
-                  PIP: {pipOverlays.length}
-                </Text>
-              </Pressable>
-            )}
-            <Pressable
-              testID="editor-save-template-btn"
-              onPress={() => {
-                const draftName =
-                  blueprint.overlays?.[0]?.text ||
-                  `${activeFilter.label} Reel`;
-                const draft = blueprintToCustomTemplateDraft(
-                  blueprint,
-                  draftName,
-                );
-                void saveCustomTemplate(apiBase || '', draft).then(() => {
-                  setSavedTplFlag(true);
-                  setEditActionHint(`⭐ Saved "${draft.title}" to My Templates!`);
-                });
-              }}
-              style={[styles.speedPillMini, savedTplFlag && styles.miniPillActive]}
-            >
-              <Text numberOfLines={1} style={[styles.speedPillMiniText, savedTplFlag && styles.miniPillTextActive]}>
-                {savedTplFlag ? '⭐ Saved ✓' : '⭐ Save Template'}
-              </Text>
-            </Pressable>
-          </ScrollView>
-          )}
-        </View>
 
         <View
           testID="video-stage-viewport"
@@ -4311,6 +4160,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
             styles.stageViewportWrap,
             (fullscreenPreview || (!videoCollapsed && (activeTool === null || !panelExpanded))) &&
               styles.flexOne,
+            showTourModal && tourStep === 3 && styles.tourHighlightRing,
           ]}
         >
           <View
@@ -4550,11 +4400,17 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                     );
                     if (
                       Math.abs(nextTimeline - currentTimeRef.current) >= 0.08 &&
-                      (isJest || nowMs - lastProgressCommitMsRef.current >= 80)
+                      (isJest || nowMs - lastProgressCommitMsRef.current >= 100)
                     ) {
                       lastProgressCommitMsRef.current = nowMs;
                       currentTimeRef.current = nextTimeline;
-                      setCurrentTime(nextTimeline);
+                      if (isJest) {
+                        setCurrentTime(nextTimeline);
+                      } else {
+                        requestAnimationFrame(() => {
+                          setCurrentTime(nextTimeline);
+                        });
+                      }
                     }
                   }}
                   onEnd={() => {
@@ -5205,7 +5061,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   setAdCountdownSec(5);
                   setShowWatermarkModal(true);
                 }}
-                style={styles.stageWatermarkBadge}
+                style={[styles.stageWatermarkBadge, showTourModal && tourStep === 4 && styles.tourHighlightRing]}
               >
                 <Text style={styles.stageWatermarkText}>CutFit</Text>
                 <View style={styles.stageWatermarkCloseDot}>
@@ -5246,7 +5102,14 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
 
       {/* ZONE 4: CUTFIT COLLAPSIBLE PARALLEL MULTI-STREAM TIMELINE (MERGED HANDLE WHEN COLLAPSED TO MAXIMIZE VIDEO STAGE) */}
       {!fullscreenPreview && (activeTool === null || !timelineCollapsed) && (
-      <View testID="parallel-timeline-studio" style={[styles.timelineWindow, activeTool !== null && styles.timelineWindowCompact]}>
+      <View
+        testID="parallel-timeline-studio"
+        style={[
+          styles.timelineWindow,
+          activeTool !== null && styles.timelineWindowCompact,
+          showTourModal && tourStep === 0 && styles.tourHighlightRing,
+        ]}
+      >
         <View style={styles.parallelTimelineGrid}>
           {/* Fixed Left Stream Labels Column */}
           <View style={[styles.parallelLabelCol, activeTool !== null && styles.parallelLabelColCompact]}>
@@ -5318,7 +5181,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 testID="timeline-add-clip-btn"
                 accessibilityLabel="Add raw photo, video, or blank clip to timeline"
                 onPress={() => setShowAddClipChooser(true)}
-                style={styles.videoTrackAddBtn}
+                style={[styles.videoTrackAddBtn, showTourModal && tourStep === 2 && styles.tourHighlightRing]}
               >
                 <StudioIcon name="plus" size={11} color="#ffffff" />
               </Pressable>
@@ -5757,6 +5620,24 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               </Pressable>
             </View>
             <View style={styles.sheetHandleActions}>
+              <Pressable
+                testID="panel-undo-btn"
+                accessibilityLabel="Undo last edit"
+                onPress={handleUndo}
+                disabled={undoStack.length === 0}
+                style={[styles.miniIconBtn, undoStack.length === 0 && styles.disabledBtn]}
+              >
+                <StudioIcon name="undo" size={12} color={theme.textPrimary} />
+              </Pressable>
+              <Pressable
+                testID="panel-redo-btn"
+                accessibilityLabel="Redo last edit"
+                onPress={handleRedo}
+                disabled={redoStack.length === 0}
+                style={[styles.miniIconBtn, redoStack.length === 0 && styles.disabledBtn]}
+              >
+                <StudioIcon name="redo" size={12} color={theme.textPrimary} />
+              </Pressable>
               <Pressable
                 testID="panel-expand-collapse-btn"
                 accessibilityRole="button"
@@ -6810,47 +6691,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       {activeTool === 'filter' && (
         <View style={styles.card}>
           <View style={styles.rowBetween}>
-            <Text style={styles.cardTitle}>Filters &amp; FX</Text>
             <View style={styles.stageActions}>
-              <Pressable
-                testID="filter-auto-clarity-btn"
-                onPress={() => {
-                  triggerHaptic(8);
-                  setFilterIntensity(1.0);
-                  commitBlueprint({
-                    ...blueprint,
-                    profile: {
-                      ...blueprint.profile,
-                      color_lut: 'crystal_clear.cube',
-                      brightness: 0.05,
-                      contrast: 1.09,
-                      saturation: 1.12,
-                      ai_sharpen: true,
-                      filter_intensity: 1.0,
-                    },
-                    timeline_segments: blueprint.timeline_segments.map(seg => ({
-                      ...seg,
-                      clip_filter: 'crystal_clear.cube',
-                    })),
-                  });
-                  setEditActionHint('✓✓ Auto Clarity HD (+Bright, Sharp & Clean) applied');
-                }}
-                style={[styles.actionPill, effectiveColorLut === 'crystal_clear.cube' && styles.actionPillActive]}
-              >
-                <StudioIcon
-                  name="sparkles"
-                  size={12}
-                  color={effectiveColorLut === 'crystal_clear.cube' ? theme.onPrimary : theme.primary}
-                />
-                <Text
-                  style={[
-                    styles.actionPillText,
-                    effectiveColorLut === 'crystal_clear.cube' && styles.actionPillTextActive,
-                  ]}
-                >
-                  Clarity
-                </Text>
-              </Pressable>
               <Pressable
                 testID="filter-reset-btn"
                 onPress={() => {
@@ -6910,7 +6751,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
           {filterFxView !== 'fx' && (
             <>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-                {(['All', 'Enhance', 'Cinema', 'Portrait', 'Vibrant', 'Moody', 'Retro', 'B&W'] as const).map(cat => (
+                {(['Enhance', 'Cinema', 'Portrait', 'Vibrant', 'Moody', 'Retro', 'B&W'] as const).map(cat => (
                   <Pressable
                     key={cat}
                     onPress={() => setFilterCat(cat)}
@@ -6927,7 +6768,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.thumbStrip}
               >
-                {COLOR_FILTERS.filter(f => filterCat === 'All' || f.cat === filterCat).map((flt, fIdx) => {
+                {COLOR_FILTERS.filter(f => f.cat === filterCat).map((flt, fIdx) => {
                   const active = effectiveColorLut === flt.id;
                   const globalIdx = COLOR_FILTERS.findIndex(x => x.id === flt.id);
                   const locked = (globalIdx >= 0 ? globalIdx : fIdx) >= 12 && !hasPlanAccess(planId, 'all_filters');
@@ -7839,24 +7680,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               </Pressable>
             </View>
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-            {CROP_MODES.map(cm => {
-              const active = (selectedSegment.crop_mode ?? 'fill') === cm.id;
-              return (
-                <Pressable
-                  key={cm.id}
-                  testID={`crop-mode-${cm.id}`}
-                  onPress={() => updateScopedSegments(selectedSegment.segment_id, { crop_mode: cm.id }, `Crop ${cm.label}`)}
-                  style={[styles.miniPill, active && styles.miniPillActive]}
-                >
-                  <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
-                    {cm.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-
           {/* Zoom Progress Bar Slider (1.0x – 3.0x) */}
           <StudioProgressSlider
             sliderTestID="crop-zoom-slider"
@@ -8018,25 +7841,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               <StudioIcon name="refresh" size={15} color={theme.textSecondary} />
               <Text style={styles.clipActionLabel}>Reset</Text>
             </Pressable>
-          </View>
-          <View style={styles.inspectorRow}>
-            {[-15, -5, 0, 5, 15].map(deg => {
-              const activeDeg = Math.abs((selectedSegment.fine_rotate_deg ?? 0) - deg) < 0.6;
-              return (
-                <Pressable
-                  key={`tilt_${deg}`}
-                  testID={`rotate-tilt-${deg}`}
-                  onPress={() =>
-                    updateScopedSegments(selectedSegment.segment_id, { fine_rotate_deg: deg }, `${deg}°`)
-                  }
-                  style={[styles.miniPill, activeDeg && styles.miniPillActive]}
-                >
-                  <Text style={[styles.miniPillText, activeDeg && styles.miniPillTextActive]}>
-                    {deg > 0 ? `+${deg}°` : `${deg}°`}
-                  </Text>
-                </Pressable>
-              );
-            })}
           </View>
           <StudioProgressSlider
             sliderTestID="rotate-angle-slider"
@@ -9437,6 +9241,29 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               </Pressable>
             );
           })}
+          <Pressable
+            testID="editor-tool-capture"
+            accessibilityRole="button"
+            accessibilityLabel="Capture current video frame"
+            onPress={() => void handleCaptureCurrentFrame()}
+            style={styles.dockItem}
+          >
+            <StudioIcon name="camera" size={18} color={theme.textSecondary} />
+            <Text style={styles.dockLabel}>Capture</Text>
+          </Pressable>
+          <Pressable
+            testID="editor-tour-btn"
+            accessibilityRole="button"
+            accessibilityLabel="Open Studio Tour Guide"
+            onPress={() => {
+              setTourStep(0);
+              setShowTourModal(true);
+            }}
+            style={styles.dockItem}
+          >
+            <StudioIcon name="sparkles" size={18} color={theme.primary} />
+            <Text style={[styles.dockLabel, { color: theme.primary }]}>Tour</Text>
+          </Pressable>
         </ScrollView>
       </View>
       )}
@@ -9580,7 +9407,10 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
         onRequestClose={() => setShowTourModal(false)}
       >
         <Pressable
-          style={styles.overlayModalBackdrop}
+          style={[
+            styles.overlayModalBackdrop,
+            tourStep <= 2 ? styles.tourBackdropBottom : styles.tourBackdropTop,
+          ]}
           onPress={() => setShowTourModal(false)}
         >
           <Pressable
@@ -9641,26 +9471,117 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                           {
                             scale: tourAnim.interpolate({
                               inputRange: [0, 1],
-                              outputRange: [0.88, 1],
+                              outputRange: [0.9, 1],
                             }),
                           },
                         ],
                       },
                     ]}
                   >
-                    <View style={styles.tourIconCircle}>
-                      <StudioIcon name={step.icon} size={22} color={theme.primary} />
+                    {/* Live Animated Process Stage */}
+                    <View style={styles.tourDemoStage}>
+                      {tourStep === 0 && (
+                        <View style={styles.tourDemoTrack}>
+                          <Animated.View
+                            style={[
+                              styles.tourDemoClipBar,
+                              {
+                                transform: [
+                                  {
+                                    translateX: tourLoopAnim.interpolate({
+                                      inputRange: [0, 1],
+                                      outputRange: [-18, 22],
+                                    }),
+                                  },
+                                ],
+                              },
+                            ]}
+                          />
+                        </View>
+                      )}
+                      {tourStep === 1 && (
+                        <Animated.View
+                          style={[
+                            styles.tourDemoZoomBar,
+                            {
+                              transform: [
+                                {
+                                  scaleX: tourLoopAnim.interpolate({
+                                    inputRange: [0, 1],
+                                    outputRange: [0.6, 1.35],
+                                  }),
+                                },
+                              ],
+                            },
+                          ]}
+                        />
+                      )}
+                      {tourStep === 2 && (
+                        <View style={styles.tourDemoTrack}>
+                          <View style={styles.tourDemoClipBarStatic} />
+                          <Animated.View
+                            style={[
+                              styles.tourDemoClipNew,
+                              {
+                                opacity: tourLoopAnim,
+                                transform: [
+                                  {
+                                    scale: tourLoopAnim.interpolate({
+                                      inputRange: [0, 1],
+                                      outputRange: [0.5, 1],
+                                    }),
+                                  },
+                                ],
+                              },
+                            ]}
+                          />
+                        </View>
+                      )}
+                      {tourStep === 3 && (
+                        <Animated.View
+                          style={[
+                            styles.tourDemoStageBox,
+                            {
+                              transform: [
+                                {
+                                  scaleY: tourLoopAnim.interpolate({
+                                    inputRange: [0, 1],
+                                    outputRange: [0.75, 1.15],
+                                  }),
+                                },
+                              ],
+                            },
+                          ]}
+                        >
+                          <StudioIcon name="play" size={16} color="#ffffff" />
+                        </Animated.View>
+                      )}
+                      {tourStep === 4 && (
+                        <Animated.View
+                          style={[
+                            styles.tourDemoWatermark,
+                            {
+                              opacity: tourLoopAnim.interpolate({
+                                inputRange: [0, 1],
+                                outputRange: [1, 0.15],
+                              }),
+                            },
+                          ]}
+                        >
+                          <Text style={styles.tourDemoWmText}>CutFit ×</Text>
+                        </Animated.View>
+                      )}
                     </View>
                     <Text style={styles.tourTitle}>{step.title}</Text>
                     <Text style={styles.tourDesc}>{step.body}</Text>
                   </Animated.View>
                   <View style={styles.tourFooterRow}>
                     <Pressable
-                      disabled={tourStep === 0}
-                      onPress={() => setTourStep(s => Math.max(0, s - 1))}
-                      style={[styles.tourNavBtn, tourStep === 0 && styles.disabledBtn]}
+                      testID="tour-skip-btn"
+                      onPress={() => setShowTourModal(false)}
+                      style={styles.tourNavBtn}
                     >
-                      <Text style={styles.tourNavBtnText}>Back</Text>
+                      <Text style={styles.tourNavBtnText}>Skip</Text>
                     </Pressable>
                     <Pressable
                       testID="tour-next-btn"
@@ -12163,6 +12084,22 @@ const createStyles = (t: ThemePalette) =>
       justifyContent: 'center',
       padding: 20,
     },
+    tourBackdropBottom: {
+      justifyContent: 'flex-end',
+      paddingBottom: 96,
+    },
+    tourBackdropTop: {
+      justifyContent: 'flex-start',
+      paddingTop: 96,
+    },
+    tourHighlightRing: {
+      borderWidth: 2,
+      borderColor: '#3B82F6',
+      shadowColor: '#3B82F6',
+      shadowOpacity: 0.75,
+      shadowRadius: 10,
+      elevation: 10,
+    },
     overlayModalCard: {
       backgroundColor: t.surface,
       borderRadius: RADII.xl,
@@ -12218,7 +12155,72 @@ const createStyles = (t: ThemePalette) =>
     },
     upgradeOutlineBtnText: { color: t.textSecondary, fontSize: 12, fontWeight: '800' },
     tourStepPill: { color: t.primary, fontSize: 11, fontWeight: '900' },
-    tourBodyBox: { alignItems: 'center', gap: 8, paddingVertical: 6 },
+    tourBodyBox: { alignItems: 'center', gap: 10, paddingVertical: 6 },
+    tourDemoStage: {
+      width: '100%',
+      height: 68,
+      borderRadius: RADII.lg,
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: t.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+      overflow: 'hidden',
+      paddingHorizontal: 16,
+    },
+    tourDemoTrack: {
+      width: '100%',
+      height: 26,
+      borderRadius: 6,
+      backgroundColor: t.surface,
+      borderWidth: 1,
+      borderColor: t.border,
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 6,
+      gap: 6,
+    },
+    tourDemoClipBar: {
+      width: 68,
+      height: 16,
+      borderRadius: 4,
+      backgroundColor: t.primary,
+    },
+    tourDemoClipBarStatic: {
+      width: 56,
+      height: 16,
+      borderRadius: 4,
+      backgroundColor: t.primary,
+    },
+    tourDemoClipNew: {
+      width: 44,
+      height: 16,
+      borderRadius: 4,
+      backgroundColor: t.accent,
+    },
+    tourDemoZoomBar: {
+      width: 96,
+      height: 18,
+      borderRadius: 5,
+      backgroundColor: t.primary,
+    },
+    tourDemoStageBox: {
+      width: 54,
+      height: 44,
+      borderRadius: 8,
+      backgroundColor: t.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    tourDemoWatermark: {
+      paddingHorizontal: 12,
+      paddingVertical: 5,
+      borderRadius: RADII.pill,
+      backgroundColor: 'rgba(2,6,23,0.78)',
+      borderWidth: 1,
+      borderColor: t.primary,
+    },
+    tourDemoWmText: { color: '#ffffff', fontSize: 11, fontWeight: '900' },
     tourIconCircle: {
       width: 46,
       height: 46,
