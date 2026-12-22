@@ -293,6 +293,10 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
   const [aiVoiceId, setAiVoiceId] = useState<'nova' | 'atlas' | 'aria' | 'echo' | 'orion'>('nova');
   const [aiSpeechRate, setAiSpeechRate] = useState<number>(1.0);
   const [generatingAiSpeech, setGeneratingAiSpeech] = useState(false);
+  // Dedicated Music screen back-navigation + Voiceover tutorial & teleprompter
+  const [prevModalTab, setPrevModalTab] = useState<AudioScreenTab>('effects');
+  const [showVoTutorial, setShowVoTutorial] = useState<boolean>(true);
+  const [teleprompterText, setTeleprompterText] = useState<string>('');
 
   // Voiceover recording session & local imported tracks state
   const [isRecordingVo, setIsRecordingVo] = useState(false);
@@ -814,7 +818,7 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
 
   function renderMultiTrackWaveform() {
     return (
-      <View testID="audio-multitrack-strip" style={styles.multiTrackCard}>
+      <View testID="audio-multitrack-waveform" style={styles.multiTrackCard}>
         <View style={styles.multiTrackHeader}>
           <Text style={styles.multiTrackTitle}>MULTI-TRACK AUDIO WAVEFORM</Text>
           <Text style={styles.multiTrackClock}>
@@ -999,6 +1003,91 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
     );
   }
 
+  function renderVideoTimelineStrip() {
+    return (
+      <View testID="audio-multitrack-strip" style={styles.multiTrackCard}>
+        <View style={styles.multiTrackHeader}>
+          <Text style={styles.multiTrackTitle}>VIDEO TIMELINE</Text>
+          <Text style={styles.multiTrackClock}>
+            {formatClock(currentTime)} / {formatClock(safeTotalDur)}
+          </Text>
+        </View>
+        <View style={styles.laneContainer}>
+          <View pointerEvents="none" style={styles.lanePlayheadTrackArea}>
+            <View style={[styles.lanePlayhead, { left: `${playheadPct}%` }]} />
+          </View>
+          <View testID="audio-studio-music-drag-bar" style={styles.laneMusicTrack}>
+            <Text numberOfLines={1} style={styles.videoRefClipText}>
+              {bgMusic.track_id
+                ? `🎵 ${bgMusic.track_title || bgMusic.track_id} (${(bgMusic.start_sec ?? 0).toFixed(1)}s–${(bgMusic.end_sec ?? safeTotalDur).toFixed(1)}s)`
+                : '🎵 No music selected'}
+            </Text>
+          </View>
+          {sfxEvents.length > 0 && (
+            <View style={styles.recordVoiceLane}>
+              {sfxEvents.map(ev => (
+                <DraggableSfxCuePin
+                  key={ev.event_id}
+                  ev={ev}
+                  totalDuration={safeTotalDur}
+                  laneWidth={laneTrackWidth}
+                  styles={styles}
+                  onSeek={() => onSeekTo(ev.at_sec)}
+                  onMove={nextAt => handleMoveSfxCue(ev.event_id, nextAt)}
+                  onDragStateChange={setDraggingVoicePin}
+                />
+              ))}
+            </View>
+          )}
+          <View
+            onLayout={e => {
+              const w = e.nativeEvent.layout.width;
+              if (w > 80) setLaneTrackWidth(w);
+            }}
+            style={styles.recordClipsStrip}
+          >
+            {videoSegments.length === 0 ? (
+              <Text style={styles.laneEmptyHint}>No clips</Text>
+            ) : (
+              videoSegments.map((seg, idx) => {
+                const segStart = seg.timeline_start_sec ?? 0;
+                const segEnd = seg.timeline_end_sec ?? segStart + 1;
+                const segDur = Math.max(0.2, segEnd - segStart);
+                const pct = Math.max(14, (segDur / Math.max(0.5, safeTotalDur)) * 100);
+                const isActive = currentTime >= segStart && currentTime <= segEnd;
+                const frameUrl =
+                  apiBase && projectId && seg.clip_id
+                    ? getClipFrameUrl(apiBase, projectId, seg.clip_id, (seg.source_start_sec ?? 0) + 0.3)
+                    : '';
+                return (
+                  <Pressable
+                    key={seg.segment_id}
+                    testID={`audio-video-clip-${seg.segment_id}`}
+                    onPress={() => onSeekTo(segStart)}
+                    style={[
+                      styles.recordClipThumbCard,
+                      { width: `${pct}%` },
+                      isActive && styles.recordClipThumbCardActive,
+                    ]}
+                  >
+                    {frameUrl ? (
+                      <Image source={{ uri: frameUrl }} style={styles.recordClipThumbImg} resizeMode="cover" />
+                    ) : null}
+                    <View style={styles.recordClipBadge}>
+                      <Text numberOfLines={1} style={styles.videoRefClipText}>
+                        C{idx + 1} · {segDur.toFixed(1)}s
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })
+            )}
+          </View>
+        </View>
+      </View>
+    );
+  }
+
   function renderMixerSection() {
     return (
       <View style={styles.sectionStack}>
@@ -1017,21 +1106,23 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
         </ScrollView>
 
         <View style={styles.audioInfoCard}>
-          <View style={styles.flexOne}>
-            <Text style={styles.audioTitle}>Voice Master</Text>
-            <Text style={styles.audioVal}>
-              {vocalChain.target_lufs} LUFS · {vocalChain.eq_preset}
-            </Text>
+          <Text style={styles.audioTitle}>Track Controls</Text>
+          <View style={styles.laneSmRow}>
+            <Pressable
+              testID="voice-lane-solo-btn"
+              onPress={() => updateVocalChain({ solo: !vocalChain.solo })}
+              style={[styles.smBtn, vocalChain.solo && styles.smBtnSolo]}
+            >
+              <Text style={[styles.smBtnText, vocalChain.solo && styles.smBtnTextActive]}>Voice S</Text>
+            </Pressable>
+            <Pressable
+              testID="music-lane-mute-btn"
+              onPress={() => updateBgMusic({ mute: !bgMusic.mute })}
+              style={[styles.smBtn, bgMusic.mute && styles.smBtnMute]}
+            >
+              <Text style={[styles.smBtnText, bgMusic.mute && styles.smBtnTextActive]}>Music M</Text>
+            </Pressable>
           </View>
-          <Pressable
-            testID="voice-mute-toggle"
-            onPress={() => updateVocalChain({ mute: !vocalChain.mute })}
-            style={[styles.actionPill, vocalChain.mute && styles.actionPillDanger]}
-          >
-            <Text style={styles.actionPillText}>
-              {vocalChain.mute ? 'Master Muted' : `${Math.round(voiceVol * 100)}%`}
-            </Text>
-          </Pressable>
         </View>
 
         <StudioProgressSlider
@@ -1787,6 +1878,32 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
                     {song.id !== 'none' && (
                       <View style={styles.songRowActions}>
                         <Pressable
+                          testID={`song-add-${song.id}`}
+                          hitSlop={6}
+                          onPress={() => {
+                            updateBgMusic({
+                              track_id: song.id,
+                              track_title: song.title,
+                              genre: song.genre,
+                              bpm: song.bpm,
+                              is_local: false,
+                              local_uri: undefined,
+                              audio_url: undefined,
+                            });
+                            setAuditioningSongId(null);
+                            void stopAuditionSound();
+                            setAuditionNote(`Added "${song.title}"`);
+                            setModalTab(prevModalTab);
+                          }}
+                          style={[styles.cueStepBtn, active && styles.miniPillActive]}
+                        >
+                          <StudioIcon
+                            name={active ? 'check' : 'plus'}
+                            size={13}
+                            color={active ? '#ffffff' : theme.primary}
+                          />
+                        </Pressable>
+                        <Pressable
                           testID={`song-audition-${song.id}`}
                           hitSlop={6}
                           onPress={() => {
@@ -2013,6 +2130,53 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
         </View>
 
         <View style={styles.recordCard}>
+          <Modal
+            visible={audioModalOpen && modalTab === 'record' && showVoTutorial}
+            transparent
+            animationType="fade"
+            onRequestClose={() => setShowVoTutorial(false)}
+          >
+            <View style={styles.voTutorialOverlay}>
+              <View testID="voiceover-tutorial-card" style={styles.voTutorialPopup}>
+                <Animated.View style={[styles.voTutorialMicBadge, { transform: [{ scale: pulseScale }] }]}>
+                  <StudioIcon name="mic" size={22} color="#ffffff" />
+                </Animated.View>
+                <Text style={styles.voTutorialTitle}>Voiceover Guide</Text>
+                <Text style={styles.voTutorialStep}>
+                  Tap clip · Read script · Tap Record
+                </Text>
+                <Pressable
+                  testID="voiceover-tutorial-dismiss"
+                  onPress={() => setShowVoTutorial(false)}
+                  style={styles.voTutorialBtn}
+                >
+                  <StudioIcon name="check" size={14} color="#ffffff" />
+                  <Text style={styles.voTutorialBtnText}>Got it</Text>
+                </Pressable>
+              </View>
+            </View>
+          </Modal>
+
+          <View testID="voiceover-teleprompter-card" style={styles.teleprompterBox}>
+            <View style={styles.teleprompterHeader}>
+              <Text style={styles.teleprompterLabel}>TELEPROMPTER SCRIPT</Text>
+              {!showVoTutorial && (
+                <Pressable onPress={() => setShowVoTutorial(true)} style={styles.voGuideMiniBtn}>
+                  <Text style={styles.voGuideMiniText}>? Guide</Text>
+                </Pressable>
+              )}
+            </View>
+            <TextInput
+              testID="voiceover-teleprompter-input"
+              value={teleprompterText}
+              onChangeText={setTeleprompterText}
+              placeholder="Type script to read while recording..."
+              placeholderTextColor={theme.textMuted}
+              multiline
+              style={styles.teleprompterInput}
+            />
+          </View>
+
           <View style={styles.recordBarTopRow}>
             <Text style={styles.recordHeading}>
               {isRecordingVo
@@ -2037,18 +2201,33 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
             </View>
           </View>
 
-          <Animated.View style={{ transform: [{ scale: pulseScale }], width: '100%' }}>
+          <View style={styles.recordActionRow}>
+            <Animated.View style={{ transform: [{ scale: pulseScale }], flex: 1 }}>
+              <Pressable
+                testID="voiceover-record-btn"
+                onPress={handleToggleVoiceoverRecord}
+                style={[styles.recordBigBtn, isRecordingVo && styles.recordBigBtnActive]}
+              >
+                <StudioIcon name="mic" size={16} color="#ffffff" />
+                <Text style={styles.recordBigBtnText}>
+                  {isRecordingVo ? `Stop (${recordElapsedSec.toFixed(1)}s)` : 'Record'}
+                </Text>
+              </Pressable>
+            </Animated.View>
             <Pressable
-              testID="voiceover-record-btn"
-              onPress={handleToggleVoiceoverRecord}
-              style={[styles.recordBigBtn, isRecordingVo && styles.recordBigBtnActive]}
+              testID="voiceover-done-btn"
+              onPress={() => {
+                if (isRecordingVo) {
+                  handleToggleVoiceoverRecord();
+                }
+                setAudioModalOpen(false);
+              }}
+              style={styles.voDoneBtn}
             >
-              <StudioIcon name="mic" size={16} color="#ffffff" />
-              <Text style={styles.recordBigBtnText}>
-                {isRecordingVo ? `Stop & Save (${recordElapsedSec.toFixed(1)}s)` : 'Record Voiceover'}
-              </Text>
+              <StudioIcon name="check" size={16} color="#ffffff" />
+              <Text style={styles.voDoneBtnText}>Done</Text>
             </Pressable>
-          </Animated.View>
+          </View>
         </View>
 
         {voTakes.length > 0 && (
@@ -2393,132 +2572,131 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
               </Pressable>
             </View>
 
-            {/* Live Video Monitor: Large visual stage on Record tab, hidden on dedicated Music screen, compact row otherwise */}
-            {modalTab === 'music' ? null : modalTab === 'record' ? (
-              <View style={styles.recordVisualStage}>
+            {/* Dedicated Music-only screen header with Back button */}
+            {modalTab === 'music' ? (
+              <View style={styles.musicScreenBackBar}>
                 <Pressable
-                  onPress={() => {
-                    if (paused && auditioningSongId) {
-                      setAuditioningSongId(null);
-                      void stopAuditionSound();
-                    }
-                    onTogglePlayPause();
-                  }}
-                  style={styles.recordVisualVideoBox}
+                  testID="music-screen-back-btn"
+                  onPress={() => setModalTab(prevModalTab)}
+                  style={styles.musicScreenBackBtn}
                 >
-                  {proxyVideoSource ? (
-                    <Video
-                      source={proxyVideoSource}
-                      paused={!audioModalOpen || paused}
-                      muted
-                      viewType={Platform.OS === 'android' ? 1 : 0}
-                      disableFocus
-                      mixWithOthers="mix"
-                      ignoreSilentSwitch="ignore"
-                      resizeMode="contain"
-                      onError={() => {}}
-                      style={styles.recordVisualVideo}
-                    />
-                  ) : (
-                    <View style={styles.miniMonitorPlaceholder}>
-                      <StudioIcon name={paused ? 'play' : 'pause'} size={28} color="#ffffff" />
-                    </View>
-                  )}
-                  <View style={styles.recordStageOverlay}>
-                    <Text style={styles.recordStageClock}>
-                      {formatClock(currentTime)} / {formatClock(safeTotalDur)}
-                    </Text>
-                    <View style={styles.monitorSeekRow}>
-                      <Pressable onPress={() => onSeekTo(Math.max(0, currentTime - 1))} style={styles.miniSeekBtn}>
-                        <Text style={styles.miniSeekText}>-1s</Text>
-                      </Pressable>
-                      <View style={styles.miniPlayBtn}>
-                        <StudioIcon name={paused ? 'play' : 'pause'} size={12} color="#ffffff" />
-                        <Text style={styles.miniPlayText}>{paused ? 'Play' : 'Pause'}</Text>
-                      </View>
-                      <Pressable onPress={() => onSeekTo(Math.min(safeTotalDur, currentTime + 1))} style={styles.miniSeekBtn}>
-                        <Text style={styles.miniSeekText}>+1s</Text>
-                      </Pressable>
-                    </View>
-                  </View>
+                  <StudioIcon name="arrowLeft" size={15} color={theme.textPrimary} />
+                  <Text style={styles.musicScreenBackText}>Back to Audio</Text>
                 </Pressable>
-              </View>
-            ) : (
-              <View style={styles.modalMonitorRow}>
-                <Pressable
-                  onPress={() => {
-                    if (paused && auditioningSongId) {
-                      setAuditioningSongId(null);
-                      void stopAuditionSound();
-                    }
-                    onTogglePlayPause();
-                  }}
-                  style={styles.miniMonitorFrame}
-                >
-                  {proxyVideoSource ? (
-                    <Video
-                      source={proxyVideoSource}
-                      paused={!audioModalOpen || paused}
-                      muted
-                      viewType={Platform.OS === 'android' ? 1 : 0}
-                      disableFocus
-                      mixWithOthers="mix"
-                      ignoreSilentSwitch="ignore"
-                      resizeMode="cover"
-                      onError={() => {}}
-                      style={styles.miniMonitorVideo}
-                    />
-                  ) : (
-                    <View style={styles.miniMonitorPlaceholder}>
-                      <StudioIcon name={paused ? 'play' : 'pause'} size={22} color="#ffffff" />
-                    </View>
-                  )}
-                  <View style={styles.miniMonitorBadge}>
-                    <StudioIcon name={paused ? 'play' : 'pause'} size={12} color="#ffffff" />
-                  </View>
-                </Pressable>
-
-                <View style={styles.monitorMetaBox}>
-                  <Text style={styles.monitorTimer}>
-                    {formatClock(currentTime)} / {formatClock(safeTotalDur)}
-                  </Text>
-                  <Text style={styles.monitorDetail}>
-                    Voice {vocalChain.mute ? 'Muted' : `${Math.round(voiceVol * 100)}%`} · Music{' '}
-                    {Math.round(songVol * 100)}%
-                  </Text>
-                  <View style={styles.monitorSeekRow}>
-                    <Pressable onPress={() => onSeekTo(Math.max(0, currentTime - 1))} style={styles.miniSeekBtn}>
-                      <Text style={styles.miniSeekText}>-1s</Text>
-                    </Pressable>
+                <View style={styles.bottomAudioQuickRow}>
+                  {(
+                    [
+                      { id: 'mixer', label: 'Mixer & Duck' },
+                      { id: 'voice', label: 'Voice FX' },
+                    ] as const
+                  ).map(extra => (
                     <Pressable
-                      onPress={() => {
-                        if (paused && auditioningSongId) {
-                          setAuditioningSongId(null);
-                          void stopAuditionSound();
-                        }
-                        onTogglePlayPause();
-                      }}
-                      style={styles.miniPlayBtn}
+                      key={extra.id}
+                      testID={`audio-modal-tab-${extra.id}`}
+                      onPress={() => setModalTab(extra.id)}
+                      style={styles.modalTabPill}
                     >
-                      <StudioIcon name={paused ? 'play' : 'pause'} size={13} color="#ffffff" />
-                      <Text style={styles.miniPlayText}>{paused ? 'Play' : 'Pause'}</Text>
+                      <Text style={styles.modalTabText}>{extra.label}</Text>
                     </Pressable>
-                    <Pressable
-                      onPress={() => onSeekTo(Math.min(safeTotalDur, currentTime + 1))}
-                      style={styles.miniSeekBtn}
-                    >
-                      <Text style={styles.miniSeekText}>+1s</Text>
-                    </Pressable>
-                  </View>
+                  ))}
                 </View>
               </View>
-            )}
+            ) : (
+              <>
+                <View style={styles.recordVisualStage}>
+                  <Pressable
+                    onPress={() => {
+                      if (paused && auditioningSongId) {
+                        setAuditioningSongId(null);
+                        void stopAuditionSound();
+                      }
+                      onTogglePlayPause();
+                    }}
+                    style={styles.recordVisualVideoBox}
+                  >
+                    {proxyVideoSource ? (
+                      <Video
+                        source={proxyVideoSource}
+                        paused={!audioModalOpen || paused}
+                        muted
+                        viewType={Platform.OS === 'android' ? 1 : 0}
+                        disableFocus
+                        mixWithOthers="mix"
+                        ignoreSilentSwitch="ignore"
+                        resizeMode="contain"
+                        onError={() => {}}
+                        style={styles.recordVisualVideo}
+                      />
+                    ) : (
+                      <View style={styles.miniMonitorPlaceholder}>
+                        <StudioIcon name={paused ? 'play' : 'pause'} size={28} color="#ffffff" />
+                      </View>
+                    )}
+                    <View style={styles.recordStageOverlay}>
+                      <Text style={styles.recordStageClock}>
+                        {formatClock(currentTime)} / {formatClock(safeTotalDur)}
+                      </Text>
+                      <View style={styles.monitorSeekRow}>
+                        <Pressable onPress={() => onSeekTo(Math.max(0, currentTime - 1))} style={styles.miniSeekBtn}>
+                          <Text style={styles.miniSeekText}>-1s</Text>
+                        </Pressable>
+                        <View style={styles.miniPlayBtn}>
+                          <StudioIcon name={paused ? 'play' : 'pause'} size={12} color="#ffffff" />
+                          <Text style={styles.miniPlayText}>{paused ? 'Play' : 'Pause'}</Text>
+                        </View>
+                        <Pressable onPress={() => onSeekTo(Math.min(safeTotalDur, currentTime + 1))} style={styles.miniSeekBtn}>
+                          <Text style={styles.miniSeekText}>+1s</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  </Pressable>
+                </View>
 
-            {/* Interactive Multi-Track Audio Waveform Strip (hidden on Record & dedicated Music screen) */}
-            {modalTab === 'record' || modalTab === 'music' ? null : (
-              <View style={styles.modalWaveformWrap}>
-                {renderMultiTrackWaveform()}
-              </View>
+                {/* Audio Facility Options placed directly below Video View */}
+                <View style={styles.bottomAudioDockWrap}>
+                  <View style={styles.bottom4OptionBar}>
+                    {(
+                      [
+                        { id: 'music', icon: 'audio', label: 'Music' },
+                        { id: 'effects', icon: 'sparkles', label: 'FX' },
+                        { id: 'record', icon: 'mic', label: 'Record' },
+                        { id: 'ai_speech', icon: 'filter', label: 'AI' },
+                        { id: 'mixer', icon: 'sliders', label: 'Audio' },
+                      ] as Array<{ id: AudioScreenTab; icon: StudioIconName; label: string }>
+                    ).map(tab => {
+                      const active =
+                        tab.id === 'mixer'
+                          ? modalTab === 'mixer' || modalTab === 'voice'
+                          : modalTab === tab.id;
+                      return (
+                        <Pressable
+                          key={tab.id}
+                          testID={`audio-modal-tab-${tab.id}`}
+                          onPress={() => {
+                            if (tab.id === 'music') {
+                              setPrevModalTab(modalTab);
+                            }
+                            setModalTab(tab.id);
+                          }}
+                          style={[styles.bottomFacilityTile, active && styles.bottomFacilityTileActive]}
+                        >
+                          <StudioIcon
+                            name={tab.icon}
+                            size={17}
+                            color={active ? '#ffffff' : theme.primary}
+                          />
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.bottomFacilityLabel, active && styles.bottomFacilityLabelActive]}
+                          >
+                            {tab.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              </>
             )}
 
             {auditionNote ? (
@@ -2550,63 +2728,12 @@ export const AudioStudioScreen = React.memo(function AudioStudioScreen({
               {modalTab === 'voice' && renderVoiceFxSection()}
             </ScrollView>
 
-            {/* Bottom 4 Audio Facility Selector (+ Mixer/Voice EQ shortcuts) */}
-            <View style={styles.bottomAudioDockWrap}>
-              <View style={styles.bottomAudioQuickRow}>
-                {(
-                  [
-                    { id: 'mixer', label: 'Mixer & Duck' },
-                    { id: 'voice', label: 'Voice FX' },
-                  ] as const
-                ).map(extra => {
-                  const active = modalTab === extra.id;
-                  return (
-                    <Pressable
-                      key={extra.id}
-                      testID={`audio-modal-tab-${extra.id}`}
-                      onPress={() => setModalTab(extra.id)}
-                      style={[styles.modalTabPill, active && styles.modalTabPillActive]}
-                    >
-                      <Text style={[styles.modalTabText, active && styles.modalTabTextActive]}>
-                        {extra.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
+            {/* Video Timeline at Bottom */}
+            {modalTab === 'music' ? null : (
+              <View style={styles.modalWaveformWrap}>
+                {renderVideoTimelineStrip()}
               </View>
-              <View style={styles.bottom4OptionBar}>
-                {(
-                  [
-                    { id: 'music', icon: 'audio', label: 'Music' },
-                    { id: 'effects', icon: 'sparkles', label: 'Music Effect' },
-                    { id: 'record', icon: 'mic', label: 'Record Audio' },
-                    { id: 'ai_speech', icon: 'filter', label: 'AI Speech' },
-                  ] as Array<{ id: AudioScreenTab; icon: StudioIconName; label: string }>
-                ).map(tab => {
-                  const active = modalTab === tab.id;
-                  return (
-                    <Pressable
-                      key={tab.id}
-                      testID={`audio-modal-tab-${tab.id}`}
-                      onPress={() => setModalTab(tab.id)}
-                      style={[styles.bottomFacilityTile, active && styles.bottomFacilityTileActive]}
-                    >
-                      <StudioIcon
-                        name={tab.icon}
-                        size={17}
-                        color={active ? '#ffffff' : theme.primary}
-                      />
-                      <Text
-                        numberOfLines={1}
-                        style={[styles.bottomFacilityLabel, active && styles.bottomFacilityLabelActive]}
-                      >
-                        {tab.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
+            )}
           </SafeAreaView>
         )}
       </Modal>
@@ -3261,6 +3388,114 @@ function createAudioStyles(t: ThemePalette) {
     },
     eqBarFill: { width: '100%', backgroundColor: t.primary, borderRadius: 7 },
     eqFreqLabel: { color: t.textMuted, fontSize: 9, fontWeight: '800' },
+    voTutorialOverlay: {
+      flex: 1,
+      backgroundColor: 'rgba(0,0,0,0.65)',
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: 24,
+    },
+    voTutorialPopup: {
+      width: '100%',
+      maxWidth: 300,
+      backgroundColor: t.surface,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: t.primary,
+      padding: 18,
+      alignItems: 'center',
+      gap: 10,
+    },
+    voTutorialCard: {
+      backgroundColor: t.surface,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: t.primary,
+      padding: 10,
+      marginBottom: 8,
+    },
+    voTutorialHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    voTutorialMicBadge: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      backgroundColor: t.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    voTutorialTitle: { color: t.textPrimary, fontSize: 12, fontWeight: '800' },
+    voTutorialStep: { color: t.textSecondary, fontSize: 10, marginTop: 2, lineHeight: 14 },
+    voTutorialBtn: {
+      backgroundColor: t.primary,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 8,
+    },
+    voTutorialBtnText: { color: '#ffffff', fontSize: 11, fontWeight: '800' },
+    teleprompterBox: {
+      backgroundColor: t.surface,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: t.border,
+      padding: 8,
+      marginBottom: 8,
+    },
+    teleprompterHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 4,
+    },
+    teleprompterLabel: { color: t.textMuted, fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
+    voGuideMiniBtn: {
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+      borderRadius: 6,
+      backgroundColor: t.surfaceElevated,
+    },
+    voGuideMiniText: { color: t.primary, fontSize: 10, fontWeight: '700' },
+    teleprompterInput: {
+      color: t.textPrimary,
+      fontSize: 13,
+      fontWeight: '600',
+      minHeight: 42,
+      maxHeight: 84,
+      textAlignVertical: 'top',
+      padding: 0,
+    },
+    recordActionRow: { flexDirection: 'row', alignItems: 'center', gap: 8, width: '100%' },
+    voDoneBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 5,
+      backgroundColor: t.primary,
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      borderRadius: 12,
+    },
+    voDoneBtnText: { color: '#ffffff', fontSize: 13, fontWeight: '800' },
+    musicScreenBackBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      borderBottomWidth: 1,
+      borderBottomColor: t.border,
+      marginBottom: 6,
+    },
+    musicScreenBackBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 8,
+      backgroundColor: t.surfaceElevated,
+    },
+    musicScreenBackText: { color: t.textPrimary, fontSize: 12, fontWeight: '700' },
+    musicScreenTitle: { color: t.textPrimary, fontSize: 14, fontWeight: '800' },
     modalWaveformWrap: { paddingHorizontal: 14, marginBottom: 6 },
     modalBanner: { marginHorizontal: 14, marginBottom: 6 },
     modalTabsBar: {
