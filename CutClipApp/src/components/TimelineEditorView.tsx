@@ -126,6 +126,7 @@ interface Props {
   onUpdateBlueprint: (updated: CompositionBlueprint) => void;
   onReplaceClip?: (clipId: string, newClip: PickedClip) => Promise<void> | void;
   onAppendClips?: (clips: PickedClip[]) => Promise<void> | void;
+  onTextScreenActiveChange?: (active: boolean) => void;
   onNextSocial: () => void;
 }
 
@@ -2035,6 +2036,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   onUpdateBlueprint,
   onReplaceClip,
   onAppendClips,
+  onTextScreenActiveChange,
   onNextSocial,
 }: Props): React.JSX.Element {
   const styles = useMemo(() => createStyles(theme), [theme]);
@@ -2145,6 +2147,9 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
 
   // Active editing tool dock drawer state
   const [activeTool, setActiveTool] = useState<EditorTool | null>(null);
+  useEffect(() => {
+    onTextScreenActiveChange?.(activeTool === 'text');
+  }, [activeTool, onTextScreenActiveChange]);
   const [timelineCollapsed, setTimelineCollapsed] = useState(false);
   const [panelExpanded, setPanelExpanded] = useState(false);
   const [videoCollapsed, setVideoCollapsed] = useState(false);
@@ -2189,7 +2194,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   const [captionHighlightHex, setCaptionHighlightHex] = useState<string>('#fde047');
   const [filterCat, setFilterCat] = useState<FilterCategory>('Enhance');
   const [filterIntensity, setFilterIntensity] = useState<number>(blueprint.profile.filter_intensity ?? 1.0);
-  const [filterFxView, setFilterFxView] = useState<'all' | 'filters' | 'fx'>('all');
+  const [filterFxView, setFilterFxView] = useState<'filters' | 'fx'>('filters');
   const [showFilterHsl, setShowFilterHsl] = useState(false);
   const [videoFxCat, setVideoFxCat] = useState<VideoFxCategory>('All');
   const [fxIntensity, setFxIntensity] = useState<number>(blueprint.profile.fx_intensity ?? 0.8);
@@ -4138,8 +4143,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       <View
         style={[
           styles.stageCard,
-          (fullscreenPreview || (!videoCollapsed && (activeTool === null || !panelExpanded))) &&
-            styles.flexOne,
+          (fullscreenPreview || !videoCollapsed) && styles.flexOne,
         ]}
       >
 
@@ -4158,8 +4162,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
           {...stageViewportPan.panHandlers}
           style={[
             styles.stageViewportWrap,
-            (fullscreenPreview || (!videoCollapsed && (activeTool === null || !panelExpanded))) &&
-              styles.flexOne,
+            (fullscreenPreview || !videoCollapsed) && styles.flexOne,
             showTourModal && tourStep === 3 && styles.tourHighlightRing,
           ]}
         >
@@ -5639,6 +5642,44 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 <StudioIcon name="redo" size={12} color={theme.textPrimary} />
               </Pressable>
               <Pressable
+                testID="panel-reset-btn"
+                accessibilityLabel="Reset current tool"
+                onPress={() => {
+                  if (activeTool === 'filter') {
+                    setFxIntensity(0.8);
+                    setFilterIntensity(1.0);
+                    commitBlueprint({
+                      ...blueprint,
+                      profile: {
+                        ...blueprint.profile,
+                        color_lut: 'cutclip_crystal_rec709.cube',
+                        video_fx: 'none',
+                        brightness: 0.0,
+                        contrast: 1.0,
+                        saturation: 1.0,
+                        fx_intensity: 0.8,
+                        filter_intensity: 1.0,
+                      },
+                      timeline_segments: blueprint.timeline_segments.map(seg => ({
+                        ...seg,
+                        clip_filter: null,
+                        clip_video_fx: null,
+                      })),
+                    });
+                  } else if (activeTool === 'canvas') {
+                    commitBlueprint({
+                      ...blueprint,
+                      canvas: { ...blueprint.canvas, aspect_ratio: '9:16', frame_style: 'none' },
+                    });
+                  } else if (activeTool === 'rotate' && selectedSegment) {
+                    updateScopedSegments(selectedSegment.segment_id, { rotation_deg: 0, fine_rotate_deg: 0, flip_h: false, flip_v: false }, 'Reset Rotate');
+                  }
+                }}
+                style={styles.miniIconBtn}
+              >
+                <StudioIcon name="refresh" size={12} color={theme.textPrimary} />
+              </Pressable>
+              <Pressable
                 testID="panel-expand-collapse-btn"
                 accessibilityRole="button"
                 accessibilityLabel={panelExpanded ? 'Collapse feature panel' : 'Expand feature panel'}
@@ -6114,45 +6155,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
         const curSp = selectedSegment.speed || 1;
         return (
           <View testID="speed-progress-panel" style={styles.card}>
-            <View style={styles.rowBetween}>
-              <Text style={styles.cardTitle}>
-                Speed · {(rawSegSec / Math.max(0.25, curSp)).toFixed(1)}s / Total {computedTotalDuration.toFixed(1)}s
-              </Text>
-              <View style={styles.stageActions}>
-                <Pressable
-                  testID="speed-smooth-motion-btn"
-                  onPress={() => {
-                    if (!hasPlanAccess(planId, 'speed_20x')) {
-                      onRequestUpgrade?.('speed_20x', 'Optical Smooth & 20x Speed');
-                      return;
-                    }
-                    triggerHaptic(8);
-                    commitBlueprint({
-                      ...blueprint,
-                      profile: { ...blueprint.profile, ai_sharpen: !blueprint.profile.ai_sharpen },
-                    });
-                    setEditActionHint(!blueprint.profile.ai_sharpen ? '✓ Smooth Optical Enhance ON' : 'Optical Enhance OFF');
-                  }}
-                  style={[styles.miniPill, blueprint.profile.ai_sharpen && styles.miniPillActive]}
-                >
-                  <Text style={[styles.miniPillText, blueprint.profile.ai_sharpen && styles.miniPillTextActive]}>
-                    Optical Smooth{!hasPlanAccess(planId, 'speed_20x') ? ' 🔒' : ''}
-                  </Text>
-                </Pressable>
-                <View testID="speed-value-badge" style={styles.speedBadge}>
-                  <Text style={styles.speedBadgeText}>{formatSpeedLabel(curSp)}</Text>
-                </View>
-                <Pressable
-                  testID="speed-reset-btn"
-                  accessibilityLabel="Reset speed to 1x"
-                  onPress={() => updateScopedSegments(selectedSegment.segment_id, { speed: 1.0 }, 'Speed 1x')}
-                  style={styles.miniIconBtn}
-                >
-                  <StudioIcon name="refresh" size={13} color={theme.primary} />
-                </Pressable>
-              </View>
-            </View>
-
             <StudioProgressSlider
               sliderTestID="speed-progress-slider"
               decTestID="speed-dec-btn"
@@ -6206,60 +6208,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       {/* TOOL 2B: CANVAS (ASPECT RATIO + FILL/FIT + FRAME BORDERS) */}
       {activeTool === 'canvas' && (
         <View testID="canvas-studio-panel" style={styles.card}>
-          <View style={styles.rowBetween}>
-            <View style={styles.stageActions}>
-              <StudioIcon name="canvas" size={14} color={theme.primary} />
-              <Text style={styles.cardTitle}>Canvas</Text>
-            </View>
-            <View style={styles.stageActions}>
-              {selectedSegment && (
-                <Pressable
-                  testID="canvas-fit-fill-btn"
-                  onPress={() =>
-                    updateScopedSegments(
-                      selectedSegment.segment_id,
-                      { crop_mode: (selectedSegment.crop_mode ?? 'fill') === 'fit' ? 'fill' : 'fit' },
-                      'Fit/Fill',
-                    )
-                  }
-                  style={[styles.actionPill, (selectedSegment.crop_mode ?? 'fill') === 'fit' && styles.actionPillActive]}
-                >
-                  <StudioIcon
-                    name={(selectedSegment.crop_mode ?? 'fill') === 'fit' ? 'minimize' : 'maximize'}
-                    size={11}
-                    color={(selectedSegment.crop_mode ?? 'fill') === 'fit' ? theme.primary : theme.textSecondary}
-                  />
-                  <Text
-                    style={[
-                      styles.actionPillText,
-                      (selectedSegment.crop_mode ?? 'fill') === 'fit' && styles.actionPillTextActive,
-                    ]}
-                  >
-                    {(selectedSegment.crop_mode ?? 'fill') === 'fit' ? 'Fit' : 'Fill'}
-                  </Text>
-                </Pressable>
-              )}
-              <Pressable
-                testID="canvas-reset-btn"
-                accessibilityLabel="Reset canvas framing"
-                onPress={() =>
-                  commitBlueprint({
-                    ...blueprint,
-                    canvas: {
-                      ...blueprint.canvas,
-                      aspect_ratio: '9:16',
-                      width: 1080,
-                      height: 1920,
-                      frame_style: 'none',
-                    },
-                  })
-                }
-                style={styles.actionPill}
-              >
-                <StudioIcon name="refresh" size={12} color={theme.textSecondary} />
-              </Pressable>
-            </View>
-          </View>
 
           {/* Aspect Ratio Wireframes */}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
@@ -6343,57 +6291,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       {/* TOOL 2C: DEDICATED BACKGROUND STUDIO (BLUR / COLOR / GRADIENT / PATTERN / MARGIN) */}
       {activeTool === 'background' && (
         <View testID="background-studio-panel" style={styles.card}>
-          <View style={styles.rowBetween}>
-            <View style={styles.stageActions}>
-              <StudioIcon name="sun" size={14} color={theme.primary} />
-              <Text style={styles.cardTitle}>Background</Text>
-            </View>
-            <View style={styles.stageActions}>
-              <Pressable
-                testID="bg-blur-toggle-btn"
-                onPress={() =>
-                  commitBlueprint({
-                    ...blueprint,
-                    canvas: {
-                      ...blueprint.canvas,
-                      background_blur: !canvasBgBlur,
-                      background_blur_amount: canvasBgBlur ? canvasBlurAmount : Math.max(16, canvasBlurAmount),
-                      background_padding:
-                        !canvasBgBlur && (blueprint.canvas.background_padding ?? 0) === 0
-                          ? 12
-                          : blueprint.canvas.background_padding,
-                    },
-                  })
-                }
-                style={[styles.actionPill, canvasBgBlur && styles.actionPillActive]}
-              >
-                <Text style={[styles.actionPillText, canvasBgBlur && styles.actionPillTextActive]}>
-                  {canvasBgBlur ? `Blur ${canvasBlurAmount}px` : 'Blur'}
-                </Text>
-              </Pressable>
-              <Pressable
-                testID="background-reset-btn"
-                accessibilityLabel="Reset background"
-                onPress={() =>
-                  commitBlueprint({
-                    ...blueprint,
-                    canvas: {
-                      ...blueprint.canvas,
-                      background_hex: '#07090D',
-                      background_gradient: null,
-                      background_blur: false,
-                      background_blur_amount: 20,
-                      background_padding: 0,
-                      background_pattern: 'none',
-                    },
-                  })
-                }
-                style={styles.actionPill}
-              >
-                <StudioIcon name="refresh" size={12} color={theme.textSecondary} />
-              </Pressable>
-            </View>
-          </View>
 
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
             {CANVAS_BG_PRESETS.map(bg => {
@@ -6727,7 +6624,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
           <View style={styles.textSubTabTrack}>
             {(
               [
-                { id: 'all', label: 'All' },
                 { id: 'filters', label: 'Filters' },
                 { id: 'fx', label: 'Effects' },
               ] as const
@@ -7642,44 +7538,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       {/* TOOL 5: CROP FRAME RATIO, ZOOM & FRAME SIZE (NO DUPLICATE ROTATE) */}
       {activeTool === 'transform' && selectedSegment && (
         <View style={styles.card}>
-          <View style={styles.rowBetween}>
-            <Text style={styles.cardTitle}>Crop</Text>
-            <View style={styles.stageActions}>
-              <Pressable
-                testID="crop-minimize-btn"
-                accessibilityLabel="Minimize crop frame"
-                onPress={() =>
-                  updateScopedSegments(selectedSegment.segment_id, {
-                    zoom_keyframes: [{ at_sec: 0, scale: Number(Math.min(3.0, segZoom + 0.35).toFixed(2)), easing: 'punch' }],
-                  }, 'Tighten Crop')
-                }
-                style={styles.actionPill}
-              >
-                <StudioIcon name="minimize" size={12} color={theme.primary} />
-                <Text style={styles.actionPillText}>Zoom In</Text>
-              </Pressable>
-              <Pressable
-                testID="crop-maximize-btn"
-                accessibilityLabel="Maximize crop frame"
-                onPress={() =>
-                  updateScopedSegments(selectedSegment.segment_id, {
-                    crop_focal_point: { x: 0.5, y: 0.5 },
-                    zoom_keyframes: [{ at_sec: 0, scale: 1.0, easing: 'punch' }],
-                  }, 'Full Frame')
-                }
-                style={[styles.actionPill, segZoom <= 1.02 && styles.actionPillActive]}
-              >
-                <StudioIcon
-                  name="maximize"
-                  size={12}
-                  color={segZoom <= 1.02 ? theme.onPrimary : theme.primary}
-                />
-                <Text style={[styles.actionPillText, segZoom <= 1.02 && styles.actionPillTextActive]}>
-                  Full 1x
-                </Text>
-              </Pressable>
-            </View>
-          </View>
           {/* Zoom Progress Bar Slider (1.0x – 3.0x) */}
           <StudioProgressSlider
             sliderTestID="crop-zoom-slider"
@@ -8467,11 +8325,11 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
           <View style={styles.textSubTabTrack}>
             {(
               [
-                { id: 'add', label: 'Add' },
-                { id: 'style', label: 'Styles' },
-                { id: 'animate', label: 'Motion' },
-                { id: 'captions', label: 'Captions' },
-              ] as Array<{ id: TextSubTab; label: string }>
+                { id: 'add', icon: 'plus', label: 'Add' },
+                { id: 'style', icon: 'sparkles', label: 'Styles' },
+                { id: 'animate', icon: 'animate', label: 'Motion' },
+                { id: 'captions', icon: 'text', label: 'Captions' },
+              ] as Array<{ id: TextSubTab; icon: StudioIconName; label: string }>
             ).map(st => {
               const active = textSubTab === st.id;
               const locked =
@@ -8490,6 +8348,11 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   }}
                   style={[styles.textSubTabBtn, active && styles.textSubTabBtnActive]}
                 >
+                  <StudioIcon
+                    name={st.icon}
+                    size={13}
+                    color={active ? '#ffffff' : theme.textSecondary}
+                  />
                   <Text style={[styles.textSubTabText, active && styles.textSubTabTextActive]}>
                     {st.label}{locked ? ' 🔒' : ''}
                   </Text>
@@ -9166,8 +9029,8 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       </ScrollView>
       )}
 
-      {/* ZONE 5: FIXED BOTTOM EDITING FEATURE PANEL */}
-      {!fullscreenPreview && (
+      {/* ZONE 5: FIXED BOTTOM EDITING FEATURE PANEL (hidden in dedicated Text screen) */}
+      {!fullscreenPreview && activeTool !== 'text' && (
       <View style={styles.toolRailWrap}>
         <ScrollView
           horizontal
@@ -12080,7 +11943,7 @@ const createStyles = (t: ThemePalette) =>
     stageWatermarkCloseX: { color: '#ffffff', fontSize: 10, fontWeight: '900', lineHeight: 12 },
     overlayModalBackdrop: {
       flex: 1,
-      backgroundColor: 'rgba(2, 6, 23, 0.72)',
+      backgroundColor: 'rgba(2, 6, 23, 0.42)',
       justifyContent: 'center',
       padding: 20,
     },

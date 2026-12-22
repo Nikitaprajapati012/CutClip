@@ -119,6 +119,7 @@ export function ProjectStudioScreen({
   const [screenTab, setScreenTab] = useState<ScreenTab>('create');
   const [publishSubTab, setPublishSubTab] = useState<'render' | 'social'>('render');
   const [showSettings, setShowSettings] = useState(false);
+  const [textScreenActive, setTextScreenActive] = useState(false);
   const [planId, setPlanId] = useState<PlanTierId>('free');
   const [upgradeModal, setUpgradeModal] = useState<{
     visible: boolean;
@@ -1112,7 +1113,8 @@ export function ProjectStudioScreen({
     <SafeAreaView style={styles.safe}>
       <GradientCanvas themeId={themeId} />
 
-      {/* Top Studio Header with Contextual Navigation, Mode Switcher & Settings */}
+      {/* Top Studio Header with Contextual Navigation & Settings (hidden in dedicated Text screen) */}
+      {!(effectiveTab === 'editor' && textScreenActive) && (
       <View style={styles.topBar}>
         <View style={styles.brandRow}>
           {effectiveTab !== 'create' ? (
@@ -1188,6 +1190,7 @@ export function ProjectStudioScreen({
           </Pressable>
         </View>
       </View>
+      )}
 
       <KeyboardAvoidingView
         style={styles.flexOne}
@@ -1236,6 +1239,7 @@ export function ProjectStudioScreen({
                 onUpdateBlueprint={handleBlueprintChange}
                 onReplaceClip={handleReplaceClip}
                 onAppendClips={handleAppendClips}
+                onTextScreenActiveChange={setTextScreenActive}
                 onNextSocial={handleNextSocial}
               />
             </StudioErrorBoundary>

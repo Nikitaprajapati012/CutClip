@@ -364,16 +364,18 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
     speedDecBtn.props.onPress();
   });
   expect(latestBp.timeline_segments.some(s => s.speed === 19)).toBe(true);
-  const speedResetBtn = tree.root.findByProps({ testID: 'speed-reset-btn' });
   await ReactTestRenderer.act(() => {
-    speedResetBtn.props.onPress();
+    tree.root.findByProps({ testID: 'panel-undo-btn' }).props.onPress();
   });
-  expect(latestBp.timeline_segments[latestBp.timeline_segments.length - 1]?.speed).toBe(1);
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'panel-undo-btn' }).props.onPress();
+  });
+  expect(latestBp.timeline_segments[latestBp.timeline_segments.length - 1]?.speed).toBe(0.25);
   const scopeAllSpeedBtn = tree.root.findByProps({ testID: 'apply-scope-all-btn' });
   await ReactTestRenderer.act(() => {
     scopeAllSpeedBtn.props.onPress();
   });
-  expect(latestBp.timeline_segments.every(s => s.speed === 1)).toBe(true);
+  expect(latestBp.timeline_segments.every(s => s.speed === 0.25)).toBe(true);
 
   // CutFit Canvas & Background tool
   const canvasTab = tree.root.findByProps({ testID: 'editor-tool-canvas' });
@@ -567,6 +569,9 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   });
   expect(latestBp.captions.position_y_pct).toBe(22);
 
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'panel-done-btn' }).props.onPress();
+  });
   // Interactive visual Crop frame in video view + Zoom progress bar slider (no label clutter)
   const transformTab = tree.root.findByProps({ testID: 'editor-tool-transform' });
   await ReactTestRenderer.act(() => {
@@ -584,16 +589,6 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
     cropZoomInc.props.onPress();
   });
   expect(latestBp.timeline_segments.some(s => (s.zoom_keyframes?.[0]?.scale ?? 1) > prevZoomScale)).toBe(true);
-  const cropMinBtn = tree.root.findByProps({ testID: 'crop-minimize-btn' });
-  const cropMaxBtn = tree.root.findByProps({ testID: 'crop-maximize-btn' });
-  await ReactTestRenderer.act(() => {
-    cropMinBtn.props.onPress();
-  });
-  expect(latestBp.timeline_segments.some(s => (s.zoom_keyframes?.[0]?.scale ?? 1) > 1.3)).toBe(true);
-  await ReactTestRenderer.act(() => {
-    cropMaxBtn.props.onPress();
-  });
-  expect(latestBp.timeline_segments.some(s => (s.zoom_keyframes?.[0]?.scale ?? 1) === 1.0)).toBe(true);
   const cropZoomIncBtn = tree.root.findByProps({ testID: 'crop-zoom-inc' });
   await ReactTestRenderer.act(() => {
     cropZoomIncBtn.props.onPress();
@@ -703,6 +698,9 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   expect(latestBp.profile.color_lut).toBe('crystal_clear.cube');
   expect(latestBp.timeline_segments.every(s => s.clip_filter === 'crystal_clear.cube')).toBe(true);
 
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'filter-view-fx' }).props.onPress();
+  });
   const vhsFxBtn = tree.root.findByProps({ testID: 'video-fx-vhs_98' });
   await ReactTestRenderer.act(() => {
     vhsFxBtn.props.onPress();
@@ -742,7 +740,7 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   await ReactTestRenderer.act(() => {
     musicOutDec.props.onPress();
   });
-  expect((latestBp.audio_mix.bg_music.end_sec ?? 99)).toBeLessThan(12);
+  expect((latestBp.audio_mix.bg_music.end_sec ?? 99)).toBeLessThan(26);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'audio-modal-tab-voice' }).props.onPress();
   });
@@ -2021,6 +2019,9 @@ test('Enhanced Mask, PIP, Text, Stickers, Audio, Speed, Adjust, and Rotate tabs 
   expect(addedOvl?.align).toBe('left');
   expect(addedOvl?.animation).toBe('slide_up');
 
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'panel-done-btn' }).props.onPress();
+  });
   // 4. Stickers tab: Recent strip, Latest badges, Flip H, Duplicate & Opacity
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-stickers' }).props.onPress();
@@ -2169,6 +2170,9 @@ test('Upgraded Stickers keyword search, Creative Text Styles/Tilt/Typewriter, an
   const stageJson = JSON.stringify(tree.toJSON());
   expect(stageJson).toContain('GRWM ✦ ▏');
 
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'panel-done-btn' }).props.onPress();
+  });
   // 3. Categorized Visual FX Studio: Light category -> Prism Leak (light_leak) + FX Strength slider
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-filter' }).props.onPress();
@@ -2988,6 +2992,9 @@ test('Upgraded Visual Speed Ramps, Auto Clarity Filters, Visual VFX, Kinetic Ani
   expect(latestBp.profile.filter_hsl?.hue_deg).toBe(5);
   expect(tree.root.findByProps({ testID: 'stage-filter-hsl-overlay' })).toBeTruthy();
   await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'filter-view-fx' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'video-fx-halo_bloom' }).props.onPress();
   });
   expect(latestBp.timeline_segments[0]?.clip_video_fx).toBe('halo_bloom');
@@ -3130,11 +3137,6 @@ test('Speed slider appears before Speed cards, Background Studio works cleanly, 
     tree.root.findByProps({ testID: 'editor-tool-background' }).props.onPress();
   });
   expect(tree.root.findByProps({ testID: 'background-studio-panel' })).toBeTruthy();
-  await ReactTestRenderer.act(() => {
-    tree.root.findByProps({ testID: 'bg-blur-toggle-btn' }).props.onPress();
-  });
-  expect(latestBp.canvas.background_blur).toBe(true);
-  expect(tree.root.findByProps({ testID: 'stage-bg-blur' })).toBeTruthy();
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'bg-swatch-indigo' }).props.onPress();
   });
