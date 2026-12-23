@@ -105,6 +105,7 @@ export interface TimelineSegment {
   clip_filter?: string | null;
   clip_video_fx?: string | null;
   mask_shape?: string;
+  mask_border_hex?: string;
   mask_scale?: number;
   mask_invert?: boolean;
   mask_feather?: number;
@@ -115,6 +116,15 @@ export interface TimelineSegment {
   fade_in_sec?: number;
   fade_out_sec?: number;
   crop_focal_point: { x: number; y: number };
+  crop_ratio?: string;
+  clip_background?: {
+    background_hex?: string;
+    background_gradient?: [string, string] | null;
+    background_blur?: boolean;
+    background_blur_amount?: number;
+    background_pattern?: string;
+    background_padding?: number;
+  } | null;
   zoom_keyframes: ZoomKeyframe[];
   transition_in: string;
   sfx_cue: string | null;

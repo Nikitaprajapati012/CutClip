@@ -17,6 +17,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import Video, { type VideoRef } from 'react-native-video';
+import ReactNativeBlobUtil from 'react-native-blob-util';
 import { launchImageLibrary } from 'react-native-image-picker';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { hasPlanAccess } from '../data/plans';
@@ -1284,6 +1285,8 @@ function InteractiveCropFrame({
   stageWidth,
   stageHeight,
   cropLabel,
+  cropAspectRatio,
+  isFixedRatio,
   primaryColor,
   styles,
   onCommitFocal,
@@ -1296,6 +1299,8 @@ function InteractiveCropFrame({
   stageWidth: number;
   stageHeight: number;
   cropLabel: string;
+  cropAspectRatio?: number | null;
+  isFixedRatio?: boolean;
   primaryColor: string;
   styles: ReturnType<typeof createStyles>;
   onCommitFocal: (x: number, y: number) => void;
@@ -1386,9 +1391,20 @@ function InteractiveCropFrame({
   const z = liveZoom !== null ? liveZoom : Math.max(1, zoomScale);
   const sw = Math.max(80, stageWidth);
   const sh = Math.max(120, stageHeight);
-  const boxRatio = Math.max(0.28, Math.min(0.96, 1 / z));
-  const boxW = Math.round(sw * boxRatio);
-  const boxH = Math.round(sh * boxRatio);
+  const boxRatio = Math.max(0.28, Math.min(0.98, 1 / z));
+  let boxW = Math.round(sw * boxRatio);
+  let boxH = Math.round(sh * boxRatio);
+  if (cropAspectRatio && cropAspectRatio > 0) {
+    const maxW = sw * 0.92 * boxRatio;
+    const maxH = sh * 0.92 * boxRatio;
+    if (maxW / maxH > cropAspectRatio) {
+      boxH = Math.round(maxH);
+      boxW = Math.round(maxH * cropAspectRatio);
+    } else {
+      boxW = Math.round(maxW);
+      boxH = Math.round(maxW / cropAspectRatio);
+    }
+  }
   const maxLeft = Math.max(3, sw - boxW - 3);
   const maxTop = Math.max(3, sh - boxH - 3);
   const boxLeft = Math.max(3, Math.min(maxLeft, Math.round(fx * sw - boxW / 2)));
@@ -1436,7 +1452,7 @@ function InteractiveCropFrame({
       />
       <View pointerEvents="none" style={styles.cropReticleTag}>
         <Text style={styles.cropReticleText}>
-          {cropLabel} · {z.toFixed(2).replace(/\.00$/, '')}x
+          {cropLabel}{isFixedRatio ? ' · Drag' : ` · ${z.toFixed(2).replace(/\.00$/, '')}x`}
         </Text>
       </View>
     </View>
@@ -2066,19 +2082,28 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   const [previewMuted, setPreviewMuted] = useState(false);
   const [fullscreenPreview, setFullscreenPreview] = useState(false);
   const [showClipVolume, setShowClipVolume] = useState(false);
-  const [showTourModal, setShowTourModal] = useState(() => {
-    const gProcess = (globalThis as { process?: { env?: Record<string, string> } }).process;
-    if (gProcess?.env?.JEST_WORKER_ID) return false;
-    const gAny = globalThis as { __cutfitFreshTourShown?: boolean };
-    if (!gAny.__cutfitFreshTourShown) {
-      gAny.__cutfitFreshTourShown = true;
-      return true;
-    }
-    return false;
-  });
+  const [showTourModal, setShowTourModal] = useState(false);
   const [tourStep, setTourStep] = useState(0);
+  const [dontShowTourAgain, setDontShowTourAgain] = useState(false);
   const tourAnim = useRef(new Animated.Value(0)).current;
   const tourLoopAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const gProcess = (globalThis as { process?: { env?: Record<string, string> } }).process;
+    if (gProcess?.env?.JEST_WORKER_ID) return;
+    const gAny = globalThis as { __cutfitFreshTourShown?: boolean };
+    if (gAny.__cutfitFreshTourShown) return;
+    const tourFlagPath = `${ReactNativeBlobUtil.fs.dirs.DocumentDir}/cutfit_tour_dismissed.txt`;
+    ReactNativeBlobUtil.fs
+      .exists(tourFlagPath)
+      .then((exists: boolean) => {
+        if (!exists && !gAny.__cutfitFreshTourShown) {
+          gAny.__cutfitFreshTourShown = true;
+          setShowTourModal(true);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!showTourModal) return;
@@ -2147,6 +2172,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
 
   // Active editing tool dock drawer state
   const [activeTool, setActiveTool] = useState<EditorTool | null>(null);
+  const [bgCategory, setBgCategory] = useState<'blur' | 'gradient' | 'solid' | 'aesthetic' | 'pattern' | 'texture'>('blur');
   useEffect(() => {
     onTextScreenActiveChange?.(activeTool === 'text');
   }, [activeTool, onTextScreenActiveChange]);
@@ -2159,7 +2185,15 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   const isUserScrollingRef = useRef(false);
   const lastScrollToggleMsRef = useRef(0);
 
-  const [applyScope, setApplyScope] = useState<'clip' | 'all'>('clip');
+  const [applyScopeByTool, setApplyScopeByTool] = useState<Record<string, 'clip' | 'all'>>({});
+  const applyScope: 'clip' | 'all' = activeTool ? (applyScopeByTool[activeTool] ?? 'clip') : 'clip';
+  const setApplyScope = (next: 'clip' | 'all' | ((prev: 'clip' | 'all') => 'clip' | 'all')) => {
+    if (!activeTool) return;
+    setApplyScopeByTool(prev => {
+      const cur = prev[activeTool] ?? 'clip';
+      return { ...prev, [activeTool]: typeof next === 'function' ? next(cur) : next };
+    });
+  };
   const [showEditGuide, setShowEditGuide] = useState(false);
   const [editActionHint, setEditActionHint] = useState('');
   const [savedTplFlag, setSavedTplFlag] = useState(false);
@@ -2682,11 +2716,71 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
     }
   }
 
+  const [livePinchPad, setLivePinchPad] = useState<number | null>(null);
+  const canvasBgPaddingRef = useRef<number>(0);
+  const pinchStartDistRef = useRef<number | null>(null);
+  const pinchStartPadRef = useRef<number>(0);
+  const livePinchPadRef = useRef<number | null>(null);
+  const onPinchCommitRef = useRef<(nextPad: number) => void>(() => {});
+
+  onPinchCommitRef.current = (nextPad: number) => {
+    commitBlueprint({
+      ...blueprint,
+      canvas: { ...blueprint.canvas, background_padding: Math.max(0, Math.min(48, Math.round(nextPad))) },
+    });
+  };
+
   const stageViewportPan = useRef(
     PanResponder.create({
-      onMoveShouldSetPanResponder: (_, g) =>
-        Math.abs(g.dy) > 14 && Math.abs(g.dy) > Math.abs(g.dx) * 1.15,
-      onPanResponderRelease: (_, g) => handleVideoStageVerticalScroll(g.dy),
+      onStartShouldSetPanResponder: e => e.nativeEvent.touches.length >= 2,
+      onStartShouldSetPanResponderCapture: e => e.nativeEvent.touches.length >= 2,
+      onMoveShouldSetPanResponder: (e, g) =>
+        e.nativeEvent.touches.length >= 2 ||
+        (Math.abs(g.dy) > 14 && Math.abs(g.dy) > Math.abs(g.dx) * 1.15),
+      onMoveShouldSetPanResponderCapture: e => e.nativeEvent.touches.length >= 2,
+      onPanResponderGrant: e => {
+        if (e.nativeEvent.touches.length >= 2) {
+          const [t1, t2] = e.nativeEvent.touches;
+          pinchStartDistRef.current = Math.hypot(t1.pageX - t2.pageX, t1.pageY - t2.pageY);
+          pinchStartPadRef.current = canvasBgPaddingRef.current;
+          livePinchPadRef.current = canvasBgPaddingRef.current;
+          setLivePinchPad(canvasBgPaddingRef.current);
+        } else {
+          pinchStartDistRef.current = null;
+        }
+      },
+      onPanResponderMove: e => {
+        if (e.nativeEvent.touches.length >= 2) {
+          const [t1, t2] = e.nativeEvent.touches;
+          const dist = Math.hypot(t1.pageX - t2.pageX, t1.pageY - t2.pageY);
+          if (pinchStartDistRef.current === null) {
+            pinchStartDistRef.current = dist;
+            pinchStartPadRef.current = canvasBgPaddingRef.current;
+          } else {
+            const delta = pinchStartDistRef.current - dist;
+            const nextPad = Math.max(0, Math.min(48, Math.round(pinchStartPadRef.current + delta * 0.2)));
+            livePinchPadRef.current = nextPad;
+            setLivePinchPad(nextPad);
+          }
+        }
+      },
+      onPanResponderRelease: (_, g) => {
+        if (pinchStartDistRef.current !== null) {
+          pinchStartDistRef.current = null;
+          if (livePinchPadRef.current !== null) {
+            onPinchCommitRef.current(livePinchPadRef.current);
+          }
+          livePinchPadRef.current = null;
+          setLivePinchPad(null);
+          return;
+        }
+        handleVideoStageVerticalScroll(g.dy);
+      },
+      onPanResponderTerminate: () => {
+        pinchStartDistRef.current = null;
+        livePinchPadRef.current = null;
+        setLivePinchPad(null);
+      },
     }),
   ).current;
 
@@ -3149,6 +3243,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
         timeline_segments: blueprint.timeline_segments.map(s => ({
           ...s,
           mask_shape: selectedSegment.mask_shape ?? 'none',
+          mask_border_hex: selectedSegment.mask_border_hex,
           mask_scale: selectedSegment.mask_scale ?? 1.0,
           mask_invert: selectedSegment.mask_invert ?? false,
           mask_feather: selectedSegment.mask_feather ?? 0,
@@ -3158,7 +3253,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
         })),
       });
       setEditActionHint('✓✓ Mask & Opacity applied to all clips');
-    } else if (activeTool === 'canvas' || activeTool === 'background') {
+    } else if (activeTool === 'canvas') {
       commitBlueprint({
         ...blueprint,
         timeline_segments: blueprint.timeline_segments.map(s => ({
@@ -3167,6 +3262,27 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
         })),
       });
       setEditActionHint('✓✓ Canvas Fit/Fill applied to all clips');
+    } else if (activeTool === 'background') {
+      const srcBg = selectedSegment.clip_background ?? {
+        background_hex: blueprint.canvas.background_hex,
+        background_gradient: blueprint.canvas.background_gradient ?? null,
+        background_blur: Boolean(blueprint.canvas.background_blur),
+        background_blur_amount: blueprint.canvas.background_blur_amount ?? 0,
+        background_pattern: blueprint.canvas.background_pattern ?? 'none',
+        background_padding: blueprint.canvas.background_padding ?? 0,
+      };
+      commitBlueprint({
+        ...blueprint,
+        canvas: {
+          ...blueprint.canvas,
+          ...srcBg,
+        },
+        timeline_segments: blueprint.timeline_segments.map(s => ({
+          ...s,
+          clip_background: null,
+        })),
+      });
+      setEditActionHint('✓✓ Background applied to all clips');
     } else if (activeTool === 'trim' || activeTool === 'audio') {
       commitBlueprint({
         ...blueprint,
@@ -3924,24 +4040,50 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
     }
     return { width: fitW, height: fitH };
   })();
-  const canvasBgColor = blueprint.canvas.background_hex || '#07090D';
-  const canvasBgGradient = blueprint.canvas.background_gradient ?? null;
-  const canvasBgBlur = Boolean(blueprint.canvas.background_blur);
-  const canvasBlurAmount = blueprint.canvas.background_blur_amount ?? 20;
-  const canvasBgPadding = blueprint.canvas.background_padding ?? 0;
-  const canvasBgPattern = blueprint.canvas.background_pattern ?? 'none';
+  const bgSourceSeg = activeTool === 'background' && selectedSegment ? selectedSegment : activePlaybackSeg;
+  const activeBgObj = bgSourceSeg?.clip_background ?? blueprint.canvas;
+  const canvasBgColor = activeBgObj.background_hex || '#07090D';
+  const canvasBgGradient = activeBgObj.background_gradient ?? null;
+  const canvasBgBlur = Boolean(activeBgObj.background_blur);
+  const canvasBlurAmount = activeBgObj.background_blur_amount ?? 20;
+  const canvasBgPadding = livePinchPad ?? (activeBgObj.background_padding ?? 0);
+  canvasBgPaddingRef.current = activeBgObj.background_padding ?? 0;
+  const canvasBgPattern = activeBgObj.background_pattern ?? 'none';
   const canvasFrameStyle = blueprint.canvas.frame_style ?? 'none';
   const visualizerEnabled = (blueprint.profile.visualizer_style ?? 'none') === 'bars';
+
+  const commitBackground = (patch: Partial<NonNullable<TimelineSegment['clip_background']>>) => {
+    const nextBg = { ...activeBgObj, ...patch };
+    if (applyScope === 'all' || !selectedSegment) {
+      commitBlueprint({
+        ...blueprint,
+        canvas: {
+          ...blueprint.canvas,
+          ...nextBg,
+        },
+        timeline_segments: blueprint.timeline_segments.map(s => ({
+          ...s,
+          clip_background: null,
+        })),
+      });
+    } else {
+      updateSegment(selectedSegment.segment_id, { clip_background: nextBg });
+    }
+  };
+  onPinchCommitRef.current = (nextPad: number) => {
+    commitBackground({ background_padding: Math.max(0, Math.min(48, Math.round(nextPad))) });
+  };
 
   const rotateSourceSeg = activeTool === 'rotate' && selectedSegment ? selectedSegment : activePlaybackSeg;
   const segRot = rotateSourceSeg?.rotation_deg ?? 0;
   const segFineRot = rotateSourceSeg?.fine_rotate_deg ?? 0;
   const segFlipX = rotateSourceSeg?.flip_h ? -1 : 1;
   const segFlipY = rotateSourceSeg?.flip_v ? -1 : 1;
-  const segZoom = resolveInterpolatedZoom(activePlaybackSeg, currentTime);
-  const segCropZoomBase = activePlaybackSeg?.zoom_keyframes?.[0]?.scale ?? 1.0;
-  const cropPanX = ((activePlaybackSeg?.crop_focal_point?.x ?? 0.5) - 0.5) * -90 * (segZoom - 1);
-  const cropPanY = ((activePlaybackSeg?.crop_focal_point?.y ?? 0.35) - 0.5) * -90 * (segZoom - 1);
+  const zoomTargetSeg = activeTool === 'transform' && selectedSegment ? selectedSegment : activePlaybackSeg;
+  const segZoom = resolveInterpolatedZoom(zoomTargetSeg, currentTime);
+  const segCropZoomBase = zoomTargetSeg?.zoom_keyframes?.[0]?.scale ?? 1.0;
+  const cropPanX = ((zoomTargetSeg?.crop_focal_point?.x ?? 0.5) - 0.5) * -90 * (segZoom - 1);
+  const cropPanY = ((zoomTargetSeg?.crop_focal_point?.y ?? 0.35) - 0.5) * -90 * (segZoom - 1);
   const animRotInterp = animRotateDeg.interpolate({
     inputRange: [-1, 0, 1],
     outputRange: ['-22deg', '0deg', '22deg'],
@@ -3949,7 +4091,8 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
 
   const activeSongTitle =
     blueprint.audio_mix.bg_music.track_title || blueprint.audio_mix.bg_music.genre || 'Midnight Coffee';
-  const activePlaybackSpeed = activePlaybackSeg?.speed ?? 1.0;
+  const speedTargetSeg = activeTool === 'speed' && selectedSegment ? selectedSegment : activePlaybackSeg;
+  const activePlaybackSpeed = speedTargetSeg?.speed ?? 1.0;
   const brightnessVal = blueprint.profile.brightness ?? 0;
   const contrastVal = blueprint.profile.contrast ?? 1.0;
   const saturationVal = blueprint.profile.saturation ?? 1.0;
@@ -4193,17 +4336,129 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               !comparingOriginal && canvasFrameStyle === 'cinema' && styles.frameCinema,
             ]}
           >
-            {!comparingOriginal && !canvasBgBlur && canvasBgGradient && canvasBgGradient.length >= 2 ? (
-              <View testID="stage-bg-gradient" pointerEvents="none" style={StyleSheet.absoluteFill}>
-                <View style={[styles.gradStopTop, { backgroundColor: canvasBgGradient[0] }]} />
-                <View style={[styles.gradStopBottom, { backgroundColor: canvasBgGradient[1] }]} />
-              </View>
-            ) : null}
+            {!comparingOriginal && !canvasBgBlur && canvasBgGradient && canvasBgGradient.length >= 2 ? (() => {
+              const matchedAesthetic = CANVAS_BG_PRESETS.find(
+                p =>
+                  p.wallpaperOrbs &&
+                  p.gradient &&
+                  p.gradient[0] === canvasBgGradient[0] &&
+                  p.gradient[1] === canvasBgGradient[1],
+              );
+              return (
+                <View testID="stage-bg-gradient" pointerEvents="none" style={[StyleSheet.absoluteFill, { flexDirection: 'column', overflow: 'hidden' }]}>
+                  {Array.from({ length: 16 }, (_, idx) => {
+                    const t = idx / 15;
+                    const parse = (h: string) => {
+                      const c = h.replace('#', '');
+                      return [
+                        parseInt(c.slice(0, 2), 16) || 0,
+                        parseInt(c.slice(2, 4), 16) || 0,
+                        parseInt(c.slice(4, 6), 16) || 0,
+                      ];
+                    };
+                    const [r1, g1, b1] = parse(canvasBgGradient[0]);
+                    const [r2, g2, b2] = parse(canvasBgGradient[1]);
+                    const r = Math.round(r1 + (r2 - r1) * t);
+                    const g = Math.round(g1 + (g2 - g1) * t);
+                    const b = Math.round(b1 + (b2 - b1) * t);
+                    return (
+                      <View
+                        key={idx}
+                        style={{ flex: 1, backgroundColor: `rgb(${r},${g},${b})` }}
+                      />
+                    );
+                  })}
+                  {matchedAesthetic?.wallpaperOrbs?.map((orb, oIdx) => (
+                    <View
+                      key={`orb_${oIdx}`}
+                      style={{
+                        position: 'absolute',
+                        top: orb.top as `${number}%`,
+                        left: orb.left as `${number}%`,
+                        width: orb.size,
+                        height: orb.size,
+                        borderRadius: orb.size / 2,
+                        backgroundColor: orb.color,
+                        opacity: orb.opacity,
+                      }}
+                    />
+                  ))}
+                  {matchedAesthetic?.wallpaperArt === 'mountains' && (
+                    <>
+                      <View style={{ position: 'absolute', top: '16%', right: '18%', width: 64, height: 64, borderRadius: 32, backgroundColor: '#fde68a', opacity: 0.72 }} />
+                      <View style={{ position: 'absolute', bottom: -60, left: -20, width: 240, height: 240, backgroundColor: 'rgba(15,23,42,0.55)', transform: [{ rotate: '45deg' }] }} />
+                      <View style={{ position: 'absolute', bottom: -80, right: -30, width: 260, height: 260, backgroundColor: 'rgba(2,6,23,0.65)', transform: [{ rotate: '45deg' }] }} />
+                    </>
+                  )}
+                  {matchedAesthetic?.wallpaperArt === 'moon_stars' && (
+                    <>
+                      <View style={{ position: 'absolute', top: '14%', right: '16%', width: 52, height: 52, borderRadius: 26, backgroundColor: '#fef9c3', opacity: 0.85 }} />
+                      <View style={{ position: 'absolute', top: '12%', right: '12%', width: 46, height: 46, borderRadius: 23, backgroundColor: matchedAesthetic.gradient?.[0] ?? '#1e1b4b' }} />
+                      {[
+                        { top: '22%', left: '18%', s: 5 },
+                        { top: '34%', left: '42%', s: 4 },
+                        { top: '18%', left: '62%', s: 6 },
+                        { top: '52%', left: '24%', s: 4 },
+                        { top: '64%', left: '72%', s: 5 },
+                      ].map((st, si) => (
+                        <View key={`st_${si}`} style={{ position: 'absolute', top: st.top as `${number}%`, left: st.left as `${number}%`, width: st.s, height: st.s, borderRadius: 9, backgroundColor: '#fef08a', opacity: 0.85 }} />
+                      ))}
+                    </>
+                  )}
+                  {matchedAesthetic?.wallpaperArt === 'retro_sun' && (
+                    <>
+                      <View style={{ position: 'absolute', top: '20%', alignSelf: 'center', width: 140, height: 140, borderRadius: 70, backgroundColor: '#fb923c', opacity: 0.78 }} />
+                      {[0, 1, 2, 3].map(ri => (
+                        <View key={`rs_${ri}`} style={{ position: 'absolute', top: `${34 + ri * 4}%`, left: '22%', right: '22%', height: 4, backgroundColor: matchedAesthetic.gradient?.[1] ?? '#881337', opacity: 0.7 }} />
+                      ))}
+                    </>
+                  )}
+                  {matchedAesthetic?.wallpaperArt === 'clouds' && (
+                    <>
+                      <View style={{ position: 'absolute', top: '18%', left: '12%', width: 110, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.28)' }} />
+                      <View style={{ position: 'absolute', top: '14%', left: '22%', width: 64, height: 48, borderRadius: 24, backgroundColor: 'rgba(255,255,255,0.26)' }} />
+                      <View style={{ position: 'absolute', bottom: '20%', right: '10%', width: 130, height: 48, borderRadius: 24, backgroundColor: 'rgba(255,255,255,0.22)' }} />
+                    </>
+                  )}
+                  {matchedAesthetic?.wallpaperArt === 'botanical' && (
+                    <>
+                      <View style={{ position: 'absolute', bottom: 0, alignSelf: 'center', width: 180, height: 240, borderTopLeftRadius: 90, borderTopRightRadius: 90, borderWidth: 2, borderColor: 'rgba(255,255,255,0.22)' }} />
+                      <View style={{ position: 'absolute', bottom: '18%', left: '28%', width: 34, height: 70, borderRadius: 18, backgroundColor: 'rgba(110,231,183,0.28)', transform: [{ rotate: '-28deg' }] }} />
+                      <View style={{ position: 'absolute', bottom: '24%', right: '26%', width: 34, height: 70, borderRadius: 18, backgroundColor: 'rgba(167,243,208,0.24)', transform: [{ rotate: '32deg' }] }} />
+                    </>
+                  )}
+                  {matchedAesthetic?.wallpaperArt === 'bauhaus' && (
+                    <>
+                      <View style={{ position: 'absolute', top: '16%', left: '14%', width: 84, height: 84, borderRadius: 42, backgroundColor: 'rgba(251,191,36,0.34)' }} />
+                      <View style={{ position: 'absolute', bottom: '18%', right: '14%', width: 92, height: 92, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.16)' }} />
+                      <View style={{ position: 'absolute', top: '44%', right: '24%', width: 56, height: 56, borderRadius: 28, borderWidth: 3, borderColor: 'rgba(255,255,255,0.35)' }} />
+                    </>
+                  )}
+                  {matchedAesthetic?.wallpaperArt === 'prism' && (
+                    <>
+                      <View style={{ position: 'absolute', top: '18%', left: '-20%', width: '140%', height: 26, backgroundColor: 'rgba(34,211,238,0.28)', transform: [{ rotate: '-28deg' }] }} />
+                      <View style={{ position: 'absolute', top: '34%', left: '-20%', width: '140%', height: 18, backgroundColor: 'rgba(236,72,153,0.28)', transform: [{ rotate: '-28deg' }] }} />
+                    </>
+                  )}
+                  {matchedAesthetic?.wallpaperArt === 'sakura' && (
+                    <>
+                      {[
+                        { top: '16%', left: '18%', r: '25deg' },
+                        { top: '28%', left: '66%', r: '-35deg' },
+                        { top: '54%', left: '24%', r: '55deg' },
+                        { top: '72%', left: '62%', r: '-15deg' },
+                      ].map((pt, pi) => (
+                        <View key={`sk_${pi}`} style={{ position: 'absolute', top: pt.top as `${number}%`, left: pt.left as `${number}%`, width: 18, height: 10, borderRadius: 9, backgroundColor: '#fbcfe8', opacity: 0.7, transform: [{ rotate: pt.r }] }} />
+                      ))}
+                    </>
+                  )}
+                </View>
+              );
+            })() : null}
             {!comparingOriginal && canvasBgBlur ? (() => {
               const liveBlurFrameUri =
                 (!isBlankPreview &&
-                  (thumbUrl(Math.max(0, Math.floor(currentTime)), activePlaybackSeg?.clip_id || firstClipId) ||
-                    sampleThumbUrl)) ||
+                  (sampleThumbUrl || thumbUrl(0, activePlaybackSeg?.clip_id || firstClipId))) ||
                 '';
               const blurIntensityAlpha = Math.min(0.45, Math.max(0.14, canvasBlurAmount / 90));
               return (
@@ -4247,12 +4502,398 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 pointerEvents="none"
                 style={[
                   StyleSheet.absoluteFill,
+                  { overflow: 'hidden' },
                   canvasBgPattern === 'grid' && styles.patternGrid,
                   canvasBgPattern === 'dots' && styles.patternDots,
                   canvasBgPattern === 'stripes' && styles.patternStripes,
                   canvasBgPattern === 'vignette_glow' && styles.patternGlow,
                 ]}
-              />
+              >
+                {(canvasBgPattern === 'dots' || canvasBgPattern === 'polka') && (
+                  <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-around', alignContent: 'space-around', padding: 8 }}>
+                    {Array.from({ length: 48 }, (_, i) => (
+                      <View
+                        key={i}
+                        style={{
+                          width: canvasBgPattern === 'polka' ? 14 : 6,
+                          height: canvasBgPattern === 'polka' ? 14 : 6,
+                          borderRadius: 99,
+                          margin: canvasBgPattern === 'polka' ? 12 : 10,
+                          backgroundColor: canvasBgPattern === 'polka' ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.22)',
+                        }}
+                      />
+                    ))}
+                  </View>
+                )}
+                {canvasBgPattern === 'grid' && (
+                  <View style={StyleSheet.absoluteFill}>
+                    {Array.from({ length: 12 }, (_, i) => (
+                      <View key={`h_${i}`} style={{ position: 'absolute', left: 0, right: 0, top: `${(i + 1) * 8}%`, height: 1, backgroundColor: 'rgba(255,255,255,0.12)' }} />
+                    ))}
+                    {Array.from({ length: 8 }, (_, i) => (
+                      <View key={`v_${i}`} style={{ position: 'absolute', top: 0, bottom: 0, left: `${(i + 1) * 11}%`, width: 1, backgroundColor: 'rgba(255,255,255,0.12)' }} />
+                    ))}
+                  </View>
+                )}
+                {canvasBgPattern === 'checker' && (
+                  <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap' }}>
+                    {Array.from({ length: 64 }, (_, i) => {
+                      const row = Math.floor(i / 8);
+                      const col = i % 8;
+                      const light = (row + col) % 2 === 0;
+                      return (
+                        <View
+                          key={i}
+                          style={{
+                            width: '12.5%',
+                            height: '12.5%',
+                            backgroundColor: light ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.18)',
+                          }}
+                        />
+                      );
+                    })}
+                  </View>
+                )}
+                {(canvasBgPattern === 'stripes' || canvasBgPattern === 'crosshatch' || canvasBgPattern === 'chevron') && (
+                  <View style={StyleSheet.absoluteFill}>
+                    {Array.from({ length: 16 }, (_, i) => (
+                      <View
+                        key={`s1_${i}`}
+                        style={{
+                          position: 'absolute',
+                          left: -80,
+                          right: -80,
+                          top: i * 38 - 40,
+                          height: canvasBgPattern === 'stripes' ? 10 : 2,
+                          backgroundColor: 'rgba(255,255,255,0.14)',
+                          transform: [{ rotate: canvasBgPattern === 'chevron' ? (i % 2 === 0 ? '25deg' : '-25deg') : '-35deg' }],
+                        }}
+                      />
+                    ))}
+                    {canvasBgPattern === 'crosshatch' &&
+                      Array.from({ length: 16 }, (_, i) => (
+                        <View
+                          key={`s2_${i}`}
+                          style={{
+                            position: 'absolute',
+                            left: -80,
+                            right: -80,
+                            top: i * 38 - 40,
+                            height: 2,
+                            backgroundColor: 'rgba(255,255,255,0.12)',
+                            transform: [{ rotate: '35deg' }],
+                          }}
+                        />
+                      ))}
+                  </View>
+                )}
+                {canvasBgPattern === 'mirrors' && (
+                  <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-around', alignContent: 'space-around', padding: 12 }}>
+                    {Array.from({ length: 24 }, (_, i) => (
+                      <View
+                        key={i}
+                        style={{
+                          width: 24,
+                          height: 24,
+                          margin: 10,
+                          borderWidth: 1.5,
+                          borderColor: 'rgba(255,255,255,0.45)',
+                          backgroundColor: i % 3 === 0 ? 'rgba(56,189,248,0.22)' : 'rgba(255,255,255,0.12)',
+                          transform: [{ rotate: '45deg' }],
+                        }}
+                      />
+                    ))}
+                  </View>
+                )}
+                {canvasBgPattern === 'terrazzo' && (
+                  <View style={StyleSheet.absoluteFill}>
+                    {[
+                      { top: '8%', left: '12%', w: 22, h: 14, c: '#f43f5e', r: '25deg' },
+                      { top: '18%', left: '68%', w: 18, h: 18, c: '#0ea5e9', r: '-15deg' },
+                      { top: '34%', left: '28%', w: 26, h: 12, c: '#f59e0b', r: '42deg' },
+                      { top: '48%', left: '76%', w: 20, h: 16, c: '#10b981', r: '-32deg' },
+                      { top: '65%', left: '16%', w: 24, h: 14, c: '#8b5cf6', r: '18deg' },
+                      { top: '78%', left: '58%', w: 18, h: 20, c: '#ec4899', r: '-40deg' },
+                      { top: '88%', left: '32%', w: 22, h: 12, c: '#0284c7', r: '12deg' },
+                    ].map((chip, i) => (
+                      <View
+                        key={i}
+                        style={{
+                          position: 'absolute',
+                          top: chip.top as `${number}%`,
+                          left: chip.left as `${number}%`,
+                          width: chip.w,
+                          height: chip.h,
+                          borderRadius: 4,
+                          backgroundColor: chip.c,
+                          opacity: 0.72,
+                          transform: [{ rotate: chip.r }],
+                        }}
+                      />
+                    ))}
+                  </View>
+                )}
+                {canvasBgPattern === 'waves' && (
+                  <View style={{ flex: 1, justifyContent: 'space-evenly' }}>
+                    {Array.from({ length: 8 }, (_, i) => (
+                      <View
+                        key={i}
+                        style={{
+                          height: 28,
+                          borderRadius: 99,
+                          marginHorizontal: -20,
+                          backgroundColor: i % 2 === 0 ? 'rgba(56,189,248,0.22)' : 'rgba(14,165,233,0.12)',
+                          transform: [{ rotate: i % 2 === 0 ? '4deg' : '-4deg' }],
+                        }}
+                      />
+                    ))}
+                  </View>
+                )}
+                {canvasBgPattern === 'scanlines' && (
+                  <View style={{ flex: 1, justifyContent: 'space-between' }}>
+                    {Array.from({ length: 40 }, (_, i) => (
+                      <View key={i} style={{ height: 2, backgroundColor: 'rgba(255,255,255,0.1)' }} />
+                    ))}
+                  </View>
+                )}
+                {(canvasBgPattern === 'grain' || canvasBgPattern === 'noise') && (
+                  <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-around', alignContent: 'space-around' }}>
+                    {Array.from({ length: 90 }, (_, i) => (
+                      <View
+                        key={i}
+                        style={{
+                          width: 3,
+                          height: 3,
+                          borderRadius: 1.5,
+                          margin: 6,
+                          backgroundColor:
+                            canvasBgPattern === 'noise'
+                              ? i % 3 === 0
+                                ? 'rgba(165,180,252,0.35)'
+                                : 'rgba(244,114,182,0.3)'
+                              : i % 2 === 0
+                                ? 'rgba(255,255,255,0.2)'
+                                : 'rgba(0,0,0,0.35)',
+                        }}
+                      />
+                    ))}
+                  </View>
+                )}
+                {(canvasBgPattern === 'paper' || canvasBgPattern === 'canvas' || canvasBgPattern === 'linen') && (
+                  <View style={StyleSheet.absoluteFill}>
+                    {Array.from({ length: 20 }, (_, i) => (
+                      <View
+                        key={`p_${i}`}
+                        style={{
+                          position: 'absolute',
+                          left: 0,
+                          right: 0,
+                          top: `${i * 5}%`,
+                          height: 1,
+                          backgroundColor: 'rgba(68,64,60,0.12)',
+                        }}
+                      />
+                    ))}
+                    {canvasBgPattern !== 'linen' &&
+                      Array.from({ length: 14 }, (_, i) => (
+                        <View
+                          key={`pv_${i}`}
+                          style={{
+                            position: 'absolute',
+                            top: 0,
+                            bottom: 0,
+                            left: `${i * 7}%`,
+                            width: 1,
+                            backgroundColor: 'rgba(68,64,60,0.1)',
+                          }}
+                        />
+                      ))}
+                  </View>
+                )}
+                {canvasBgPattern === 'concrete' && (
+                  <View style={StyleSheet.absoluteFill}>
+                    {[
+                      { top: '14%', left: '10%', w: 120, r: '-18deg' },
+                      { top: '42%', left: '35%', w: 160, r: '24deg' },
+                      { top: '72%', left: '18%', w: 140, r: '-12deg' },
+                    ].map((c, i) => (
+                      <View
+                        key={i}
+                        style={{
+                          position: 'absolute',
+                          top: c.top as `${number}%`,
+                          left: c.left as `${number}%`,
+                          width: c.w,
+                          height: 2,
+                          backgroundColor: 'rgba(255,255,255,0.18)',
+                          transform: [{ rotate: c.r }],
+                        }}
+                      />
+                    ))}
+                  </View>
+                )}
+                {canvasBgPattern === 'marble' && (
+                  <View style={StyleSheet.absoluteFill}>
+                    {[
+                      { top: '10%', left: '-10%', w: '120%', h: 4, r: '22deg', op: 0.2 },
+                      { top: '45%', left: '-10%', w: '120%', h: 6, r: '-18deg', op: 0.16 },
+                      { top: '76%', left: '-10%', w: '120%', h: 3, r: '14deg', op: 0.22 },
+                    ].map((v, i) => (
+                      <View
+                        key={i}
+                        style={{
+                          position: 'absolute',
+                          top: v.top as `${number}%`,
+                          left: v.left as `${number}%`,
+                          width: v.w as `${number}%`,
+                          height: v.h,
+                          backgroundColor: `rgba(100,116,139,${v.op})`,
+                          transform: [{ rotate: v.r }],
+                        }}
+                      />
+                    ))}
+                  </View>
+                )}
+                {(canvasBgPattern === 'brushed' || canvasBgPattern === 'wood') && (
+                  <View style={{ flex: 1, justifyContent: 'space-evenly' }}>
+                    {Array.from({ length: 24 }, (_, i) => (
+                      <View
+                        key={i}
+                        style={{
+                          height: canvasBgPattern === 'wood' ? 3 : 1.5,
+                          backgroundColor:
+                            canvasBgPattern === 'wood'
+                              ? i % 3 === 0
+                                ? 'rgba(120,53,15,0.45)'
+                                : 'rgba(217,119,6,0.2)'
+                              : i % 2 === 0
+                                ? 'rgba(255,255,255,0.16)'
+                                : 'rgba(255,255,255,0.06)',
+                        }}
+                      />
+                    ))}
+                  </View>
+                )}
+                {canvasBgPattern === 'frosted' && (
+                  <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(255,255,255,0.14)' }]} />
+                )}
+                {canvasBgPattern === 'diamonds' && (
+                  <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-around', alignContent: 'space-around', padding: 10 }}>
+                    {Array.from({ length: 24 }, (_, i) => (
+                      <View
+                        key={i}
+                        style={{
+                          width: 22,
+                          height: 22,
+                          margin: 10,
+                          backgroundColor: i % 2 === 0 ? 'rgba(167,139,250,0.34)' : 'rgba(232,121,249,0.22)',
+                          transform: [{ rotate: '45deg' }],
+                        }}
+                      />
+                    ))}
+                  </View>
+                )}
+                {canvasBgPattern === 'stars' && (
+                  <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-around', alignContent: 'space-around', padding: 12 }}>
+                    {Array.from({ length: 36 }, (_, i) => (
+                      <View
+                        key={i}
+                        style={{
+                          width: i % 3 === 0 ? 6 : 3,
+                          height: i % 3 === 0 ? 6 : 3,
+                          borderRadius: 99,
+                          margin: 14,
+                          backgroundColor: i % 4 === 0 ? '#fde047' : '#e0f2fe',
+                          opacity: i % 2 === 0 ? 0.85 : 0.45,
+                        }}
+                      />
+                    ))}
+                  </View>
+                )}
+                {canvasBgPattern === 'confetti' && (
+                  <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-around', alignContent: 'space-around', padding: 8 }}>
+                    {Array.from({ length: 32 }, (_, i) => {
+                      const colors = ['#f43f5e', '#0ea5e9', '#f59e0b', '#10b981', '#a855f7'];
+                      return (
+                        <View
+                          key={i}
+                          style={{
+                            width: i % 2 === 0 ? 12 : 6,
+                            height: 5,
+                            borderRadius: 2,
+                            margin: 10,
+                            backgroundColor: colors[i % colors.length],
+                            opacity: 0.75,
+                            transform: [{ rotate: `${(i * 37) % 180}deg` }],
+                          }}
+                        />
+                      );
+                    })}
+                  </View>
+                )}
+                {(canvasBgPattern === 'hexagons' || canvasBgPattern === 'triangles' || canvasBgPattern === 'zigzag' || canvasBgPattern === 'circuit' || canvasBgPattern === 'hearts') && (
+                  <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-around', alignContent: 'space-around', padding: 10 }}>
+                    {Array.from({ length: 24 }, (_, i) => (
+                      <View
+                        key={i}
+                        style={{
+                          width: 22,
+                          height: 22,
+                          margin: 10,
+                          borderRadius: canvasBgPattern === 'hearts' ? 11 : canvasBgPattern === 'hexagons' ? 6 : 2,
+                          borderWidth: 2,
+                          borderColor:
+                            canvasBgPattern === 'hexagons'
+                              ? 'rgba(251,191,36,0.45)'
+                              : canvasBgPattern === 'circuit'
+                                ? 'rgba(45,212,191,0.45)'
+                                : canvasBgPattern === 'hearts'
+                                  ? 'rgba(244,114,182,0.5)'
+                                  : 'rgba(255,255,255,0.28)',
+                          backgroundColor:
+                            canvasBgPattern === 'hearts'
+                              ? 'rgba(244,114,182,0.22)'
+                              : canvasBgPattern === 'zigzag'
+                                ? 'rgba(253,224,71,0.2)'
+                                : 'transparent',
+                          transform: [{ rotate: canvasBgPattern === 'triangles' ? '45deg' : '0deg' }],
+                        }}
+                      />
+                    ))}
+                  </View>
+                )}
+                {(canvasBgPattern === 'terracotta_clay' || canvasBgPattern === 'denim' || canvasBgPattern === 'gold_foil' || canvasBgPattern === 'holographic' || canvasBgPattern === 'sandstone' || canvasBgPattern === 'leather') && (
+                  <View style={StyleSheet.absoluteFill}>
+                    {Array.from({ length: 20 }, (_, i) => (
+                      <View
+                        key={`tx_${i}`}
+                        style={{
+                          position: 'absolute',
+                          left: 0,
+                          right: 0,
+                          top: `${i * 5}%`,
+                          height: canvasBgPattern === 'denim' ? 2 : 3,
+                          backgroundColor:
+                            canvasBgPattern === 'gold_foil'
+                              ? i % 2 === 0
+                                ? 'rgba(253,224,71,0.28)'
+                                : 'rgba(245,158,11,0.14)'
+                              : canvasBgPattern === 'holographic'
+                                ? i % 3 === 0
+                                  ? 'rgba(34,211,238,0.28)'
+                                  : i % 3 === 1
+                                    ? 'rgba(236,72,153,0.25)'
+                                    : 'rgba(168,85,247,0.25)'
+                                : canvasBgPattern === 'denim'
+                                  ? 'rgba(147,197,253,0.16)'
+                                  : 'rgba(255,255,255,0.12)',
+                          transform: [{ rotate: canvasBgPattern === 'gold_foil' ? '-8deg' : '0deg' }],
+                        }}
+                      />
+                    ))}
+                  </View>
+                )}
+              </View>
             )}
             <View
               pointerEvents="none"
@@ -4263,7 +4904,9 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   bottom: comparingOriginal ? 0 : canvasBgPadding,
                   left: comparingOriginal ? 0 : canvasBgPadding,
                   right: comparingOriginal ? 0 : canvasBgPadding,
-                  borderRadius: !comparingOriginal && canvasBgPadding > 0 ? 8 : 0,
+                  borderRadius: !comparingOriginal && canvasBgPadding > 0 ? 10 : 0,
+                  borderWidth: !comparingOriginal && canvasBgPadding > 0 ? 1 : 0,
+                  borderColor: 'rgba(255,255,255,0.16)',
                   overflow: 'hidden',
                   opacity: comparingOriginal ? 1 : Math.max(0.1, Math.min(1, activeClipOpacity)),
                 },
@@ -4282,20 +4925,33 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                         { translateY: animTranslateY },
                         { translateX: cropPanX },
                         { translateY: cropPanY },
-                        { rotate: `${segRot + segFineRot}deg` },
                         { rotateZ: animRotInterp },
-                        { scaleX: segFlipX * segZoom },
-                        { scaleY: segFlipY * segZoom },
+                        { scaleX: segZoom },
+                        { scaleY: segZoom },
                         { scale: animScale },
                       ],
                 },
               ]}
             >
               {!activeVideoFailed && isScreenActive && videoSource ? (
-                <View pointerEvents="none" style={[StyleSheet.absoluteFill, isBlankPreview && { opacity: 0 }]}>
+                <View
+                  pointerEvents="none"
+                  style={[
+                    StyleSheet.absoluteFill,
+                    isBlankPreview && { opacity: 0 },
+                    !comparingOriginal && {
+                      transform: [
+                        { rotate: `${segRot + segFineRot}deg` },
+                        { scaleX: segFlipX },
+                        { scaleY: segFlipY },
+                      ],
+                    },
+                  ]}
+                >
                   <Video
                     key={`${effectiveVideoUrl}_${videoReloadKey}`}
                     ref={videoRef}
+                    useTextureView={true}
                     pointerEvents="none"
                     source={videoSource}
                     style={StyleSheet.absoluteFill}
@@ -4320,7 +4976,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                       isReversedPreview ||
                       isBlankPreview
                     }
-                  rate={comparingOriginal ? 1.0 : Math.min(4.0, Math.max(0.25, activePlaybackSpeed))}
+                  rate={comparingOriginal ? 1.0 : Math.min(20.0, Math.max(0.25, activePlaybackSpeed))}
                   repeat={false}
                   onError={() => {
                     pendingSeekRef.current = null;
@@ -4371,6 +5027,20 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                       s => s.segment_id === curSeg.segment_id,
                     );
                     if (rawSrc >= curSeg.source_end_sec - 0.08) {
+                      if (
+                        activeTool !== null &&
+                        applyScope === 'clip' &&
+                        selectedSegment &&
+                        curSeg.segment_id === selectedSegment.segment_id
+                      ) {
+                        pendingSeekRef.current = {
+                          targetSec: selectedSegment.source_start_sec,
+                          fromSec: rawSrc,
+                          startedAtMs: Date.now(),
+                        };
+                        seekTo(selectedSegment.timeline_start_sec);
+                        return;
+                      }
                       const nextSeg =
                         activeIdx >= 0 ? activeNonExcludedSegments[activeIdx + 1] : undefined;
                       if (nextSeg) {
@@ -4408,10 +5078,10 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                       lastProgressCommitMsRef.current = nowMs;
                       currentTimeRef.current = nextTimeline;
                       if (isJest) {
-                        setCurrentTime(nextTimeline);
+                        setCurrentTime(prev => (Math.abs(prev - nextTimeline) < 0.05 ? prev : nextTimeline));
                       } else {
                         requestAnimationFrame(() => {
-                          setCurrentTime(nextTimeline);
+                          setCurrentTime(prev => (Math.abs(prev - nextTimeline) < 0.05 ? prev : nextTimeline));
                         });
                       }
                     }
@@ -4849,7 +5519,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 stageWidth={stageSize.width}
                 stageHeight={stageSize.height}
                 matteColor={canvasBgColor || '#07090D'}
-                primaryColor={theme.primary}
+                primaryColor={maskSourceSeg?.mask_border_hex || theme.primary}
                 isEditing={activeTool === 'mask'}
                 onTapStage={handleVideoStageTap}
                 onCommitPosition={(nx, ny) => {
@@ -4866,29 +5536,74 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
             )}
 
             {/* Interactive Visual Crop Frame Directly Manageable in Video View */}
-            {!comparingOriginal && activeTool === 'transform' && selectedSegment && (
-              <InteractiveCropFrame
-                focalX={selectedSegment.crop_focal_point.x}
-                focalY={selectedSegment.crop_focal_point.y}
-                zoomScale={segZoom}
-                stageWidth={stageSize.width}
-                stageHeight={stageSize.height}
-                cropLabel={(selectedSegment.crop_mode ?? 'fill').toUpperCase()}
-                primaryColor={theme.primary}
-                styles={styles}
-                onTapStage={handleVideoStageTap}
-                onCommitFocal={(nx, ny) =>
-                  updateSegment(selectedSegment.segment_id, {
-                    crop_focal_point: { x: nx, y: ny },
-                  })
-                }
-                onCommitZoom={nextScale =>
-                  updateSegment(selectedSegment.segment_id, {
-                    zoom_keyframes: [{ at_sec: 0, scale: nextScale, easing: 'punch' }],
-                  })
-                }
-              />
+            {activeTool === 'background' && (
+              <View
+                testID="bg-pinch-hint"
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  bottom: 10,
+                  alignSelf: 'center',
+                  backgroundColor: 'rgba(2, 6, 23, 0.72)',
+                  borderRadius: 99,
+                  paddingHorizontal: 10,
+                  paddingVertical: 4,
+                  borderWidth: 1,
+                  borderColor: 'rgba(255,255,255,0.18)',
+                }}
+              >
+                <Text style={{ color: '#e2e8f0', fontSize: 10, fontWeight: '700' }}>
+                  {livePinchPad !== null
+                    ? `Zoom ${Math.max(50, Math.round(100 - livePinchPad))}%`
+                    : 'Pinch to zoom in / out'}
+                </Text>
+              </View>
             )}
+            {!comparingOriginal && activeTool === 'transform' && selectedSegment && (() => {
+              const activeCropRatio = selectedSegment.crop_ratio ?? 'original';
+              const ratioMap: Record<string, number | null> = {
+                original: null,
+                free: null,
+                '1:1': 1,
+                '4:5': 4 / 5,
+                '9:16': 9 / 16,
+                '16:9': 16 / 9,
+                '3:4': 3 / 4,
+                '4:3': 4 / 3,
+                '2:3': 2 / 3,
+                '3:2': 3 / 2,
+                '5:4': 5 / 4,
+                '21:9': 21 / 9,
+                '2:1': 2,
+                '1.85:1': 1.85,
+              };
+              const isFixed = activeCropRatio !== 'original' && activeCropRatio !== 'free';
+              return (
+                <InteractiveCropFrame
+                  focalX={selectedSegment.crop_focal_point.x}
+                  focalY={selectedSegment.crop_focal_point.y}
+                  zoomScale={segZoom}
+                  stageWidth={stageSize.width}
+                  stageHeight={stageSize.height}
+                  cropLabel={activeCropRatio.toUpperCase()}
+                  cropAspectRatio={ratioMap[activeCropRatio] ?? null}
+                  isFixedRatio={isFixed}
+                  primaryColor={theme.primary}
+                  styles={styles}
+                  onTapStage={handleVideoStageTap}
+                  onCommitFocal={(nx, ny) =>
+                    updateSegment(selectedSegment.segment_id, {
+                      crop_focal_point: { x: nx, y: ny },
+                    })
+                  }
+                  onCommitZoom={nextScale =>
+                    updateSegment(selectedSegment.segment_id, {
+                      zoom_keyframes: [{ at_sec: 0, scale: nextScale, easing: 'punch' }],
+                    })
+                  }
+                />
+              );
+            })()}
 
             {/* Safe-Zone Guides */}
             {showSafeZone && (
@@ -5312,9 +6027,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                       onSelect={() => {
                         setSelectedSegId(seg.segment_id);
                         seekTo(seg.timeline_start_sec);
-                        if (activeTool === null || activeTool === 'text' || activeTool === 'stickers' || activeTool === 'audio') {
-                          setActiveTool('trim');
-                        }
                       }}
                       onCommitTrim={trimSegmentEdge}
                       onReorder={reorderSegmentByDelta}
@@ -5671,6 +6383,57 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                       ...blueprint,
                       canvas: { ...blueprint.canvas, aspect_ratio: '9:16', frame_style: 'none' },
                     });
+                  } else if (activeTool === 'background') {
+                    if (applyScope === 'all' || !selectedSegment) {
+                      commitBlueprint({
+                        ...blueprint,
+                        canvas: {
+                          ...blueprint.canvas,
+                          background_hex: undefined,
+                          background_gradient: null,
+                          background_blur: false,
+                          background_blur_amount: 0,
+                          background_pattern: 'none',
+                          background_padding: 0,
+                        },
+                        timeline_segments: blueprint.timeline_segments.map(s => ({
+                          ...s,
+                          clip_background: null,
+                        })),
+                      });
+                    } else {
+                      updateSegment(selectedSegment.segment_id, {
+                        clip_background: {
+                          background_hex: undefined,
+                          background_gradient: null,
+                          background_blur: false,
+                          background_blur_amount: 0,
+                          background_pattern: 'none',
+                          background_padding: 0,
+                        },
+                      });
+                    }
+                  } else if (activeTool === 'adjust') {
+                    commitBlueprint({
+                      ...blueprint,
+                      profile: {
+                        ...blueprint.profile,
+                        brightness: 0,
+                        contrast: 1.0,
+                        saturation: 1.0,
+                        warmth: 0,
+                        vignette: 0,
+                        fade_matte: 0,
+                        highlights: 0,
+                        color_curve: undefined,
+                      },
+                    });
+                  } else if (activeTool === 'transform' && selectedSegment) {
+                    updateSegment(selectedSegment.segment_id, {
+                      crop_ratio: 'original',
+                      crop_focal_point: { x: 0.5, y: 0.5 },
+                      zoom_keyframes: [{ at_sec: 0, scale: 1.0, easing: 'none' }],
+                    });
                   } else if (activeTool === 'rotate' && selectedSegment) {
                     updateScopedSegments(selectedSegment.segment_id, { rotation_deg: 0, fine_rotate_deg: 0, flip_h: false, flip_v: false }, 'Reset Rotate');
                   }
@@ -5720,13 +6483,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               </Pressable>
             </View>
           </View>
-          {editActionHint ? (
-            <View testID="edit-scope-feedback" style={styles.editFeedbackBar}>
-              <Text numberOfLines={1} style={styles.editFeedbackText}>
-                {editActionHint}
-              </Text>
-            </View>
-          ) : null}
         </View>
       )}
       {!fullscreenPreview && (activeTool !== null || appMode === 'ai') && (
@@ -6151,7 +6907,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
 
       {/* TOOL 2: VISUAL SPEED & VELOCITY CURVES STUDIO (0.25x – 20x) */}
       {activeTool === 'speed' && selectedSegment && (() => {
-        const rawSegSec = Math.max(0.1, selectedSegment.source_end_sec - selectedSegment.source_start_sec);
         const curSp = selectedSegment.speed || 1;
         return (
           <View testID="speed-progress-panel" style={styles.card}>
@@ -6193,14 +6948,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 updateScopedSegments(selectedSegment.segment_id, { speed: nextSp }, 'Speed');
               }}
             />
-
-            <View testID="speed-scale-ruler" style={styles.speedScaleRow}>
-              {['0.25x', '1x', '2x', '5x', '10x', '20x'].map(tick => (
-                <Text key={tick} style={styles.speedScaleTick}>
-                  {tick}
-                </Text>
-              ))}
-            </View>
           </View>
         );
       })()}
@@ -6259,6 +7006,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 <Pressable
                   key={fr.id}
                   testID={`canvas-frame-${fr.id}`}
+                  accessibilityRole="button"
                   accessibilityLabel={fr.label}
                   onPress={() =>
                     commitBlueprint({
@@ -6271,16 +7019,23 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   <View
                     style={[
                       styles.canvasFramePreview,
-                      fr.id === 'rounded' && { borderRadius: 6 },
-                      fr.id === 'polaroid' && { borderBottomWidth: 5, borderColor: '#f8fafc' },
-                      fr.id === 'cinema_bars' && { borderTopWidth: 4, borderBottomWidth: 4, borderColor: '#020617' },
-                      fr.id === 'neon_border' && { borderColor: theme.primary, borderWidth: 1.8 },
-                      active && { backgroundColor: theme.primarySoft },
+                      {
+                        width: 34,
+                        height: 26,
+                        overflow: 'hidden',
+                        backgroundColor: '#0f172a',
+                        justifyContent: 'flex-end',
+                      },
+                      fr.id === 'rounded' && { borderRadius: 8, borderColor: '#38bdf8', borderWidth: 1.5 },
+                      fr.id === 'polaroid' && { borderWidth: 2, borderBottomWidth: 7, borderColor: '#f8fafc', borderRadius: 2 },
+                      fr.id === 'cinema' && { borderTopWidth: 5, borderBottomWidth: 5, borderColor: '#020617' },
+                      fr.id === 'neon' && { borderColor: '#22d3ee', borderWidth: 2, borderRadius: 4 },
+                      active && { backgroundColor: '#1e293b' },
                     ]}
-                  />
-                  <Text numberOfLines={1} style={[styles.canvasMiniLabel, active && styles.miniPillTextActive]}>
-                    {fr.label.split(' ')[0]}
-                  </Text>
+                  >
+                    <View style={{ position: 'absolute', top: 3, right: 4, width: 6, height: 6, borderRadius: 3, backgroundColor: fr.id === 'neon' ? '#ec4899' : '#fbbf24', opacity: 0.85 }} />
+                    <View style={{ height: '42%', backgroundColor: fr.id === 'neon' ? 'rgba(34,211,238,0.28)' : 'rgba(56,189,248,0.28)' }} />
+                  </View>
                 </Pressable>
               );
             })}
@@ -6291,160 +7046,443 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       {/* TOOL 2C: DEDICATED BACKGROUND STUDIO (BLUR / COLOR / GRADIENT / PATTERN / MARGIN) */}
       {activeTool === 'background' && (
         <View testID="background-studio-panel" style={styles.card}>
-
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-            {CANVAS_BG_PRESETS.map(bg => {
+            {(
+              [
+                { id: 'blur', label: 'Blur' },
+                { id: 'gradient', label: 'Gradient' },
+                { id: 'solid', label: 'Solid' },
+                { id: 'aesthetic', label: 'Aesthetic' },
+                { id: 'pattern', label: 'Pattern' },
+                { id: 'texture', label: 'Texture' },
+              ] as const
+            ).map(cat => {
+              const selected = bgCategory === cat.id;
+              return (
+                <Pressable
+                  key={`bgcat_${cat.id}`}
+                  testID={`bg-cat-${cat.id}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => {
+                    triggerSmoothLayout();
+                    setBgCategory(cat.id);
+                  }}
+                  style={[styles.miniPill, selected && styles.miniPillActive]}
+                >
+                  <Text style={[styles.miniPillText, selected && styles.miniPillTextActive]}>{cat.label}</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          {(bgCategory === 'blur' ||
+            bgCategory === 'gradient' ||
+            bgCategory === 'solid' ||
+            bgCategory === 'aesthetic') && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
+            {CANVAS_BG_PRESETS.filter(bg => {
+              if (bgCategory === 'blur') return Boolean(bg.blur);
+              if (bgCategory === 'gradient') return bg.category === 'gradient' || (Boolean(bg.gradient) && bg.category !== 'aesthetic');
+              if (bgCategory === 'aesthetic') return bg.category === 'aesthetic';
+              if (bgCategory === 'solid') return !bg.blur && !bg.gradient;
+              return true;
+            }).map(bg => {
               const active = bg.blur
-                ? Boolean(blueprint.canvas.background_blur)
+                ? Boolean(activeBgObj.background_blur) && (activeBgObj.background_blur_amount ?? 20) === (bg.blurAmount ?? 20)
                 : bg.gradient
-                  ? !blueprint.canvas.background_blur &&
-                    blueprint.canvas.background_gradient?.[0] === bg.gradient[0]
-                  : !blueprint.canvas.background_blur &&
-                    !blueprint.canvas.background_gradient &&
-                    (blueprint.canvas.background_hex || '#07090D') === bg.hex;
+                  ? !activeBgObj.background_blur &&
+                    (activeBgObj.background_pattern ?? 'none') === 'none' &&
+                    activeBgObj.background_gradient?.[0] === bg.gradient[0] &&
+                    activeBgObj.background_gradient?.[1] === bg.gradient[1]
+                  : !activeBgObj.background_blur &&
+                    (activeBgObj.background_pattern ?? 'none') === 'none' &&
+                    !activeBgObj.background_gradient &&
+                    Boolean(activeBgObj.background_hex) &&
+                    activeBgObj.background_hex === bg.hex;
               return (
                 <Pressable
                   key={`bg_${bg.id}`}
                   testID={`bg-swatch-${bg.id}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
                   accessibilityLabel={bg.label}
                   onPress={() =>
-                    commitBlueprint({
-                      ...blueprint,
-                      canvas: {
-                        ...blueprint.canvas,
-                        background_hex: bg.hex,
-                        background_gradient: bg.gradient ?? null,
-                        background_blur: Boolean(bg.blur),
-                        background_padding:
-                          (blueprint.canvas.background_padding ?? 0) === 0 ? 10 : blueprint.canvas.background_padding,
-                      },
+                    commitBackground({
+                      background_hex: bg.hex,
+                      background_gradient: bg.blur ? null : (bg.gradient ?? null),
+                      background_blur: Boolean(bg.blur),
+                      background_blur_amount: bg.blur ? (bg.blurAmount ?? 20) : 0,
+                      background_pattern: 'none',
+                      background_padding:
+                        (activeBgObj.background_padding ?? 0) === 0 ? 10 : activeBgObj.background_padding,
                     })
                   }
                   style={[styles.canvasCircleWrap, active && styles.canvasCircleWrapActive]}
                 >
-                  <View style={[styles.canvasCircleSwatch, { backgroundColor: bg.hex }]}>
+                  <View style={[styles.canvasCircleSwatch, { backgroundColor: bg.hex, overflow: 'hidden' }]}>
                     {bg.gradient ? (
-                      <>
-                        <View style={[styles.swatchHalfTop, { backgroundColor: bg.gradient[0] }]} />
-                        <View style={[styles.swatchHalfBottom, { backgroundColor: bg.gradient[1] }]} />
-                      </>
-                    ) : bg.blur ? (
-                      <StudioIcon name="sparkles" size={14} color="#f8fafc" />
-                    ) : null}
+                      <View style={{ flex: 1, width: '100%', height: '100%', flexDirection: 'column' }}>
+                        {[0, 0.2, 0.4, 0.6, 0.8, 1].map((t, idx) => {
+                          const parse = (h: string) => {
+                            const c = h.replace('#', '');
+                            return [
+                              parseInt(c.slice(0, 2), 16) || 0,
+                              parseInt(c.slice(2, 4), 16) || 0,
+                              parseInt(c.slice(4, 6), 16) || 0,
+                            ];
+                          };
+                          const [r1, g1, b1] = parse(bg.gradient![0]);
+                          const [r2, g2, b2] = parse(bg.gradient![1]);
+                          const r = Math.round(r1 + (r2 - r1) * t);
+                          const g = Math.round(g1 + (g2 - g1) * t);
+                          const b = Math.round(b1 + (b2 - b1) * t);
+                          return (
+                            <View
+                              key={idx}
+                              style={{ flex: 1, backgroundColor: `rgb(${r},${g},${b})` }}
+                            />
+                          );
+                        })}
+                        {bg.wallpaperOrbs?.map((orb, oIdx) => (
+                          <View
+                            key={`sorb_${oIdx}`}
+                            style={{
+                              position: 'absolute',
+                              top: orb.top as `${number}%`,
+                              left: orb.left as `${number}%`,
+                              width: 16,
+                              height: 16,
+                              borderRadius: 8,
+                              backgroundColor: orb.color,
+                              opacity: Math.min(0.85, orb.opacity + 0.25),
+                            }}
+                          />
+                        ))}
+                        {bg.wallpaperArt === 'mountains' && (
+                          <View style={{ position: 'absolute', bottom: -6, left: 2, width: 20, height: 20, backgroundColor: 'rgba(15,23,42,0.75)', transform: [{ rotate: '45deg' }] }} />
+                        )}
+                        {bg.wallpaperArt === 'moon_stars' && (
+                          <View style={{ position: 'absolute', top: 5, right: 6, width: 9, height: 9, borderRadius: 5, backgroundColor: '#fef08a' }} />
+                        )}
+                        {bg.wallpaperArt === 'retro_sun' && (
+                          <View style={{ position: 'absolute', top: 6, alignSelf: 'center', width: 14, height: 14, borderRadius: 7, backgroundColor: '#fb923c' }} />
+                        )}
+                        {bg.wallpaperArt === 'clouds' && (
+                          <View style={{ position: 'absolute', bottom: 7, alignSelf: 'center', width: 18, height: 7, borderRadius: 4, backgroundColor: 'rgba(255,255,255,0.6)' }} />
+                        )}
+                        {bg.wallpaperArt === 'botanical' && (
+                          <View style={{ position: 'absolute', bottom: 0, alignSelf: 'center', width: 16, height: 20, borderTopLeftRadius: 8, borderTopRightRadius: 8, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.55)' }} />
+                        )}
+                        {bg.wallpaperArt === 'bauhaus' && (
+                          <View style={{ position: 'absolute', top: 6, left: 6, width: 11, height: 11, borderRadius: 6, backgroundColor: '#fbbf24' }} />
+                        )}
+                        {bg.wallpaperArt === 'prism' && (
+                          <View style={{ position: 'absolute', top: 12, left: -4, width: 38, height: 4, backgroundColor: '#22d3ee', transform: [{ rotate: '-28deg' }] }} />
+                        )}
+                        {bg.wallpaperArt === 'sakura' && (
+                          <View style={{ position: 'absolute', top: 8, left: 8, width: 8, height: 5, borderRadius: 4, backgroundColor: '#fbcfe8', transform: [{ rotate: '25deg' }] }} />
+                        )}
+                      </View>
+                    ) : bg.blur ? (() => {
+                      const lvl = Math.max(0.15, Math.min(1, (bg.blurAmount ?? 20) / 40));
+                      return (
+                        <View
+                          style={{
+                            width: '100%',
+                            height: '100%',
+                            backgroundColor: '#1e3a8a',
+                            overflow: 'hidden',
+                          }}
+                        >
+                          <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: '55%', backgroundColor: '#38bdf8', opacity: 0.45 + (1 - lvl) * 0.35 }} />
+                          <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: '48%', backgroundColor: '#0f172a', opacity: 0.65 }} />
+                          <View
+                            style={{
+                              position: 'absolute',
+                              top: 6,
+                              left: 8,
+                              width: 14,
+                              height: 14,
+                              borderRadius: 7,
+                              backgroundColor: '#e0f2fe',
+                              opacity: 0.75 - lvl * 0.35,
+                            }}
+                          />
+                          <View
+                            style={[
+                              StyleSheet.absoluteFill,
+                              { backgroundColor: `rgba(186, 230, 253, ${0.12 + lvl * 0.48})` },
+                            ]}
+                          />
+                        </View>
+                      );
+                    })() : null}
                   </View>
                 </Pressable>
               );
             })}
           </ScrollView>
+          )}
 
+          {(bgCategory === 'pattern' || bgCategory === 'texture') && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-            {CANVAS_PATTERN_OPTIONS.map(pat => {
-              const active = (blueprint.canvas.background_pattern ?? 'none') === pat.id;
+            {CANVAS_PATTERN_OPTIONS.filter(pat => {
+              if (bgCategory === 'pattern') return pat.id === 'none' || pat.category === 'pattern';
+              if (bgCategory === 'texture') return pat.id === 'none' || pat.category === 'texture';
+              return true;
+            }).map(pat => {
+              const active = (activeBgObj.background_pattern ?? 'none') === pat.id;
               return (
                 <Pressable
                   key={`bgpat_${pat.id}`}
                   testID={`bg-pattern-${pat.id}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
                   onPress={() =>
-                    commitBlueprint({
-                      ...blueprint,
-                      canvas: {
-                        ...blueprint.canvas,
-                        background_pattern: pat.id,
-                        background_padding:
-                          pat.id !== 'none' && (blueprint.canvas.background_padding ?? 0) === 0
-                            ? 10
-                            : blueprint.canvas.background_padding,
-                      },
+                    commitBackground({
+                      background_blur: false,
+                      background_blur_amount: 0,
+                      background_gradient: null,
+                      background_hex: pat.baseHex ?? '#0f172a',
+                      background_pattern: pat.id,
+                      background_padding:
+                        pat.id !== 'none' && (activeBgObj.background_padding ?? 0) === 0
+                          ? 10
+                          : activeBgObj.background_padding,
                     })
                   }
                   style={[styles.canvasVisualTile, active && styles.canvasVisualTileActive]}
                 >
-                  <View style={styles.canvasPatternPreview}>
-                    {pat.id === 'grid' && <View style={styles.canvasPatGridIcon} />}
-                    {pat.id === 'dots' && (
-                      <View style={styles.canvasPatDotsRow}>
-                        <View style={styles.canvasPatDot} />
-                        <View style={styles.canvasPatDot} />
+                  <View style={[styles.canvasPatternPreview, { overflow: 'hidden', backgroundColor: pat.baseHex ?? '#0f172a' }]}>
+                    {pat.id === 'none' && (
+                      <View style={{ width: 14, height: 14, borderRadius: 7, borderWidth: 1.5, borderColor: theme.textMuted }} />
+                    )}
+                    {pat.id === 'grid' && (
+                      <View style={{ width: 20, height: 20, justifyContent: 'space-evenly' }}>
+                        <View style={{ height: 1, backgroundColor: '#38bdf8' }} />
+                        <View style={{ height: 1, backgroundColor: '#38bdf8' }} />
+                        <View style={{ position: 'absolute', left: 6, top: 0, bottom: 0, width: 1, backgroundColor: '#38bdf8' }} />
+                        <View style={{ position: 'absolute', left: 13, top: 0, bottom: 0, width: 1, backgroundColor: '#38bdf8' }} />
                       </View>
                     )}
-                    {pat.id === 'stripes' && <View style={styles.canvasPatStripeIcon} />}
+                    {pat.id === 'dots' && (
+                      <View style={{ width: 20, height: 20, flexDirection: 'row', flexWrap: 'wrap', gap: 3, alignItems: 'center', justifyContent: 'center', padding: 2 }}>
+                        {[0, 1, 2, 3].map(i => (
+                          <View key={i} style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: '#34d399' }} />
+                        ))}
+                      </View>
+                    )}
+                    {pat.id === 'stripes' && (
+                      <View style={{ width: 24, height: 24, justifyContent: 'space-evenly', transform: [{ rotate: '-35deg' }] }}>
+                        <View style={{ height: 3, backgroundColor: '#fb7185' }} />
+                        <View style={{ height: 3, backgroundColor: '#fbbf24' }} />
+                      </View>
+                    )}
                     {pat.id === 'vignette_glow' && (
-                      <View style={[styles.canvasPatGlowIcon, { backgroundColor: theme.primary }]} />
+                      <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: '#e879f9' }} />
+                    )}
+                    {pat.id === 'checker' && (
+                      <View style={{ width: 20, height: 20, flexDirection: 'row', flexWrap: 'wrap' }}>
+                        {[0, 1, 2, 3].map(i => (
+                          <View
+                            key={i}
+                            style={{
+                              width: 10,
+                              height: 10,
+                              backgroundColor: i === 0 || i === 3 ? '#a855f7' : '#f3e8ff',
+                            }}
+                          />
+                        ))}
+                      </View>
+                    )}
+                    {pat.id === 'crosshatch' && (
+                      <View style={{ width: 20, height: 20, alignItems: 'center', justifyContent: 'center' }}>
+                        <View style={{ position: 'absolute', width: 22, height: 1.5, backgroundColor: '#5eead4', transform: [{ rotate: '45deg' }] }} />
+                        <View style={{ position: 'absolute', width: 22, height: 1.5, backgroundColor: '#5eead4', transform: [{ rotate: '-45deg' }] }} />
+                      </View>
+                    )}
+                    {pat.id === 'chevron' && (
+                      <View style={{ width: 14, height: 14, borderTopWidth: 2.5, borderRightWidth: 2.5, borderColor: '#fbbf24', transform: [{ rotate: '-45deg' }, { translateY: 2 }] }} />
+                    )}
+                    {pat.id === 'polka' && (
+                      <View style={{ width: 20, height: 20, flexDirection: 'row', flexWrap: 'wrap', gap: 3, alignItems: 'center', justifyContent: 'center', padding: 2 }}>
+                        {[0, 1, 2, 3].map(i => (
+                          <View key={i} style={{ width: 5, height: 5, borderRadius: 2.5, backgroundColor: i % 2 === 0 ? '#fbcfe8' : '#fef08a' }} />
+                        ))}
+                      </View>
+                    )}
+                    {pat.id === 'scanlines' && (
+                      <View style={{ width: 20, height: 18, justifyContent: 'space-between' }}>
+                        {[0, 1, 2, 3].map(i => (
+                          <View key={i} style={{ height: 1.5, backgroundColor: '#34d399' }} />
+                        ))}
+                      </View>
+                    )}
+                    {pat.id === 'grain' && (
+                      <View style={{ width: 20, height: 20, backgroundColor: '#334155', flexDirection: 'row', flexWrap: 'wrap', padding: 2, gap: 2 }}>
+                        {[0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => (
+                          <View key={i} style={{ width: 3, height: 3, borderRadius: 1.5, backgroundColor: i % 2 === 0 ? 'rgba(255,255,255,0.45)' : 'rgba(0,0,0,0.4)' }} />
+                        ))}
+                      </View>
+                    )}
+                    {pat.id === 'paper' && (
+                      <View style={{ width: 20, height: 20, backgroundColor: '#e7e5e4', borderRadius: 3, padding: 3, justifyContent: 'space-around' }}>
+                        <View style={{ height: 1, backgroundColor: 'rgba(120,113,108,0.35)' }} />
+                        <View style={{ height: 1, backgroundColor: 'rgba(120,113,108,0.25)' }} />
+                      </View>
+                    )}
+                    {pat.id === 'concrete' && (
+                      <View style={{ width: 20, height: 20, backgroundColor: '#64748b', borderRadius: 3, alignItems: 'center', justifyContent: 'center' }}>
+                        <View style={{ width: 12, height: 1.5, backgroundColor: 'rgba(255,255,255,0.3)', transform: [{ rotate: '-20deg' }] }} />
+                      </View>
+                    )}
+                    {pat.id === 'canvas' && (
+                      <View style={{ width: 20, height: 20, backgroundColor: '#d6d3d1', borderWidth: 1, borderColor: 'rgba(68,64,60,0.35)', borderStyle: 'dashed' }} />
+                    )}
+                    {pat.id === 'noise' && (
+                      <View style={{ width: 20, height: 20, backgroundColor: '#1e1b4b', flexDirection: 'row', flexWrap: 'wrap', gap: 1.5, padding: 2 }}>
+                        {[0, 1, 2, 3, 4, 5].map(i => (
+                          <View key={i} style={{ width: 4, height: 2, backgroundColor: i % 2 === 0 ? '#a5b4fc' : '#f472b6' }} />
+                        ))}
+                      </View>
+                    )}
+                    {pat.id === 'linen' && (
+                      <View style={{ width: 20, height: 20, backgroundColor: '#cbd5e1', justifyContent: 'space-evenly' }}>
+                        <View style={{ height: 1, backgroundColor: 'rgba(51,65,85,0.3)' }} />
+                        <View style={{ height: 1, backgroundColor: 'rgba(51,65,85,0.3)' }} />
+                      </View>
+                    )}
+                    {pat.id === 'marble' && (
+                      <View style={{ width: 20, height: 20, backgroundColor: '#f8fafc', borderRadius: 3, alignItems: 'center', justifyContent: 'center' }}>
+                        <View style={{ width: 18, height: 2, backgroundColor: 'rgba(100,116,139,0.45)', transform: [{ rotate: '25deg' }] }} />
+                      </View>
+                    )}
+                    {pat.id === 'brushed' && (
+                      <View style={{ width: 20, height: 20, backgroundColor: '#475569', justifyContent: 'space-evenly' }}>
+                        <View style={{ height: 1, backgroundColor: 'rgba(255,255,255,0.35)' }} />
+                        <View style={{ height: 1, backgroundColor: 'rgba(255,255,255,0.2)' }} />
+                      </View>
+                    )}
+                    {pat.id === 'mirrors' && (
+                      <View style={{ width: 20, height: 20, backgroundColor: '#0f172a', alignItems: 'center', justifyContent: 'center' }}>
+                        <View style={{ width: 10, height: 10, borderWidth: 1.5, borderColor: '#38bdf8', backgroundColor: 'rgba(56,189,248,0.25)', transform: [{ rotate: '45deg' }] }} />
+                      </View>
+                    )}
+                    {pat.id === 'terrazzo' && (
+                      <View style={{ width: 20, height: 20, backgroundColor: '#f5f5f4', flexDirection: 'row', flexWrap: 'wrap', padding: 3, gap: 3 }}>
+                        <View style={{ width: 5, height: 4, backgroundColor: '#f43f5e', borderRadius: 1 }} />
+                        <View style={{ width: 4, height: 5, backgroundColor: '#0ea5e9', borderRadius: 1 }} />
+                        <View style={{ width: 5, height: 4, backgroundColor: '#f59e0b', borderRadius: 1 }} />
+                      </View>
+                    )}
+                    {pat.id === 'waves' && (
+                      <View style={{ width: 20, height: 20, backgroundColor: '#0c4a6e', justifyContent: 'space-evenly', paddingHorizontal: 2 }}>
+                        <View style={{ height: 3, borderRadius: 2, backgroundColor: 'rgba(56,189,248,0.55)' }} />
+                        <View style={{ height: 3, borderRadius: 2, backgroundColor: 'rgba(56,189,248,0.35)' }} />
+                      </View>
+                    )}
+                    {pat.id === 'wood' && (
+                      <View style={{ width: 20, height: 20, backgroundColor: '#451a03', justifyContent: 'space-evenly' }}>
+                        <View style={{ height: 2, backgroundColor: 'rgba(217,119,6,0.45)' }} />
+                        <View style={{ height: 1.5, backgroundColor: 'rgba(120,53,15,0.6)' }} />
+                      </View>
+                    )}
+                    {pat.id === 'frosted' && (
+                      <View style={{ width: 20, height: 20, backgroundColor: '#1e293b', alignItems: 'center', justifyContent: 'center' }}>
+                        <View style={{ width: 14, height: 14, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.28)' }} />
+                      </View>
+                    )}
+                    {pat.id === 'diamonds' && (
+                      <View style={{ width: 20, height: 20, alignItems: 'center', justifyContent: 'center' }}>
+                        <View style={{ width: 10, height: 10, backgroundColor: '#c084fc', transform: [{ rotate: '45deg' }] }} />
+                      </View>
+                    )}
+                    {pat.id === 'stars' && (
+                      <View style={{ width: 20, height: 20, flexDirection: 'row', flexWrap: 'wrap', gap: 4, alignItems: 'center', justifyContent: 'center', padding: 3 }}>
+                        <View style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: '#fde047' }} />
+                        <View style={{ width: 3, height: 3, borderRadius: 2, backgroundColor: '#e0f2fe' }} />
+                        <View style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: '#fde047' }} />
+                      </View>
+                    )}
+                    {pat.id === 'confetti' && (
+                      <View style={{ width: 20, height: 20, flexDirection: 'row', flexWrap: 'wrap', gap: 3, alignItems: 'center', justifyContent: 'center', padding: 3 }}>
+                        <View style={{ width: 6, height: 3, backgroundColor: '#f43f5e', borderRadius: 1 }} />
+                        <View style={{ width: 6, height: 3, backgroundColor: '#0ea5e9', borderRadius: 1 }} />
+                        <View style={{ width: 6, height: 3, backgroundColor: '#f59e0b', borderRadius: 1 }} />
+                      </View>
+                    )}
+                    {pat.id === 'hexagons' && (
+                      <View style={{ width: 12, height: 12, borderRadius: 3, borderWidth: 2, borderColor: '#fbbf24' }} />
+                    )}
+                    {pat.id === 'triangles' && (
+                      <View style={{ width: 10, height: 10, borderWidth: 2, borderColor: '#38bdf8', transform: [{ rotate: '45deg' }] }} />
+                    )}
+                    {pat.id === 'zigzag' && (
+                      <View style={{ width: 16, height: 10, borderTopWidth: 2.5, borderLeftWidth: 2.5, borderColor: '#fef08a', transform: [{ rotate: '45deg' }] }} />
+                    )}
+                    {pat.id === 'circuit' && (
+                      <View style={{ width: 16, height: 16, borderWidth: 1.5, borderColor: '#2dd4bf', borderRadius: 3, alignItems: 'center', justifyContent: 'center' }}>
+                        <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: '#2dd4bf' }} />
+                      </View>
+                    )}
+                    {pat.id === 'hearts' && (
+                      <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: '#f472b6' }} />
+                    )}
+                    {pat.id === 'terracotta_clay' && (
+                      <View style={{ width: 20, height: 20, backgroundColor: '#9a3412', justifyContent: 'space-evenly' }}>
+                        <View style={{ height: 2, backgroundColor: 'rgba(254,215,170,0.35)' }} />
+                        <View style={{ height: 2, backgroundColor: 'rgba(254,215,170,0.2)' }} />
+                      </View>
+                    )}
+                    {pat.id === 'denim' && (
+                      <View style={{ width: 20, height: 20, backgroundColor: '#1e3a8a', justifyContent: 'space-evenly' }}>
+                        <View style={{ height: 1.5, backgroundColor: 'rgba(147,197,253,0.45)' }} />
+                        <View style={{ height: 1.5, backgroundColor: 'rgba(147,197,253,0.35)' }} />
+                      </View>
+                    )}
+                    {pat.id === 'gold_foil' && (
+                      <View style={{ width: 20, height: 20, backgroundColor: '#713f12', justifyContent: 'space-evenly' }}>
+                        <View style={{ height: 2.5, backgroundColor: '#fde047', opacity: 0.7 }} />
+                        <View style={{ height: 2, backgroundColor: '#f59e0b', opacity: 0.55 }} />
+                      </View>
+                    )}
+                    {pat.id === 'holographic' && (
+                      <View style={{ width: 20, height: 20, backgroundColor: '#312e81', justifyContent: 'space-evenly' }}>
+                        <View style={{ height: 3, backgroundColor: '#22d3ee', opacity: 0.75 }} />
+                        <View style={{ height: 3, backgroundColor: '#ec4899', opacity: 0.75 }} />
+                      </View>
+                    )}
+                    {pat.id === 'sandstone' && (
+                      <View style={{ width: 20, height: 20, backgroundColor: '#d6b48a', justifyContent: 'space-evenly' }}>
+                        <View style={{ height: 1.5, backgroundColor: 'rgba(120,53,15,0.35)' }} />
+                        <View style={{ height: 1.5, backgroundColor: 'rgba(120,53,15,0.2)' }} />
+                      </View>
+                    )}
+                    {pat.id === 'leather' && (
+                      <View style={{ width: 20, height: 20, backgroundColor: '#271c19', borderWidth: 1, borderColor: 'rgba(214,211,209,0.25)', borderStyle: 'dashed' }} />
                     )}
                   </View>
-                  <Text numberOfLines={1} style={[styles.canvasMiniLabel, active && styles.miniPillTextActive]}>
-                    {pat.label}
-                  </Text>
                 </Pressable>
               );
             })}
           </ScrollView>
+          )}
 
-          <StudioProgressSlider
-            sliderTestID="bg-padding-slider"
-            decTestID="bg-padding-dec"
-            incTestID="bg-padding-inc"
-            label="Margin"
-            valueText={`${canvasBgPadding}px`}
-            fraction={canvasBgPadding / 24}
-            defaultFraction={0}
-            styles={styles}
-            onChangeFraction={f =>
-              commitBlueprint({
-                ...blueprint,
-                canvas: { ...blueprint.canvas, background_padding: Math.round(f * 24) },
-              })
-            }
-            onDec={() =>
-              commitBlueprint({
-                ...blueprint,
-                canvas: { ...blueprint.canvas, background_padding: Math.max(0, canvasBgPadding - 4) },
-              })
-            }
-            onInc={() =>
-              commitBlueprint({
-                ...blueprint,
-                canvas: { ...blueprint.canvas, background_padding: Math.min(24, canvasBgPadding + 4) },
-              })
-            }
-          />
-          <StudioProgressSlider
-            sliderTestID="bg-blur-slider"
-            label="Blur"
-            valueText={canvasBgBlur ? `${canvasBlurAmount}px` : 'Off'}
-            fraction={canvasBgBlur ? canvasBlurAmount / 40 : 0}
-            defaultFraction={0.5}
-            styles={styles}
-            onChangeFraction={f => {
-              const nextAmt = Math.round(f * 40);
-              const enableBlur = nextAmt >= 3;
-              commitBlueprint({
-                ...blueprint,
-                canvas: {
-                  ...blueprint.canvas,
-                  background_blur: enableBlur,
-                  background_blur_amount: enableBlur ? Math.max(4, nextAmt) : 0,
-                  background_padding:
-                    enableBlur && (blueprint.canvas.background_padding ?? 0) === 0
-                      ? 12
-                      : blueprint.canvas.background_padding,
-                },
-              });
-            }}
-          />
         </View>
       )}
 
       {/* TOOL 3: VISUAL ANIMATION & TRANSITION STUDIO */}
       {activeTool === 'animate' && selectedSegment && (
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Motion</Text>
-
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
             {(['All', 'In', 'Out', 'Combo', 'Camera', 'FX'] as const).map(cat => (
               <Pressable
                 key={cat}
-                onPress={() => setAnimCat(cat)}
+                onPress={() => {
+                  triggerSmoothLayout();
+                  setAnimCat(cat);
+                }}
                 style={[styles.miniPill, animCat === cat && styles.miniPillActive]}
               >
                 <Text style={[styles.miniPillText, animCat === cat && styles.miniPillTextActive]}>{cat}</Text>
@@ -6587,40 +7625,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       {/* TOOL 4: CRYSTAL CLARITY FILTERS & VISUAL EFFECTS STUDIO */}
       {activeTool === 'filter' && (
         <View style={styles.card}>
-          <View style={styles.rowBetween}>
-            <View style={styles.stageActions}>
-              <Pressable
-                testID="filter-reset-btn"
-                onPress={() => {
-                  setFxIntensity(0.8);
-                  setFilterIntensity(1.0);
-                  commitBlueprint({
-                    ...blueprint,
-                    profile: {
-                      ...blueprint.profile,
-                      color_lut: 'cutclip_crystal_rec709.cube',
-                      video_fx: 'none',
-                      brightness: 0.0,
-                      contrast: 1.0,
-                      saturation: 1.0,
-                      fx_intensity: 0.8,
-                      filter_intensity: 1.0,
-                    },
-                    timeline_segments: blueprint.timeline_segments.map(seg => ({
-                      ...seg,
-                      clip_filter: null,
-                      clip_video_fx: null,
-                    })),
-                  });
-                  setEditActionHint('✓✓ Reset Filters & Effects');
-                }}
-                style={[styles.actionPill, styles.mutedPill]}
-              >
-                <Text style={styles.actionPillText}>Reset</Text>
-              </Pressable>
-            </View>
-          </View>
-
           <View style={styles.textSubTabTrack}>
             {(
               [
@@ -6938,14 +7942,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
 
           {filterFxView !== 'filters' && (
             <>
-              <View style={styles.rowBetween}>
-                <Text style={styles.label}>Effects</Text>
-                <Pressable onPress={() => toggleTool('adjust')} style={styles.actionPill}>
-                  <StudioIcon name="sliders" size={13} color={theme.primary} />
-                  <Text style={styles.actionPillText}>Adjust</Text>
-                </Pressable>
-              </View>
-
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
                 {VIDEO_FX_CATEGORIES.map(fxCat => (
                   <Pressable
@@ -7086,27 +8082,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 <Text style={[styles.actionPillText, styles.actionPillTextActive]}>
                   Auto{!hasPlanAccess(planId, 'ai_auto_master') ? ' 🔒' : ''}
                 </Text>
-              </Pressable>
-              <Pressable
-                onPress={() =>
-                  commitBlueprint({
-                    ...blueprint,
-                    profile: {
-                      ...blueprint.profile,
-                      brightness: 0,
-                      contrast: 1.0,
-                      saturation: 1.0,
-                      warmth: 0,
-                      vignette: 0,
-                      fade_matte: 0,
-                      highlights: 0,
-                      color_curve: undefined,
-                    },
-                  })
-                }
-                style={styles.actionPill}
-              >
-                <Text style={styles.actionPillText}>Reset</Text>
               </Pressable>
             </View>
           </View>
@@ -7535,78 +8510,51 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
         </View>
       )}
 
-      {/* TOOL 5: CROP FRAME RATIO, ZOOM & FRAME SIZE (NO DUPLICATE ROTATE) */}
+      {/* TOOL 5: CROP FRAME RATIO (PER CLIP) */}
       {activeTool === 'transform' && selectedSegment && (
         <View style={styles.card}>
-          {/* Zoom Progress Bar Slider (1.0x – 3.0x) */}
-          <StudioProgressSlider
-            sliderTestID="crop-zoom-slider"
-            decTestID="crop-zoom-dec"
-            incTestID="crop-zoom-inc"
-            label="Zoom"
-            valueText={`${segZoom.toFixed(1)}x`}
-            fraction={(segCropZoomBase - 1.0) / 2.0}
-            defaultFraction={0}
-            styles={styles}
-            onChangeFraction={frac => {
-              const nextScale = Number((1.0 + frac * 2.0).toFixed(2));
-              updateScopedSegments(selectedSegment.segment_id, {
-                zoom_keyframes: [{ at_sec: 0, scale: nextScale, easing: 'punch' }],
-              }, 'Zoom');
-            }}
-            onDec={() =>
-              updateScopedSegments(selectedSegment.segment_id, {
-                zoom_keyframes: [{ at_sec: 0, scale: Number(Math.max(1.0, segCropZoomBase - 0.15).toFixed(2)), easing: 'punch' }],
-              }, 'Zoom')
-            }
-            onInc={() =>
-              updateScopedSegments(selectedSegment.segment_id, {
-                zoom_keyframes: [{ at_sec: 0, scale: Number(Math.min(3.0, segCropZoomBase + 0.15).toFixed(2)), easing: 'punch' }],
-              }, 'Zoom')
-            }
-          />
-
-          <Text style={styles.label}>Motion</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
             {(
               [
-                { id: 'static', label: 'Static 1x', kfs: [{ at_sec: 0, scale: 1.0, easing: 'none' }] },
-                { id: 'push', label: 'Push In → 1.3x', kfs: [{ at_sec: 0, scale: 1.0, easing: 'smooth' }, { at_sec: Math.max(0.5, Number((selectedSegment.timeline_end_sec - selectedSegment.timeline_start_sec).toFixed(2))), scale: 1.3, easing: 'smooth' }] },
-                { id: 'pull', label: 'Pull Out ← 1.3x', kfs: [{ at_sec: 0, scale: 1.3, easing: 'smooth' }, { at_sec: Math.max(0.5, Number((selectedSegment.timeline_end_sec - selectedSegment.timeline_start_sec).toFixed(2))), scale: 1.0, easing: 'smooth' }] },
-                { id: 'crash', label: 'Crash 1.45x', kfs: [{ at_sec: 0, scale: 1.0, easing: 'punch' }, { at_sec: Math.max(0.5, Number((selectedSegment.timeline_end_sec - selectedSegment.timeline_start_sec).toFixed(2))), scale: 1.45, easing: 'punch' }] },
+                { id: 'original', label: 'Original', w: 18, h: 22, dashed: false },
+                { id: 'free', label: 'Free', w: 20, h: 16, dashed: true },
+                { id: '1:1', label: '1:1', w: 18, h: 18, dashed: false },
+                { id: '4:5', label: '4:5', w: 16, h: 20, dashed: false },
+                { id: '9:16', label: '9:16', w: 13, h: 22, dashed: false },
+                { id: '16:9', label: '16:9', w: 24, h: 14, dashed: false },
+                { id: '3:4', label: '3:4', w: 15, h: 20, dashed: false },
+                { id: '4:3', label: '4:3', w: 20, h: 15, dashed: false },
+                { id: '2:3', label: '2:3', w: 14, h: 21, dashed: false },
+                { id: '3:2', label: '3:2', w: 21, h: 14, dashed: false },
+                { id: '5:4', label: '5:4', w: 20, h: 16, dashed: false },
+                { id: '21:9', label: '21:9', w: 26, h: 11, dashed: false },
+                { id: '2:1', label: '2:1', w: 24, h: 12, dashed: false },
+                { id: '1.85:1', label: '1.85:1', w: 23, h: 13, dashed: false },
               ] as const
-            ).map(kfPreset => {
-              const curKfs = selectedSegment.zoom_keyframes ?? [];
-              const firstS = curKfs[0]?.scale ?? 1;
-              const lastS = curKfs[curKfs.length - 1]?.scale ?? firstS;
-              const isActive =
-                (kfPreset.id === 'static' && curKfs.length <= 1 && Math.abs(firstS - 1.0) < 0.05) ||
-                (kfPreset.id === 'push' && curKfs.length >= 2 && lastS > firstS && lastS <= 1.35) ||
-                (kfPreset.id === 'pull' && curKfs.length >= 2 && lastS < firstS) ||
-                (kfPreset.id === 'crash' && curKfs.length >= 2 && lastS >= 1.4);
+            ).map(cr => {
+              const active = (selectedSegment.crop_ratio ?? 'original') === cr.id;
               return (
                 <Pressable
-                  key={kfPreset.id}
-                  testID={`crop-kf-${kfPreset.id}`}
-                  onPress={() => {
-                    if (kfPreset.id !== 'static' && !hasPlanAccess(planId, 'camera_keyframes')) {
-                      onRequestUpgrade?.('camera_keyframes', kfPreset.label);
-                      return;
-                    }
-                    updateScopedSegments(
-                      selectedSegment.segment_id,
-                      { zoom_keyframes: [...kfPreset.kfs] },
-                      kfPreset.label,
-                    );
-                  }}
-                  style={[
-                    styles.miniPill,
-                    isActive && styles.miniPillActive,
-                    kfPreset.id !== 'static' && !hasPlanAccess(planId, 'camera_keyframes') && styles.lockedBtnOpacity,
-                  ]}
+                  key={`cr_${cr.id}`}
+                  testID={`crop-ratio-${cr.id}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => updateSegment(selectedSegment.segment_id, { crop_ratio: cr.id })}
+                  style={[styles.canvasVisualTile, active && styles.canvasVisualTileActive]}
                 >
-                  <Text style={[styles.miniPillText, isActive && styles.miniPillTextActive]}>
-                    {kfPreset.label}{kfPreset.id !== 'static' && !hasPlanAccess(planId, 'camera_keyframes') ? ' 🔒' : ''}
+                  <View
+                    style={[
+                      styles.canvasRatioWireframe,
+                      {
+                        width: cr.w,
+                        height: cr.h,
+                        borderColor: active ? theme.primary : theme.textMuted,
+                        borderStyle: cr.dashed ? 'dashed' : 'solid',
+                      },
+                    ]}
+                  />
+                  <Text style={[styles.canvasRatioText, active && styles.miniPillTextActive]}>
+                    {cr.label}
                   </Text>
                 </Pressable>
               );
@@ -7683,21 +8631,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               <Text style={[styles.clipActionLabel, selectedSegment.flip_v && styles.clipActionLabelActive]}>
                 Flip V
               </Text>
-            </Pressable>
-            <Pressable
-              testID="rotate-tool-reset-btn"
-              onPress={() =>
-                updateScopedSegments(selectedSegment.segment_id, {
-                  rotation_deg: 0,
-                  fine_rotate_deg: 0,
-                  flip_h: false,
-                  flip_v: false,
-                }, 'Reset 0°')
-              }
-              style={styles.clipActionTile}
-            >
-              <StudioIcon name="refresh" size={15} color={theme.textSecondary} />
-              <Text style={styles.clipActionLabel}>Reset</Text>
             </Pressable>
           </View>
           <StudioProgressSlider
@@ -7811,6 +8744,25 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
           </ScrollView>
           {(selectedSegment.mask_shape ?? 'none') !== 'none' && (
             <>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
+                {['#ffffff', '#000000', '#38bdf8', '#a855f7', '#f43f5e', '#fbbf24', '#10b981', '#f97316', '#ec4899'].map(hex => {
+                  const active = (selectedSegment.mask_border_hex || theme.primary) === hex;
+                  return (
+                    <Pressable
+                      key={`mk_col_${hex}`}
+                      testID={`mask-border-color-${hex.replace('#', '')}`}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      onPress={() =>
+                        updateScopedSegments(selectedSegment.segment_id, { mask_border_hex: hex }, 'Mask Color')
+                      }
+                      style={[styles.canvasCircleWrap, active && styles.canvasCircleWrapActive]}
+                    >
+                      <View style={[styles.canvasCircleSwatch, { backgroundColor: hex }]} />
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
               <View style={styles.maskFeatherRow}>
                 {[
                   { label: '0px', feather: 0, ringWidth: 1.5, ringOpacity: 0.9 },
@@ -9438,10 +10390,41 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                     <Text style={styles.tourTitle}>{step.title}</Text>
                     <Text style={styles.tourDesc}>{step.body}</Text>
                   </Animated.View>
+                  <Pressable
+                    testID="tour-dont-show-checkbox"
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: dontShowTourAgain }}
+                    onPress={() => setDontShowTourAgain(v => !v)}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }}
+                  >
+                    <View
+                      style={{
+                        width: 18,
+                        height: 18,
+                        borderRadius: 4,
+                        borderWidth: 1.5,
+                        borderColor: dontShowTourAgain ? theme.primary : theme.textMuted,
+                        backgroundColor: dontShowTourAgain ? theme.primary : 'transparent',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      {dontShowTourAgain && (
+                        <Text style={{ color: '#ffffff', fontSize: 11, fontWeight: '900', lineHeight: 13 }}>✓</Text>
+                      )}
+                    </View>
+                    <Text style={styles.tourNavBtnText}>Do not show again</Text>
+                  </Pressable>
                   <View style={styles.tourFooterRow}>
                     <Pressable
                       testID="tour-skip-btn"
-                      onPress={() => setShowTourModal(false)}
+                      onPress={() => {
+                        if (dontShowTourAgain) {
+                          const tourFlagPath = `${ReactNativeBlobUtil.fs.dirs.DocumentDir}/cutfit_tour_dismissed.txt`;
+                          ReactNativeBlobUtil.fs.writeFile(tourFlagPath, '1', 'utf8').catch(() => {});
+                        }
+                        setShowTourModal(false);
+                      }}
                       style={styles.tourNavBtn}
                     >
                       <Text style={styles.tourNavBtnText}>Skip</Text>
@@ -9450,6 +10433,10 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                       testID="tour-next-btn"
                       onPress={() => {
                         if (isLast) {
+                          if (dontShowTourAgain) {
+                            const tourFlagPath = `${ReactNativeBlobUtil.fs.dirs.DocumentDir}/cutfit_tour_dismissed.txt`;
+                            ReactNativeBlobUtil.fs.writeFile(tourFlagPath, '1', 'utf8').catch(() => {});
+                          }
                           setShowTourModal(false);
                         } else {
                           setTourStep(s => s + 1);
@@ -10370,13 +11357,15 @@ const createStyles = (t: ThemePalette) =>
     sheetLeftCluster: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
+      gap: 4,
       flexShrink: 1,
+      minWidth: 0,
     },
     sheetHandleTitle: {
       color: t.textPrimary,
       fontSize: 11,
       fontWeight: '900',
+      flexShrink: 0,
     },
     scopeSegTrack: {
       flexDirection: 'row',
@@ -10944,10 +11933,10 @@ const createStyles = (t: ThemePalette) =>
     },
     maskFeatherTileActive: { borderColor: t.primary, backgroundColor: t.primarySoft },
     visualThumbCard: {
-      width: 76,
+      width: 60,
       alignItems: 'center',
-      gap: 4,
-      padding: 4,
+      gap: 3,
+      padding: 3,
       borderRadius: RADII.md,
       borderWidth: 1.5,
       borderColor: t.border,
@@ -10955,8 +11944,8 @@ const createStyles = (t: ThemePalette) =>
     },
     visualThumbCardActive: { borderColor: t.primary, backgroundColor: t.primarySoft },
     visualThumbBox: {
-      width: 64,
-      height: 82,
+      width: 52,
+      height: 48,
       borderRadius: RADII.sm,
       overflow: 'hidden',
       backgroundColor: '#0f172a',
@@ -10969,9 +11958,9 @@ const createStyles = (t: ThemePalette) =>
     thumbOverlayBadge: {
       position: 'absolute',
       backgroundColor: 'rgba(2,6,23,0.72)',
-      width: 30,
-      height: 30,
-      borderRadius: 15,
+      width: 26,
+      height: 26,
+      borderRadius: 13,
       alignItems: 'center',
       justifyContent: 'center',
     },

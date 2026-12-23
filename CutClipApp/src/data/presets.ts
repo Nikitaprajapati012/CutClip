@@ -216,7 +216,7 @@ export const ANIMATION_PRESETS: Array<{
   badge: string;
   cat: AnimCategory;
 }> = [
-  // In Animations (8)
+  // In Animations (16)
   { id: 'none', label: 'None', badge: '○', cat: 'In' },
   { id: 'fade_in', label: 'Fade In', badge: '◐', cat: 'In' },
   { id: 'zoom_pop', label: 'Zoom Pop', badge: '⊕', cat: 'In' },
@@ -227,16 +227,28 @@ export const ANIMATION_PRESETS: Array<{
   { id: 'elastic_drop', label: 'Elastic Drop', badge: '⇣', cat: 'In' },
   { id: 'whip_zoom', label: 'Whip Zoom', badge: '⚡', cat: 'In' },
   { id: 'blur_zoom_in', label: 'Lens Focus', badge: '◎', cat: 'In' },
+  { id: 'swing_in', label: 'Swing In', badge: '↺', cat: 'In' },
+  { id: 'mini_zoom', label: 'Mini Zoom', badge: '⊕', cat: 'In' },
+  { id: 'split_open', label: 'Split Open', badge: '◫', cat: 'In' },
+  { id: 'pop_up', label: 'Pop Up', badge: '↑', cat: 'In' },
+  { id: 'rock_in', label: 'Rock In', badge: '∠', cat: 'In' },
+  { id: 'blur_drop', label: 'Blur Drop', badge: '↓', cat: 'In' },
 
-  // Out Animations (6)
+  // Out Animations (12)
   { id: 'fade_out', label: 'Fade Out', badge: '◑', cat: 'Out' },
   { id: 'shrink_out', label: 'Shrink Exit', badge: '⊖', cat: 'Out' },
   { id: 'drop_exit', label: 'Drop Exit', badge: '⤵', cat: 'Out' },
   { id: 'slide_away', label: 'Slide Away', badge: '⇢', cat: 'Out' },
   { id: 'zoom_out_exit', label: 'Zoom Out', badge: '⊙', cat: 'Out' },
   { id: 'flash_cut_out', label: 'Flash Exit', badge: '✶', cat: 'Out' },
+  { id: 'swipe_down', label: 'Swipe Down', badge: '↓', cat: 'Out' },
+  { id: 'fold_out', label: 'Fold Out', badge: '◈', cat: 'Out' },
+  { id: 'blur_out', label: 'Blur Out', badge: '◑', cat: 'Out' },
+  { id: 'spin_exit', label: 'Spin Exit', badge: '↻', cat: 'Out' },
+  { id: 'snap_out', label: 'Snap Out', badge: '⊖', cat: 'Out' },
+  { id: 'shutter_out', label: 'Shutter Out', badge: '◫', cat: 'Out' },
 
-  // Combo & Motion Loops (8)
+  // Combo & Motion Loops (14)
   { id: 'spin_pop', label: 'Spin Pop', badge: '↻', cat: 'Combo' },
   { id: 'bounce', label: 'Bounce In', badge: '◉', cat: 'Combo' },
   { id: 'pendulum', label: 'Pendulum', badge: '⌖', cat: 'Combo' },
@@ -245,8 +257,14 @@ export const ANIMATION_PRESETS: Array<{
   { id: 'swing_drop', label: 'Swing Drop', badge: '↺', cat: 'Combo' },
   { id: 'spin_zoom', label: 'Spin Zoom', badge: '🌀', cat: 'Combo' },
   { id: 'turn_3d', label: '3D Card Turn', badge: '▭', cat: 'Combo' },
+  { id: 'distort_left', label: 'Distort Left', badge: '←', cat: 'Combo' },
+  { id: 'wobble', label: 'Wobble', badge: '≈', cat: 'Combo' },
+  { id: 'zoom_spin', label: 'Zoom Spin', badge: '↻', cat: 'Combo' },
+  { id: 'flip_drop', label: 'Flip Drop', badge: '↓', cat: 'Combo' },
+  { id: 'spring_twist', label: 'Spring Twist', badge: '⟳', cat: 'Combo' },
+  { id: 'pendulum_zoom', label: 'Pendulum Zoom', badge: '⊕', cat: 'Combo' },
 
-  // Camera & Cinema Moves (8)
+  // Camera & Cinema Moves (12)
   { id: 'ken_burns', label: 'Ken Burns', badge: '⬚', cat: 'Camera' },
   { id: 'dolly_push', label: 'Dolly Push', badge: '◎', cat: 'Camera' },
   { id: 'dolly_pull', label: 'Dolly Pull', badge: '⊙', cat: 'Camera' },
@@ -255,8 +273,12 @@ export const ANIMATION_PRESETS: Array<{
   { id: 'slide_right', label: 'Whip Right', badge: '→', cat: 'Camera' },
   { id: 'horizon_tilt', label: 'Horizon Tilt', badge: '∠', cat: 'Camera' },
   { id: 'barrel_roll', label: 'Barrel Spin', badge: '⟳', cat: 'Camera' },
+  { id: 'orbit_drift', label: 'Orbit Drift', badge: '↻', cat: 'Camera' },
+  { id: 'handheld', label: 'Handheld', badge: '≋', cat: 'Camera' },
+  { id: 'crash_zoom', label: 'Crash Zoom', badge: '⚡', cat: 'Camera' },
+  { id: 'cinema_pan', label: 'Cinema Pan', badge: '→', cat: 'Camera' },
 
-  // Creative FX (7)
+  // Creative FX (12)
   { id: 'glitch_in', label: 'Glitch Hit', badge: '⚡', cat: 'FX' },
   { id: 'flash_in', label: 'Strobe Flash', badge: '✶', cat: 'FX' },
   { id: 'shake_hit', label: 'Impact Shake', badge: '≋', cat: 'FX' },
@@ -264,6 +286,11 @@ export const ANIMATION_PRESETS: Array<{
   { id: 'heartbeat', label: 'Heartbeat', badge: '♥', cat: 'FX' },
   { id: 'rgb_jitter', label: 'Vibe Jitter', badge: '≈', cat: 'FX' },
   { id: 'glitch_snap', label: 'Glitch Snap', badge: '❖', cat: 'FX' },
+  { id: 'rgb_split', label: 'RGB Split', badge: '❖', cat: 'FX' },
+  { id: 'neon_flicker', label: 'Neon Flicker', badge: '✶', cat: 'FX' },
+  { id: 'echo_wave', label: 'Echo Wave', badge: '≈', cat: 'FX' },
+  { id: 'shockwave', label: 'Shockwave', badge: '◎', cat: 'FX' },
+  { id: 'vhs_drop', label: 'VHS Drop', badge: '⚡', cat: 'FX' },
 ];
 
 export const TRANSITION_OPTIONS: Array<{ id: string; label: string }> = [
@@ -325,19 +352,286 @@ export const CANVAS_BG_PRESETS: Array<{
   hex: string;
   gradient?: [string, string];
   blur?: boolean;
+  blurAmount?: number;
+  category?: 'blur' | 'solid' | 'gradient' | 'aesthetic';
+  wallpaperArt?: 'mountains' | 'moon_stars' | 'retro_sun' | 'botanical' | 'bauhaus' | 'clouds' | 'prism' | 'sakura';
+  wallpaperOrbs?: Array<{ top: string; left: string; size: number; color: string; opacity: number }>;
 }> = [
-  { id: 'blur', label: 'Blur', hex: '#141b29', blur: true },
-  { id: 'obsidian', label: 'Black', hex: '#07090D' },
-  { id: 'aurora', label: 'Aurora', hex: '#0f172a', gradient: ['#0ea5e9', '#8b5cf6'] },
-  { id: 'sunset', label: 'Sunset', hex: '#7c2d12', gradient: ['#f97316', '#ec4899'] },
-  { id: 'cyber', label: 'Cyber', hex: '#1e1b4b', gradient: ['#22d3ee', '#f43f5e'] },
-  { id: 'gold', label: 'Gold', hex: '#451a03', gradient: ['#f59e0b', '#78350f'] },
-  { id: 'slate', label: 'Slate', hex: '#0f172a' },
-  { id: 'indigo', label: 'Indigo', hex: '#1e1b4b' },
-  { id: 'wine', label: 'Wine', hex: '#3f1d2b' },
-  { id: 'emerald', label: 'Forest', hex: '#064e3b' },
-  { id: 'cream', label: 'Cream', hex: '#fef3c7' },
-  { id: 'white', label: 'White', hex: '#fafaf9' },
+  // Blur (10 shades)
+  { id: 'blur_subtle', label: 'Subtle', hex: '#1e293b', blur: true, blurAmount: 4, category: 'blur' },
+  { id: 'blur_light', label: 'Light', hex: '#1e293b', blur: true, blurAmount: 8, category: 'blur' },
+  { id: 'blur_soft', label: 'Soft', hex: '#172033', blur: true, blurAmount: 12, category: 'blur' },
+  { id: 'blur_portrait', label: 'Portrait', hex: '#172033', blur: true, blurAmount: 16, category: 'blur' },
+  { id: 'blur', label: 'Studio', hex: '#141b29', blur: true, blurAmount: 20, category: 'blur' },
+  { id: 'blur_bokeh', label: 'Bokeh', hex: '#111827', blur: true, blurAmount: 24, category: 'blur' },
+  { id: 'blur_cinematic', label: 'Cinema', hex: '#0f172a', blur: true, blurAmount: 28, category: 'blur' },
+  { id: 'blur_heavy', label: 'Heavy', hex: '#0b1120', blur: true, blurAmount: 32, category: 'blur' },
+  { id: 'blur_deep', label: 'Deep', hex: '#090d16', blur: true, blurAmount: 36, category: 'blur' },
+  { id: 'blur_ultra', label: 'Ultra', hex: '#020617', blur: true, blurAmount: 40, category: 'blur' },
+
+  // Gradient (24)
+  { id: 'aurora', label: 'Aurora', hex: '#0f172a', gradient: ['#0ea5e9', '#8b5cf6'], category: 'gradient' },
+  { id: 'sunset', label: 'Sunset', hex: '#7c2d12', gradient: ['#f97316', '#ec4899'], category: 'gradient' },
+  { id: 'cyber', label: 'Cyber', hex: '#1e1b4b', gradient: ['#22d3ee', '#f43f5e'], category: 'gradient' },
+  { id: 'gold', label: 'Gold', hex: '#451a03', gradient: ['#f59e0b', '#78350f'], category: 'gradient' },
+  { id: 'ocean', label: 'Ocean', hex: '#0f172a', gradient: ['#0284c7', '#0f172a'], category: 'gradient' },
+  { id: 'neon_mint', label: 'Neon Mint', hex: '#064e3b', gradient: ['#10b981', '#06b6d4'], category: 'gradient' },
+  { id: 'midnight', label: 'Midnight', hex: '#0f172a', gradient: ['#0f172a', '#312e81'], category: 'gradient' },
+  { id: 'solar', label: 'Solar', hex: '#ea580c', gradient: ['#ea580c', '#facc15'], category: 'gradient' },
+  { id: 'instagram', label: 'Insta Glow', hex: '#833ab4', gradient: ['#833ab4', '#fd1d1d'], category: 'gradient' },
+  { id: 'candy', label: 'Candy', hex: '#ec4899', gradient: ['#f472b6', '#c084fc'], category: 'gradient' },
+  { id: 'berry', label: 'Berry', hex: '#881337', gradient: ['#be123c', '#7e22ce'], category: 'gradient' },
+  { id: 'twilight', label: 'Twilight', hex: '#1e1b4b', gradient: ['#3b82f6', '#9333ea'], category: 'gradient' },
+  { id: 'emerald_grad', label: 'Emerald', hex: '#064e3b', gradient: ['#059669', '#064e3b'], category: 'gradient' },
+  { id: 'fire', label: 'Fire', hex: '#991b1b', gradient: ['#ef4444', '#f59e0b'], category: 'gradient' },
+  { id: 'ice', label: 'Ice', hex: '#0c4a6e', gradient: ['#38bdf8', '#e0f2fe'], category: 'gradient' },
+  { id: 'violet', label: 'Violet', hex: '#4c1d95', gradient: ['#7c3aed', '#2dd4bf'], category: 'gradient' },
+  { id: 'rose_gold', label: 'Rose Gold', hex: '#881337', gradient: ['#fda4af', '#fbbf24'], category: 'gradient' },
+  { id: 'deep_space', label: 'Deep Space', hex: '#020617', gradient: ['#020617', '#1e293b'], category: 'gradient' },
+  { id: 'electric', label: 'Electric', hex: '#1d4ed8', gradient: ['#2563eb', '#06b6d4'], category: 'gradient' },
+  { id: 'tropical', label: 'Tropical', hex: '#047857', gradient: ['#34d399', '#fbbf24'], category: 'gradient' },
+  { id: 'mango', label: 'Mango', hex: '#ea580c', gradient: ['#fb923c', '#f43f5e'], category: 'gradient' },
+  { id: 'lagoon', label: 'Lagoon', hex: '#0e7490', gradient: ['#06b6d4', '#3b82f6'], category: 'gradient' },
+  { id: 'plum_dusk', label: 'Plum Dusk', hex: '#3b0764', gradient: ['#6b21a8', '#1e1b4b'], category: 'gradient' },
+  { id: 'cyber_lime', label: 'Cyber Lime', hex: '#14532d', gradient: ['#84cc16', '#06b6d4'], category: 'gradient' },
+
+  // Solid (26)
+  { id: 'obsidian', label: 'Black', hex: '#07090D', category: 'solid' },
+  { id: 'charcoal', label: 'Charcoal', hex: '#18181b', category: 'solid' },
+  { id: 'graphite', label: 'Graphite', hex: '#27272a', category: 'solid' },
+  { id: 'slate', label: 'Slate', hex: '#0f172a', category: 'solid' },
+  { id: 'white', label: 'White', hex: '#fafaf9', category: 'solid' },
+  { id: 'snow', label: 'Snow', hex: '#ffffff', category: 'solid' },
+  { id: 'cream', label: 'Cream', hex: '#fef3c7', category: 'solid' },
+  { id: 'ivory', label: 'Ivory', hex: '#f5f5f4', category: 'solid' },
+  { id: 'navy', label: 'Navy', hex: '#0a192f', category: 'solid' },
+  { id: 'indigo', label: 'Indigo', hex: '#1e1b4b', category: 'solid' },
+  { id: 'cobalt', label: 'Cobalt', hex: '#1d4ed8', category: 'solid' },
+  { id: 'royal_blue', label: 'Royal', hex: '#2563eb', category: 'solid' },
+  { id: 'sky', label: 'Sky', hex: '#0284c7', category: 'solid' },
+  { id: 'cyan', label: 'Cyan', hex: '#06b6d4', category: 'solid' },
+  { id: 'teal', label: 'Teal', hex: '#0f766e', category: 'solid' },
+  { id: 'emerald', label: 'Forest', hex: '#064e3b', category: 'solid' },
+  { id: 'mint', label: 'Mint', hex: '#10b981', category: 'solid' },
+  { id: 'lime', label: 'Lime', hex: '#84cc16', category: 'solid' },
+  { id: 'yellow', label: 'Yellow', hex: '#eab308', category: 'solid' },
+  { id: 'amber', label: 'Amber', hex: '#d97706', category: 'solid' },
+  { id: 'orange', label: 'Orange', hex: '#ea580c', category: 'solid' },
+  { id: 'coral', label: 'Coral', hex: '#f43f5e', category: 'solid' },
+  { id: 'crimson', label: 'Crimson', hex: '#991b1b', category: 'solid' },
+  { id: 'wine', label: 'Wine', hex: '#3f1d2b', category: 'solid' },
+  { id: 'pink', label: 'Pink', hex: '#ec4899', category: 'solid' },
+  { id: 'plum', label: 'Plum', hex: '#581c87', category: 'solid' },
+
+  // Aesthetic Wallpapers (16 rich multi-layered wallpapers)
+  {
+    id: 'dreamy_sky',
+    label: 'Dreamy Sky',
+    hex: '#0f172a',
+    gradient: ['#1e3a8a', '#312e81'],
+    category: 'aesthetic',
+    wallpaperArt: 'clouds',
+    wallpaperOrbs: [
+      { top: '8%', left: '12%', size: 200, color: '#38bdf8', opacity: 0.42 },
+      { top: '38%', left: '48%', size: 230, color: '#c084fc', opacity: 0.36 },
+      { top: '68%', left: '18%', size: 170, color: '#f472b6', opacity: 0.28 },
+    ],
+  },
+  {
+    id: 'sunset_aura',
+    label: 'Sunset Aura',
+    hex: '#2e1065',
+    gradient: ['#4c1d95', '#881337'],
+    category: 'aesthetic',
+    wallpaperArt: 'retro_sun',
+    wallpaperOrbs: [
+      { top: '12%', left: '52%', size: 210, color: '#fb923c', opacity: 0.52 },
+      { top: '42%', left: '14%', size: 220, color: '#f472b6', opacity: 0.4 },
+      { top: '70%', left: '46%', size: 180, color: '#facc15', opacity: 0.28 },
+    ],
+  },
+  {
+    id: 'sage_mist',
+    label: 'Sage Meadow',
+    hex: '#064e3b',
+    gradient: ['#065f46', '#022c22'],
+    category: 'aesthetic',
+    wallpaperArt: 'botanical',
+    wallpaperOrbs: [
+      { top: '10%', left: '18%', size: 210, color: '#6ee7b7', opacity: 0.36 },
+      { top: '44%', left: '52%', size: 190, color: '#fde68a', opacity: 0.3 },
+      { top: '72%', left: '22%', size: 180, color: '#34d399', opacity: 0.26 },
+    ],
+  },
+  {
+    id: 'lavender_haze',
+    label: 'Lavender',
+    hex: '#2e1065',
+    gradient: ['#4c1d95', '#1e1b4b'],
+    category: 'aesthetic',
+    wallpaperArt: 'moon_stars',
+    wallpaperOrbs: [
+      { top: '8%', left: '45%', size: 220, color: '#ddd6fe', opacity: 0.4 },
+      { top: '46%', left: '12%', size: 200, color: '#f0abfc', opacity: 0.34 },
+      { top: '72%', left: '50%', size: 180, color: '#818cf8', opacity: 0.3 },
+    ],
+  },
+  {
+    id: 'peach_bloom',
+    label: 'Peach Cloud',
+    hex: '#7c2d12',
+    gradient: ['#9a3412', '#4c0519'],
+    category: 'aesthetic',
+    wallpaperArt: 'clouds',
+    wallpaperOrbs: [
+      { top: '10%', left: '16%', size: 210, color: '#fed7aa', opacity: 0.44 },
+      { top: '45%', left: '50%', size: 220, color: '#fda4af', opacity: 0.38 },
+      { top: '74%', left: '20%', size: 170, color: '#fbbf24', opacity: 0.28 },
+    ],
+  },
+  {
+    id: 'tokyo_neon',
+    label: 'Tokyo Neon',
+    hex: '#090d16',
+    gradient: ['#0f172a', '#1e1b4b'],
+    category: 'aesthetic',
+    wallpaperArt: 'prism',
+    wallpaperOrbs: [
+      { top: '12%', left: '8%', size: 190, color: '#22d3ee', opacity: 0.48 },
+      { top: '42%', left: '52%', size: 210, color: '#ec4899', opacity: 0.46 },
+      { top: '74%', left: '24%', size: 180, color: '#a855f7', opacity: 0.34 },
+    ],
+  },
+  {
+    id: 'golden_hour',
+    label: 'Golden Hour',
+    hex: '#451a03',
+    gradient: ['#78350f', '#292524'],
+    category: 'aesthetic',
+    wallpaperArt: 'mountains',
+    wallpaperOrbs: [
+      { top: '14%', left: '34%', size: 230, color: '#fbbf24', opacity: 0.45 },
+      { top: '54%', left: '12%', size: 180, color: '#fb7185', opacity: 0.32 },
+      { top: '70%', left: '52%', size: 170, color: '#f97316', opacity: 0.3 },
+    ],
+  },
+  {
+    id: 'arctic_glow',
+    label: 'Arctic Glow',
+    hex: '#082f49',
+    gradient: ['#0c4a6e', '#020617'],
+    category: 'aesthetic',
+    wallpaperArt: 'mountains',
+    wallpaperOrbs: [
+      { top: '10%', left: '40%', size: 220, color: '#67e8f9', opacity: 0.4 },
+      { top: '48%', left: '14%', size: 200, color: '#818cf8', opacity: 0.36 },
+      { top: '74%', left: '48%', size: 180, color: '#34d399', opacity: 0.28 },
+    ],
+  },
+  {
+    id: 'rose_quartz',
+    label: 'Rose Quartz',
+    hex: '#500724',
+    gradient: ['#831843', '#31102f'],
+    category: 'aesthetic',
+    wallpaperArt: 'sakura',
+    wallpaperOrbs: [
+      { top: '12%', left: '20%', size: 200, color: '#fbcfe8', opacity: 0.4 },
+      { top: '48%', left: '52%', size: 210, color: '#fda4af', opacity: 0.38 },
+      { top: '74%', left: '18%', size: 170, color: '#f472b6', opacity: 0.3 },
+    ],
+  },
+  {
+    id: 'matcha',
+    label: 'Matcha Cream',
+    hex: '#1a2e05',
+    gradient: ['#365314', '#14532d'],
+    category: 'aesthetic',
+    wallpaperArt: 'botanical',
+    wallpaperOrbs: [
+      { top: '12%', left: '42%', size: 210, color: '#bef264', opacity: 0.38 },
+      { top: '52%', left: '10%', size: 190, color: '#fef08a', opacity: 0.3 },
+      { top: '74%', left: '48%', size: 170, color: '#86efac', opacity: 0.26 },
+    ],
+  },
+  {
+    id: 'cotton_candy',
+    label: 'Cotton Candy',
+    hex: '#3b0764',
+    gradient: ['#581c87', '#1e3a8a'],
+    category: 'aesthetic',
+    wallpaperArt: 'clouds',
+    wallpaperOrbs: [
+      { top: '12%', left: '14%', size: 210, color: '#f9a8d4', opacity: 0.46 },
+      { top: '46%', left: '48%', size: 220, color: '#7dd3fc', opacity: 0.44 },
+      { top: '74%', left: '20%', size: 180, color: '#fde047', opacity: 0.26 },
+    ],
+  },
+  {
+    id: 'mocha',
+    label: 'Mocha Latte',
+    hex: '#292524',
+    gradient: ['#44403c', '#1c1917'],
+    category: 'aesthetic',
+    wallpaperArt: 'bauhaus',
+    wallpaperOrbs: [
+      { top: '14%', left: '18%', size: 210, color: '#d6d3d1', opacity: 0.28 },
+      { top: '48%', left: '48%', size: 200, color: '#f59e0b', opacity: 0.25 },
+      { top: '72%', left: '16%', size: 180, color: '#a8a29e', opacity: 0.22 },
+    ],
+  },
+  {
+    id: 'northern_lights',
+    label: 'Aurora Sky',
+    hex: '#020617',
+    gradient: ['#042f2e', '#0f172a'],
+    category: 'aesthetic',
+    wallpaperArt: 'moon_stars',
+    wallpaperOrbs: [
+      { top: '10%', left: '12%', size: 220, color: '#2dd4bf', opacity: 0.42 },
+      { top: '38%', left: '46%', size: 230, color: '#a855f7', opacity: 0.36 },
+      { top: '68%', left: '18%', size: 190, color: '#38bdf8', opacity: 0.32 },
+    ],
+  },
+  {
+    id: 'cherry_blossom',
+    label: 'Sakura',
+    hex: '#4c0519',
+    gradient: ['#881337', '#4a044e'],
+    category: 'aesthetic',
+    wallpaperArt: 'sakura',
+    wallpaperOrbs: [
+      { top: '10%', left: '28%', size: 220, color: '#fbcfe8', opacity: 0.44 },
+      { top: '46%', left: '54%', size: 200, color: '#f472b6', opacity: 0.38 },
+      { top: '72%', left: '14%', size: 190, color: '#e879f9', opacity: 0.3 },
+    ],
+  },
+  {
+    id: 'cosmic_dusk',
+    label: 'Cosmic Dusk',
+    hex: '#090d16',
+    gradient: ['#1e1b4b', '#090d16'],
+    category: 'aesthetic',
+    wallpaperArt: 'moon_stars',
+    wallpaperOrbs: [
+      { top: '12%', left: '48%', size: 210, color: '#6366f1', opacity: 0.44 },
+      { top: '48%', left: '12%', size: 200, color: '#ec4899', opacity: 0.36 },
+      { top: '74%', left: '42%', size: 180, color: '#22d3ee', opacity: 0.32 },
+    ],
+  },
+  {
+    id: 'pastel_prism',
+    label: 'Pastel Prism',
+    hex: '#312e81',
+    gradient: ['#4338ca', '#7e22ce'],
+    category: 'aesthetic',
+    wallpaperArt: 'bauhaus',
+    wallpaperOrbs: [
+      { top: '10%', left: '14%', size: 210, color: '#a5f3fc', opacity: 0.42 },
+      { top: '44%', left: '48%', size: 220, color: '#fde68a', opacity: 0.36 },
+      { top: '72%', left: '18%', size: 190, color: '#fbcfe8', opacity: 0.36 },
+    ],
+  },
 ];
 
 export const CANVAS_FRAME_OPTIONS: Array<{ id: string; label: string }> = [
@@ -422,12 +716,51 @@ export const ADJUST_LOOK_PRESETS: Array<{
   },
 ];
 
-export const CANVAS_PATTERN_OPTIONS: Array<{ id: string; label: string }> = [
-  { id: 'none', label: 'Clean' },
-  { id: 'grid', label: 'Studio Grid' },
-  { id: 'dots', label: 'Halftone' },
-  { id: 'stripes', label: 'Diagonal' },
-  { id: 'vignette_glow', label: 'Ambient Glow' },
+export const CANVAS_PATTERN_OPTIONS: Array<{
+  id: string;
+  label: string;
+  category?: 'none' | 'pattern' | 'texture';
+  baseHex?: string;
+}> = [
+  { id: 'none', label: 'Clean', category: 'none', baseHex: '#07090D' },
+  // Patterns (20)
+  { id: 'grid', label: 'Studio Grid', category: 'pattern', baseHex: '#1e3a8a' },
+  { id: 'dots', label: 'Halftone', category: 'pattern', baseHex: '#064e3b' },
+  { id: 'stripes', label: 'Diagonal', category: 'pattern', baseHex: '#9f1239' },
+  { id: 'vignette_glow', label: 'Ambient Glow', category: 'pattern', baseHex: '#2e1065' },
+  { id: 'checker', label: 'Checker', category: 'pattern', baseHex: '#f3e8ff' },
+  { id: 'crosshatch', label: 'Crosshatch', category: 'pattern', baseHex: '#0f766e' },
+  { id: 'chevron', label: 'Chevron', category: 'pattern', baseHex: '#1e1b4b' },
+  { id: 'polka', label: 'Polka Dots', category: 'pattern', baseHex: '#831843' },
+  { id: 'scanlines', label: 'Scanlines', category: 'pattern', baseHex: '#022c22' },
+  { id: 'mirrors', label: 'Mirrors', category: 'pattern', baseHex: '#0c4a6e' },
+  { id: 'terrazzo', label: 'Terrazzo', category: 'pattern', baseHex: '#fef3c7' },
+  { id: 'waves', label: 'Waves', category: 'pattern', baseHex: '#0284c7' },
+  { id: 'diamonds', label: 'Diamonds', category: 'pattern', baseHex: '#4c1d95' },
+  { id: 'stars', label: 'Starfield', category: 'pattern', baseHex: '#090d16' },
+  { id: 'confetti', label: 'Confetti', category: 'pattern', baseHex: '#fdf2f8' },
+  { id: 'hexagons', label: 'Honeycomb', category: 'pattern', baseHex: '#78350f' },
+  { id: 'triangles', label: 'Prism', category: 'pattern', baseHex: '#1e293b' },
+  { id: 'zigzag', label: 'Zigzag', category: 'pattern', baseHex: '#ea580c' },
+  { id: 'circuit', label: 'Circuit', category: 'pattern', baseHex: '#042f2e' },
+  { id: 'hearts', label: 'Hearts', category: 'pattern', baseHex: '#500724' },
+  // Textures (16)
+  { id: 'grain', label: 'Film Grain', category: 'texture', baseHex: '#18181b' },
+  { id: 'paper', label: 'Paper', category: 'texture', baseHex: '#f5f0e6' },
+  { id: 'concrete', label: 'Concrete', category: 'texture', baseHex: '#475569' },
+  { id: 'canvas', label: 'Canvas', category: 'texture', baseHex: '#e7dfd3' },
+  { id: 'noise', label: 'Vintage Noise', category: 'texture', baseHex: '#1e1b4b' },
+  { id: 'linen', label: 'Linen', category: 'texture', baseHex: '#cbd5e1' },
+  { id: 'marble', label: 'Marble', category: 'texture', baseHex: '#f8fafc' },
+  { id: 'brushed', label: 'Brushed', category: 'texture', baseHex: '#334155' },
+  { id: 'wood', label: 'Wood', category: 'texture', baseHex: '#451a03' },
+  { id: 'frosted', label: 'Frosted', category: 'texture', baseHex: '#0f172a' },
+  { id: 'terracotta_clay', label: 'Clay', category: 'texture', baseHex: '#9a3412' },
+  { id: 'denim', label: 'Denim', category: 'texture', baseHex: '#1e3a8a' },
+  { id: 'gold_foil', label: 'Gold Foil', category: 'texture', baseHex: '#713f12' },
+  { id: 'holographic', label: 'Holo', category: 'texture', baseHex: '#312e81' },
+  { id: 'sandstone', label: 'Sandstone', category: 'texture', baseHex: '#d6b48a' },
+  { id: 'leather', label: 'Leather', category: 'texture', baseHex: '#271c19' },
 ];
 
 export const PIP_SHAPES: Array<{ id: 'rounded' | 'circle' | 'rect' | 'pill' | 'diamond' | 'heart'; label: string }> = [
@@ -506,8 +839,17 @@ export const VIDEO_FX_OPTIONS: Array<{
   { id: 'vignette_noir', label: 'Noir Frame', tint: 'rgba(2, 6, 23, 0.28)', badge: '🖤', desc: 'Dark Edge', category: 'Frame', accent: '#94a3b8' },
   { id: 'halo_bloom', label: 'Halo Bloom', tint: 'rgba(255, 251, 235, 0.20)', badge: '✨', desc: 'Crystal Glow', category: 'Light', accent: '#fde047' },
   { id: 'crimson_leak', label: 'Ruby Leak', tint: 'rgba(244, 63, 94, 0.18)', badge: '🌹', desc: 'Edge Flare', category: 'Light', accent: '#fb7185' },
+  { id: 'aurora_glow', label: 'Aurora Glow', tint: 'rgba(45, 212, 191, 0.18)', badge: '🌌', desc: 'Polar Mist', category: 'Light', accent: '#2dd4bf' },
+  { id: 'golden_dust', label: 'Gold Dust', tint: 'rgba(251, 191, 36, 0.16)', badge: '✨', desc: 'Sparkle Particle', category: 'Light', accent: '#fbbf24' },
   { id: 'rgb_split', label: 'RGB Drift', tint: 'rgba(56, 189, 248, 0.15)', badge: '🔮', desc: 'Prism Wave', category: 'Motion', accent: '#38bdf8' },
   { id: 'motion_echo', label: 'Motion Echo', tint: 'rgba(167, 139, 250, 0.16)', badge: '〰', desc: 'Silk Trail', category: 'Motion', accent: '#a78bfa' },
+  { id: 'mirror_split', label: 'Mirror Split', tint: 'rgba(34, 211, 238, 0.16)', badge: '🪞', desc: 'Symmetry', category: 'Motion', accent: '#22d3ee' },
+  { id: 'kaleidoscope', label: 'Kaleido', tint: 'rgba(232, 121, 249, 0.18)', badge: '💠', desc: 'Prism Multi', category: 'Motion', accent: '#e879f9' },
+  { id: 'kodak_8mm', label: '8mm Kodak', tint: 'rgba(217, 119, 6, 0.18)', badge: '🎞️', desc: 'Warm Reel', category: 'Retro', accent: '#f59e0b' },
+  { id: 'vhs_track', label: 'VHS Track', tint: 'rgba(139, 92, 246, 0.18)', badge: '📼', desc: 'Tape Glitch', category: 'Retro', accent: '#a78bfa' },
+  { id: 'film_burn', label: 'Film Burn', tint: 'rgba(239, 68, 68, 0.20)', badge: '🔥', desc: 'Edge Burn', category: 'Retro', accent: '#f87171' },
+  { id: 'fisheye_lens', label: 'Fisheye', tint: 'rgba(14, 165, 233, 0.14)', badge: '🔵', desc: 'Wide Lens', category: 'Frame', accent: '#38bdf8' },
+  { id: 'neon_frame', label: 'Neon Grid', tint: 'rgba(236, 72, 153, 0.16)', badge: '🟪', desc: 'Cyber Frame', category: 'Frame', accent: '#f472b6' },
 ];
 
 export type SfxCategory = 'All' | 'Transitions' | 'Pop & UI' | 'Impacts';
