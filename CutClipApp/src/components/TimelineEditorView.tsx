@@ -19,7 +19,7 @@ import {
 import Video, { type VideoRef } from 'react-native-video';
 import ReactNativeBlobUtil from 'react-native-blob-util';
 import { launchImageLibrary } from 'react-native-image-picker';
-import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { hasPlanAccess } from '../data/plans';
 import {
   ADJUST_LOOK_PRESETS,
@@ -694,9 +694,9 @@ function buildShapeSvgPath(
   xPct = 50,
   yPct = 50,
 ): string {
-  const w = Math.max(40, width);
-  const h = Math.max(40, height);
-  const s = Math.max(0.2, Math.min(1.0, scale || 1.0));
+  const w = Math.max(16, width);
+  const h = Math.max(16, height);
+  const s = Math.max(0.2, Math.min(2.0, scale || 1.0));
   const cx = (w * Math.max(15, Math.min(85, xPct))) / 100;
   const cy = (h * Math.max(15, Math.min(85, yPct))) / 100;
 
@@ -779,6 +779,36 @@ function buildShapeSvgPath(
     const stripH = Math.max(12, h * 0.56 * s);
     return `M 0,${cy - stripH * 0.5} H ${w} V ${cy + stripH * 0.5} H 0 Z`;
   }
+  if (shape === 'hexagon') {
+    const r = Math.min(w, h) * 0.45 * s;
+    const pts = Array.from({ length: 6 }, (_, i) => {
+      const a = -Math.PI / 2 + (i * Math.PI) / 3;
+      return `${i === 0 ? 'M' : 'L'} ${(cx + Math.cos(a) * r).toFixed(1)},${(cy + Math.sin(a) * r).toFixed(1)}`;
+    });
+    return `${pts.join(' ')} Z`;
+  }
+  if (shape === 'triangle') {
+    const r = Math.min(w, h) * 0.46 * s;
+    const pts = Array.from({ length: 3 }, (_, i) => {
+      const a = -Math.PI / 2 + (i * 2 * Math.PI) / 3;
+      return `${i === 0 ? 'M' : 'L'} ${(cx + Math.cos(a) * r).toFixed(1)},${(cy + Math.sin(a) * r).toFixed(1)}`;
+    });
+    return `${pts.join(' ')} Z`;
+  }
+  if (shape === 'pentagon') {
+    const r = Math.min(w, h) * 0.45 * s;
+    const pts = Array.from({ length: 5 }, (_, i) => {
+      const a = -Math.PI / 2 + (i * 2 * Math.PI) / 5;
+      return `${i === 0 ? 'M' : 'L'} ${(cx + Math.cos(a) * r).toFixed(1)},${(cy + Math.sin(a) * r).toFixed(1)}`;
+    });
+    return `${pts.join(' ')} Z`;
+  }
+  if (shape === 'cross') {
+    const rx = w * 0.42 * s;
+    const ry = h * 0.42 * s;
+    const arm = Math.min(rx, ry) * 0.38;
+    return `M ${cx - arm},${cy - ry} H ${cx + arm} V ${cy - arm} H ${cx + rx} V ${cy + arm} H ${cx + arm} V ${cy + ry} H ${cx - arm} V ${cy + arm} H ${cx - rx} V ${cy - arm} H ${cx - arm} Z`;
+  }
   if (shape === 'linear') {
     const cutY = Math.max(10, Math.min(h - 10, cy));
     return `M 0,0 H ${w} V ${cutY} H 0 Z`;
@@ -797,7 +827,10 @@ function StageMaskOverlay({
   stageWidth,
   stageHeight,
   matteColor,
+  matteGradient,
+  matteOpacity = 0.94,
   primaryColor,
+  borderColor,
   isEditing,
   onCommitPosition,
   onCommitScale,
@@ -813,7 +846,10 @@ function StageMaskOverlay({
   stageWidth: number;
   stageHeight: number;
   matteColor: string;
+  matteGradient?: [string, string] | null;
+  matteOpacity?: number;
   primaryColor: string;
+  borderColor?: string;
   isEditing: boolean;
   onCommitPosition: (nx: number, ny: number) => void;
   onCommitScale?: (nextScale: number) => void;
@@ -842,10 +878,15 @@ function StageMaskOverlay({
     onTapStage,
   };
 
+  const isEditingRef = useRef(isEditing);
+  isEditingRef.current = isEditing;
+
   const pan = useRef(
     PanResponder.create({
-      onStartShouldSetPanResponder: () => isEditing,
-      onMoveShouldSetPanResponder: (_, g) => isEditing && (Math.abs(g.dx) > 3 || Math.abs(g.dy) > 3),
+      onStartShouldSetPanResponder: () => isEditingRef.current,
+      onStartShouldSetPanResponderCapture: () => isEditingRef.current,
+      onMoveShouldSetPanResponder: (_, g) => isEditingRef.current && (Math.abs(g.dx) > 3 || Math.abs(g.dy) > 3),
+      onMoveShouldSetPanResponderCapture: (_, g) => isEditingRef.current && (Math.abs(g.dx) > 3 || Math.abs(g.dy) > 3),
       onPanResponderTerminationRequest: () => false,
       onPanResponderMove: (_, g) => {
         const cur = latestRef.current;
@@ -874,8 +915,8 @@ function StageMaskOverlay({
 
   const resizePan = useRef(
     PanResponder.create({
-      onStartShouldSetPanResponder: () => isEditing,
-      onMoveShouldSetPanResponder: () => isEditing,
+      onStartShouldSetPanResponder: () => isEditingRef.current,
+      onMoveShouldSetPanResponder: () => isEditingRef.current,
       onPanResponderTerminationRequest: () => false,
       onPanResponderMove: (_, g) => {
         const cur = latestRef.current;
@@ -901,20 +942,24 @@ function StageMaskOverlay({
   const cxPx = (w * curX) / 100;
   const cyPx = (h * curY) / 100;
   const outerPath = `M 0,0 H ${w} V ${h} H 0 Z`;
-  const innerPath = buildShapeSvgPath(w, h, shape, curScale, curX, curY);
-  const fillPath = invert ? innerPath : `${outerPath} ${innerPath}`;
+  const fixedMaskScale = 0.62;
+  const frameOuterScale = Number((fixedMaskScale + Math.max(0.06, curScale * 0.62)).toFixed(3));
+  const innerPath = buildShapeSvgPath(w, h, shape, fixedMaskScale, curX, curY);
+  const frameOuterPath = buildShapeSvgPath(w, h, shape, frameOuterScale, curX, curY);
+  const mattePath = invert ? innerPath : `${outerPath} ${frameOuterPath}`;
+  const photoFrameBandPath = `${frameOuterPath} ${innerPath}`;
   const featherStroke = Math.max(
     shape === 'linear' ? 12 : 0,
     Math.min(24, feather || 0),
   );
-  const handleLeft = Math.max(10, Math.min(w - 28, Math.round(cxPx + Math.min(w, h) * 0.24 * curScale)));
-  const handleTop = Math.max(10, Math.min(h - 28, Math.round(cyPx + Math.min(w, h) * 0.24 * curScale)));
+  const handleLeft = Math.max(10, Math.min(w - 28, Math.round(cxPx + Math.min(w, h) * 0.24 * frameOuterScale)));
+  const handleTop = Math.max(10, Math.min(h - 28, Math.round(cyPx + Math.min(w, h) * 0.24 * frameOuterScale)));
 
   return (
     <View
       testID={`stage-mask-${shape}`}
-      pointerEvents={isEditing ? 'box-none' : 'none'}
-      style={[StyleSheet.absoluteFill, { zIndex: 14 }]}
+      pointerEvents={isEditing ? 'auto' : 'none'}
+      style={[StyleSheet.absoluteFill, { zIndex: isEditing ? 24 : 14 }]}
     >
       <View
         {...(isEditing ? pan.panHandlers : {})}
@@ -925,24 +970,32 @@ function StageMaskOverlay({
       >
         <Svg width="100%" height="100%" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none">
           <Path
-            d={fillPath}
-            fill={matteColor || '#07090D'}
-            fillOpacity={0.92}
+            d={mattePath}
+            fill={matteGradient && matteGradient.length >= 2 ? matteGradient[0] : (matteColor || '#07090D')}
+            fillOpacity={matteOpacity}
             fillRule="evenodd"
           />
-          {featherStroke > 0.5 && (
+          {borderColor ? (
+            <Path
+              d={photoFrameBandPath}
+              fill={borderColor}
+              fillOpacity={1}
+              fillRule="evenodd"
+            />
+          ) : null}
+          {!borderColor && featherStroke > 0.5 && (
             <>
               <Path
                 d={innerPath}
                 fill="none"
-                stroke={matteColor || '#07090D'}
+                stroke="#07090D"
                 strokeOpacity={0.35}
                 strokeWidth={featherStroke * 2.1}
               />
               <Path
                 d={innerPath}
                 fill="none"
-                stroke={matteColor || '#07090D'}
+                stroke="#07090D"
                 strokeOpacity={0.55}
                 strokeWidth={featherStroke * 1.1}
               />
@@ -951,8 +1004,14 @@ function StageMaskOverlay({
           <Path
             d={innerPath}
             fill="none"
-            stroke={isEditing ? primaryColor : 'rgba(255,255,255,0.22)'}
-            strokeWidth={isEditing ? 1.8 : 0.8}
+            stroke={borderColor ? 'rgba(255,255,255,0.45)' : (isEditing ? primaryColor : 'rgba(255,255,255,0.28)')}
+            strokeWidth={isEditing ? 1.5 : 1}
+          />
+          <Path
+            d={frameOuterPath}
+            fill="none"
+            stroke={borderColor || (isEditing ? primaryColor : 'rgba(255,255,255,0.22)')}
+            strokeWidth={isEditing ? 2 : 1.2}
             strokeDasharray={isEditing ? '5 3' : undefined}
           />
         </Svg>
@@ -974,7 +1033,7 @@ function StageMaskOverlay({
             justifyContent: 'center',
             borderWidth: 1.5,
             borderColor: '#ffffff',
-            zIndex: 16,
+            zIndex: 25,
           }}
         >
           <Text style={{ color: '#020617', fontSize: 10, fontWeight: '900', lineHeight: 12 }}>⤡</Text>
@@ -2173,6 +2232,9 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   // Active editing tool dock drawer state
   const [activeTool, setActiveTool] = useState<EditorTool | null>(null);
   const [bgCategory, setBgCategory] = useState<'blur' | 'gradient' | 'solid' | 'aesthetic' | 'pattern' | 'texture'>('blur');
+  const [showMaskCustomColor, setShowMaskCustomColor] = useState(false);
+  const [maskColorCursor, setMaskColorCursor] = useState<{ xPct: number; yPct: number }>({ xPct: 55, yPct: 45 });
+  const [maskBoardSize, setMaskBoardSize] = useState<{ w: number; h: number }>({ w: 280, h: 110 });
   useEffect(() => {
     onTextScreenActiveChange?.(activeTool === 'text');
   }, [activeTool, onTextScreenActiveChange]);
@@ -2691,14 +2753,11 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
     const cur = videoGestureStateRef.current;
     if (dy > 12) {
       triggerSmoothLayout();
-      if (cur.videoCollapsed) {
-        setVideoCollapsed(false);
-        setPanelExpanded(false);
-      } else if (cur.activeTool !== null && cur.panelExpanded) {
+      setVideoCollapsed(false);
+      if (cur.activeTool !== null && cur.panelExpanded) {
         setPanelExpanded(false);
       } else if (!cur.fullscreenPreview) {
         setFullscreenPreview(true);
-        setVideoCollapsed(false);
       }
       return;
     }
@@ -2706,12 +2765,9 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       triggerSmoothLayout();
       if (cur.fullscreenPreview) {
         setFullscreenPreview(false);
-      } else if (!cur.videoCollapsed) {
-        setVideoCollapsed(true);
-        if (cur.activeTool !== null) {
-          setPanelExpanded(true);
-          setTimelineCollapsed(true);
-        }
+      } else if (cur.activeTool !== null && !cur.panelExpanded) {
+        setPanelExpanded(true);
+        setTimelineCollapsed(true);
       }
     }
   }
@@ -4024,23 +4080,25 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   const aspect = blueprint.canvas.aspect_ratio;
   const cropMode = activePlaybackSeg?.crop_mode ?? 'fill';
   const canvasRatioVal = parseAspectRatioValue(aspect);
-  const stageAspect =
+  const rawStageAspect =
     cropMode && cropMode !== 'fill' && cropMode !== 'fit' && cropMode !== 'free'
       ? parseAspectRatioValue(cropMode)
       : canvasRatioVal;
+  const stageAspect = Math.max(0.35, Math.min(2.6, Number.isFinite(rawStageAspect) && rawStageAspect > 0 ? rawStageAspect : 9 / 16));
   const computedStageBox = (() => {
     if (viewportSize.width <= 20 || viewportSize.height <= 20) return null;
-    const availW = Math.max(80, viewportSize.width - 4);
-    const availH = Math.max(60, viewportSize.height - 4);
+    const availW = Math.max(120, viewportSize.width - 4);
+    const availH = Math.max(100, viewportSize.height - 4);
     let fitW = Math.round(availH * stageAspect);
     let fitH = Math.round(availH);
     if (fitW > availW) {
       fitW = Math.round(availW);
-      fitH = Math.max(48, Math.round(availW / Math.max(0.2, stageAspect)));
+      fitH = Math.max(100, Math.round(availW / stageAspect));
     }
+    fitW = Math.max(120, fitW);
     return { width: fitW, height: fitH };
   })();
-  const bgSourceSeg = activeTool === 'background' && selectedSegment ? selectedSegment : activePlaybackSeg;
+  const bgSourceSeg = activeTool !== null && selectedSegment ? selectedSegment : activePlaybackSeg;
   const activeBgObj = bgSourceSeg?.clip_background ?? blueprint.canvas;
   const canvasBgColor = activeBgObj.background_hex || '#07090D';
   const canvasBgGradient = activeBgObj.background_gradient ?? null;
@@ -4286,7 +4344,8 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       <View
         style={[
           styles.stageCard,
-          (fullscreenPreview || !videoCollapsed) && styles.flexOne,
+          styles.flexOne,
+          !fullscreenPreview && { minHeight: 240 },
         ]}
       >
 
@@ -4305,7 +4364,8 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
           {...stageViewportPan.panHandlers}
           style={[
             styles.stageViewportWrap,
-            (fullscreenPreview || !videoCollapsed) && styles.flexOne,
+            styles.flexOne,
+            !fullscreenPreview && { minHeight: 220, width: '100%' },
             showTourModal && tourStep === 3 && styles.tourHighlightRing,
           ]}
         >
@@ -4321,13 +4381,9 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               styles.videoFrame,
               fullscreenPreview
                 ? styles.videoFrameAutoFill
-                : videoCollapsed
-                  ? styles.videoFrameCollapsed
-                  : computedStageBox
-                    ? { width: computedStageBox.width, height: computedStageBox.height }
-                    : activeTool === null || !panelExpanded
-                      ? styles.videoFrameAutoFill
-                      : styles.videoFrameExpandedSheet,
+                : computedStageBox
+                  ? { width: computedStageBox.width, height: computedStageBox.height }
+                  : styles.videoFrameAutoFill,
               !computedStageBox && { aspectRatio: stageAspect },
               { backgroundColor: canvasBgColor },
               !comparingOriginal && canvasFrameStyle === 'rounded' && styles.frameRounded,
@@ -5519,7 +5575,10 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 stageWidth={stageSize.width}
                 stageHeight={stageSize.height}
                 matteColor={canvasBgColor || '#07090D'}
+                matteGradient={canvasBgGradient}
+                matteOpacity={canvasBgBlur ? 0.35 : 0.96}
                 primaryColor={maskSourceSeg?.mask_border_hex || theme.primary}
+                borderColor={maskSourceSeg?.mask_border_hex}
                 isEditing={activeTool === 'mask'}
                 onTapStage={handleVideoStageTap}
                 onCommitPosition={(nx, ny) => {
@@ -6434,6 +6493,17 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                       crop_focal_point: { x: 0.5, y: 0.5 },
                       zoom_keyframes: [{ at_sec: 0, scale: 1.0, easing: 'none' }],
                     });
+                  } else if (activeTool === 'mask' && selectedSegment) {
+                    updateScopedSegments(selectedSegment.segment_id, {
+                      mask_shape: 'none',
+                      mask_border_hex: undefined,
+                      mask_scale: 1.0,
+                      mask_invert: false,
+                      mask_feather: 0,
+                      mask_x_pct: 50,
+                      mask_y_pct: 50,
+                      mask_rotation_deg: 0,
+                    }, 'Reset Mask');
                   } else if (activeTool === 'rotate' && selectedSegment) {
                     updateScopedSegments(selectedSegment.segment_id, { rotation_deg: 0, fine_rotate_deg: 0, flip_h: false, flip_v: false }, 'Reset Rotate');
                   }
@@ -8661,62 +8731,9 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
         </View>
       )}
 
-      {/* TOOL 5B: MASK ON FRAME & CLIP OPACITY */}
+      {/* TOOL 5B: MASK ON FRAME */}
       {activeTool === 'mask' && selectedSegment && (
         <View style={styles.card}>
-          <View style={styles.rowBetween}>
-            <Text style={styles.cardTitle}>Mask</Text>
-            <View style={styles.stageActions}>
-              <Pressable
-                testID="mask-invert-btn"
-                onPress={() =>
-                  updateScopedSegments(selectedSegment.segment_id, {
-                    mask_invert: !selectedSegment.mask_invert,
-                  }, 'Mask Invert')
-                }
-                style={[styles.actionPill, selectedSegment.mask_invert && styles.actionPillActive]}
-              >
-                <Text
-                  style={[
-                    styles.actionPillText,
-                    selectedSegment.mask_invert && styles.actionPillTextActive,
-                  ]}
-                >
-                  {selectedSegment.mask_invert ? 'Invert ON' : 'Invert'}
-                </Text>
-              </Pressable>
-              <Pressable
-                testID="mask-center-btn"
-                onPress={() =>
-                  updateScopedSegments(selectedSegment.segment_id, {
-                    mask_x_pct: 50,
-                    mask_y_pct: 50,
-                    mask_rotation_deg: 0,
-                  }, 'Center Mask')
-                }
-                style={styles.miniPill}
-              >
-                <Text style={styles.miniPillText}>Center</Text>
-              </Pressable>
-              <Pressable
-                testID="mask-reset-btn"
-                onPress={() =>
-                  updateScopedSegments(selectedSegment.segment_id, {
-                    mask_shape: 'none',
-                    mask_scale: 1.0,
-                    mask_invert: false,
-                    mask_feather: 0,
-                    mask_x_pct: 50,
-                    mask_y_pct: 50,
-                    mask_rotation_deg: 0,
-                  }, 'Reset Mask')
-                }
-                style={styles.miniPill}
-              >
-                <Text style={styles.miniPillText}>Reset</Text>
-              </Pressable>
-            </View>
-          </View>
           <ScrollView
             horizontal
             removeClippedSubviews={Platform.OS === 'android'}
@@ -8735,9 +8752,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   <View style={styles.maskTileBox}>
                     <MaskShapeThumb shape={mk.id} color={active ? theme.primary : theme.textSecondary} />
                   </View>
-                  <Text numberOfLines={1} style={[styles.maskTileLabel, active && styles.maskTileLabelActive]}>
-                    {mk.label}
-                  </Text>
                 </Pressable>
               );
             })}
@@ -8745,7 +8759,35 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
           {(selectedSegment.mask_shape ?? 'none') !== 'none' && (
             <>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-                {['#ffffff', '#000000', '#38bdf8', '#a855f7', '#f43f5e', '#fbbf24', '#10b981', '#f97316', '#ec4899'].map(hex => {
+                <Pressable
+                  key="mk_col_custom"
+                  testID="mask-custom-color-btn"
+                  accessibilityRole="button"
+                  accessibilityLabel="Custom mask border color"
+                  onPress={() => setShowMaskCustomColor(v => !v)}
+                  style={[styles.canvasCircleWrap, showMaskCustomColor && styles.canvasCircleWrapActive]}
+                >
+                  <View
+                    style={[
+                      styles.canvasCircleSwatch,
+                      {
+                        backgroundColor: selectedSegment.mask_border_hex || '#1e293b',
+                        borderStyle: 'dashed',
+                        borderColor: theme.primary,
+                      },
+                    ]}
+                  >
+                    <Text style={{ color: '#ffffff', fontSize: 13, fontWeight: '900' }}>+</Text>
+                  </View>
+                </Pressable>
+                {[
+                  '#ffffff', '#f8fafc', '#e2e8f0', '#94a3b8', '#475569', '#18181b', '#000000',
+                  '#fecdd3', '#fda4af', '#f43f5e', '#ef4444', '#dc2626', '#991b1b',
+                  '#fbcfe8', '#ec4899', '#d946ef', '#a855f7', '#8b5cf6', '#6366f1',
+                  '#bfdbfe', '#60a5fa', '#3b82f6', '#2563eb', '#0ea5e9', '#38bdf8',
+                  '#06b6d4', '#14b8a6', '#10b981', '#22c55e', '#84cc16', '#eab308',
+                  '#fbbf24', '#f59e0b', '#f97316', '#ea580c', '#9a3412', '#78350f',
+                ].map(hex => {
                   const active = (selectedSegment.mask_border_hex || theme.primary) === hex;
                   return (
                     <Pressable
@@ -8763,50 +8805,88 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   );
                 })}
               </ScrollView>
-              <View style={styles.maskFeatherRow}>
-                {[
-                  { label: '0px', feather: 0, ringWidth: 1.5, ringOpacity: 0.9 },
-                  { label: '8px', feather: 8, ringWidth: 4, ringOpacity: 0.55 },
-                  { label: '18px', feather: 18, ringWidth: 7, ringOpacity: 0.3 },
-                ].map(fp => {
-                  const activeF = Math.abs((selectedSegment.mask_feather ?? 0) - fp.feather) <= 1.5;
-                  return (
-                    <Pressable
-                      key={fp.label}
-                      testID={`mask-feather-preset-${fp.feather}`}
-                      onPress={() =>
-                        updateScopedSegments(
-                          selectedSegment.segment_id,
-                          { mask_feather: fp.feather },
-                          `Feather ${fp.label}`,
-                        )
+              {showMaskCustomColor && (() => {
+                const hslToHex = (h: number, s: number, l: number): string => {
+                  const sNorm = s / 100;
+                  const lNorm = l / 100;
+                  const a = sNorm * Math.min(lNorm, 1 - lNorm);
+                  const f = (n: number) => {
+                    const k = (n + h / 30) % 12;
+                    const color = lNorm - a * Math.max(Math.min(k - 3, 9 - k, 1), -1);
+                    return Math.round(255 * color).toString(16).padStart(2, '0');
+                  };
+                  return `#${f(0)}${f(8)}${f(4)}`;
+                };
+                const pickFromTouch = (locX: number, locY: number) => {
+                  const bw = Math.max(120, maskBoardSize.w);
+                  const bh = Math.max(60, maskBoardSize.h);
+                  const xFrac = Math.max(0, Math.min(1, locX / bw));
+                  const yFrac = Math.max(0, Math.min(1, locY / bh));
+                  const hue = Math.round(xFrac * 360);
+                  const light = Math.round(90 - yFrac * 74);
+                  const pickedHex = hslToHex(hue, 92, light);
+                  setMaskColorCursor({ xPct: xFrac * 100, yPct: yFrac * 100 });
+                  updateScopedSegments(selectedSegment.segment_id, { mask_border_hex: pickedHex }, 'Mask Color');
+                };
+                const hueCols = Array.from({ length: 24 }, (_, i) => Math.round((i / 23) * 345));
+                const lightRows = [88, 76, 64, 52, 40, 28, 18];
+                return (
+                  <View
+                    testID="mask-shade-board"
+                    onLayout={e => {
+                      const { width, height } = e.nativeEvent.layout;
+                      if (width > 40 && height > 30) {
+                        setMaskBoardSize({ w: width, h: height });
                       }
-                      style={[styles.maskFeatherTile, activeF && styles.maskFeatherTileActive]}
-                    >
-                      <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-                        <Circle
-                          cx="12"
-                          cy="12"
-                          r="7"
-                          fill={activeF ? theme.primary : theme.textSecondary}
-                          fillOpacity={0.25}
-                          stroke={activeF ? theme.primary : theme.textSecondary}
-                          strokeWidth={fp.ringWidth}
-                          strokeOpacity={fp.ringOpacity}
-                        />
-                      </Svg>
-                      <Text style={[styles.maskTileLabel, activeF && styles.maskTileLabelActive]}>
-                        {fp.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
+                    }}
+                    onStartShouldSetResponder={() => true}
+                    onMoveShouldSetResponder={() => true}
+                    onResponderGrant={e => pickFromTouch(e.nativeEvent.locationX, e.nativeEvent.locationY)}
+                    onResponderMove={e => pickFromTouch(e.nativeEvent.locationX, e.nativeEvent.locationY)}
+                    style={{
+                      height: 112,
+                      borderRadius: RADII.md,
+                      overflow: 'hidden',
+                      borderWidth: 1.5,
+                      borderColor: theme.border,
+                    }}
+                  >
+                    <View pointerEvents="none" style={{ flex: 1, flexDirection: 'column' }}>
+                      {lightRows.map(l => (
+                        <View key={`mr_${l}`} style={{ flex: 1, flexDirection: 'row' }}>
+                          {hueCols.map(h => (
+                            <View
+                              key={`mc_${l}_${h}`}
+                              style={{ flex: 1, backgroundColor: hslToHex(h, 92, l) }}
+                            />
+                          ))}
+                        </View>
+                      ))}
+                    </View>
+                    <View
+                      pointerEvents="none"
+                      style={{
+                        position: 'absolute',
+                        left: `${maskColorCursor.xPct}%`,
+                        top: `${maskColorCursor.yPct}%`,
+                        width: 18,
+                        height: 18,
+                        marginLeft: -9,
+                        marginTop: -9,
+                        borderRadius: 9,
+                        borderWidth: 2.5,
+                        borderColor: '#ffffff',
+                        backgroundColor: selectedSegment.mask_border_hex || '#38bdf8',
+                      }}
+                    />
+                  </View>
+                );
+              })()}
               <StudioProgressSlider
                 sliderTestID="mask-scale-slider"
                 decTestID="mask-scale-dec"
                 incTestID="mask-scale-inc"
-                label="Aperture"
+                label="Size"
                 valueText={`${Math.round((selectedSegment.mask_scale ?? 1.0) * 100)}%`}
                 fraction={((selectedSegment.mask_scale ?? 1.0) - 0.2) / 0.8}
                 defaultFraction={1.0}
@@ -8814,96 +8894,21 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 onChangeFraction={f =>
                   updateScopedSegments(selectedSegment.segment_id, {
                     mask_scale: Number(Math.max(0.2, Math.min(1.0, 0.2 + f * 0.8)).toFixed(2)),
-                  }, 'Mask Scale')
+                  }, 'Mask Size')
                 }
                 onDec={() =>
                   updateScopedSegments(selectedSegment.segment_id, {
                     mask_scale: Number(Math.max(0.2, (selectedSegment.mask_scale ?? 1.0) - 0.15).toFixed(2)),
-                  }, 'Mask Scale')
+                  }, 'Mask Size')
                 }
                 onInc={() =>
                   updateScopedSegments(selectedSegment.segment_id, {
                     mask_scale: Number(Math.min(1.0, (selectedSegment.mask_scale ?? 1.0) + 0.15).toFixed(2)),
-                  }, 'Mask Scale')
-                }
-              />
-              <StudioProgressSlider
-                sliderTestID="mask-rotate-slider"
-                decTestID="mask-rotate-dec"
-                incTestID="mask-rotate-inc"
-                label="Angle"
-                valueText={`${(selectedSegment.mask_rotation_deg ?? 0) >= 0 ? '+' : ''}${Math.round(selectedSegment.mask_rotation_deg ?? 0)}°`}
-                fraction={((selectedSegment.mask_rotation_deg ?? 0) + 45) / 90}
-                defaultFraction={0.5}
-                styles={styles}
-                onChangeFraction={f =>
-                  updateScopedSegments(selectedSegment.segment_id, {
-                    mask_rotation_deg: Number((-45 + f * 90).toFixed(0)),
-                  }, 'Mask Angle')
-                }
-                onDec={() =>
-                  updateScopedSegments(selectedSegment.segment_id, {
-                    mask_rotation_deg: Math.max(-45, (selectedSegment.mask_rotation_deg ?? 0) - 5),
-                  }, 'Mask Angle')
-                }
-                onInc={() =>
-                  updateScopedSegments(selectedSegment.segment_id, {
-                    mask_rotation_deg: Math.min(45, (selectedSegment.mask_rotation_deg ?? 0) + 5),
-                  }, 'Mask Angle')
-                }
-              />
-              <StudioProgressSlider
-                sliderTestID="mask-feather-slider"
-                decTestID="mask-feather-dec"
-                incTestID="mask-feather-inc"
-                label="Soft Edge"
-                valueText={`${Math.round(selectedSegment.mask_feather ?? 0)}px`}
-                fraction={(selectedSegment.mask_feather ?? 0) / 20}
-                defaultFraction={0}
-                styles={styles}
-                onChangeFraction={f =>
-                  updateScopedSegments(selectedSegment.segment_id, {
-                    mask_feather: Number(Math.max(0, Math.min(20, f * 20)).toFixed(1)),
-                  }, 'Soft Edge')
-                }
-                onDec={() =>
-                  updateScopedSegments(selectedSegment.segment_id, {
-                    mask_feather: Number(Math.max(0, (selectedSegment.mask_feather ?? 0) - 4).toFixed(1)),
-                  }, 'Soft Edge')
-                }
-                onInc={() =>
-                  updateScopedSegments(selectedSegment.segment_id, {
-                    mask_feather: Number(Math.min(20, (selectedSegment.mask_feather ?? 0) + 4).toFixed(1)),
-                  }, 'Soft Edge')
+                  }, 'Mask Size')
                 }
               />
             </>
           )}
-          <StudioProgressSlider
-            sliderTestID="clip-opacity-slider"
-            decTestID="clip-opacity-dec"
-            incTestID="clip-opacity-inc"
-            label="Opacity"
-            valueText={`${Math.round((selectedSegment.opacity ?? 1.0) * 100)}%`}
-            fraction={((selectedSegment.opacity ?? 1.0) - 0.1) / 0.9}
-            defaultFraction={1.0}
-            styles={styles}
-            onChangeFraction={f =>
-              updateScopedSegments(selectedSegment.segment_id, {
-                opacity: Number(Math.max(0.1, Math.min(1.0, 0.1 + f * 0.9)).toFixed(2)),
-              }, 'Opacity')
-            }
-            onDec={() =>
-              updateScopedSegments(selectedSegment.segment_id, {
-                opacity: Number(Math.max(0.1, (selectedSegment.opacity ?? 1.0) - 0.15).toFixed(2)),
-              }, 'Opacity')
-            }
-            onInc={() =>
-              updateScopedSegments(selectedSegment.segment_id, {
-                opacity: Number(Math.min(1.0, (selectedSegment.opacity ?? 1.0) + 0.15).toFixed(2)),
-              }, 'Opacity')
-            }
-          />
         </View>
       )}
 
@@ -10023,7 +10028,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                     { id: 'adjust', icon: 'sliders', label: 'Adjust' },
                     { id: 'transform', icon: 'crop', label: 'Crop' },
                     { id: 'rotate', icon: 'rotateCw', label: 'Rotate' },
-                    { id: 'mask', icon: 'minimize', label: 'Mask' },
+                    { id: 'mask', icon: 'mask', label: 'Mask' },
                     { id: 'pip', icon: 'maximize', label: 'PIP' },
                     { id: 'text', icon: 'text', label: 'Text' },
                     { id: 'stickers', icon: 'sticker', label: 'Stickers' },
@@ -10612,7 +10617,7 @@ const createStyles = (t: ThemePalette) =>
       borderColor: '#f43f5e',
       backgroundColor: 'rgba(244,63,94,0.16)',
     },
-    stageViewportWrap: { alignItems: 'center', justifyContent: 'center' },
+    stageViewportWrap: { width: '100%', alignItems: 'center', justifyContent: 'center' },
     videoFrame: {
       maxWidth: '100%',
       backgroundColor: '#05070B',
@@ -10624,7 +10629,7 @@ const createStyles = (t: ThemePalette) =>
       borderColor: 'rgba(255, 255, 255, 0.12)',
     },
     videoFrameAutoFill: {
-      flex: 1,
+      height: '100%',
       maxHeight: '100%',
     },
     videoFrameCompact: {
@@ -11333,7 +11338,7 @@ const createStyles = (t: ThemePalette) =>
     },
     tracksShortcutText: { color: t.textSecondary, fontSize: 11, fontWeight: '800' },
     tracksShortcutTextActive: { color: t.primary },
-    workspacePane: { flex: 1, minHeight: 175 },
+    workspacePane: { flexGrow: 0, flexShrink: 1, maxHeight: 310 },
     workspacePaneSnug: { flexGrow: 0, flexShrink: 1, maxHeight: 265 },
     workspacePaneSnugFull: { flexGrow: 0, flexShrink: 1, maxHeight: 272 },
     workspacePaneSnugTimeline: { flexGrow: 0, flexShrink: 1, maxHeight: 215 },
@@ -11898,11 +11903,11 @@ const createStyles = (t: ThemePalette) =>
     // Animate & Filter Visual Thumbnails
     thumbStrip: { flexDirection: 'row', gap: 8, paddingVertical: 2 },
     maskTile: {
-      width: 58,
+      width: 44,
+      height: 44,
       alignItems: 'center',
-      gap: 4,
-      paddingVertical: 6,
-      paddingHorizontal: 4,
+      justifyContent: 'center',
+      padding: 4,
       borderRadius: RADII.md,
       borderWidth: 1.5,
       borderColor: t.border,

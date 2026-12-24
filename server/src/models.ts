@@ -216,6 +216,7 @@ export const TimelineSegmentSchema = z.object({
   clip_filter: z.string().nullable().optional(),
   clip_video_fx: z.string().nullable().optional(),
   mask_shape: z.string().default('none'),
+  mask_border_hex: z.string().nullable().optional(),
   mask_scale: z.number().default(1.0),
   mask_invert: z.boolean().default(false),
   mask_feather: z.number().default(0.0),
@@ -226,6 +227,18 @@ export const TimelineSegmentSchema = z.object({
   fade_in_sec: z.number().default(0.0),
   fade_out_sec: z.number().default(0.0),
   crop_focal_point: FocalPointSchema.default({}),
+  crop_ratio: z.string().nullable().optional(),
+  clip_background: z
+    .object({
+      background_hex: z.string().optional(),
+      background_gradient: z.array(z.string()).nullable().optional(),
+      background_blur: z.boolean().optional(),
+      background_blur_amount: z.number().optional(),
+      background_pattern: z.string().optional(),
+      background_padding: z.number().optional(),
+    })
+    .nullable()
+    .optional(),
   zoom_keyframes: z.array(ZoomKeyframeSchema).default([]),
   transition_in: z.string().default('hard_cut'),
   sfx_cue: z.string().nullable().optional(),

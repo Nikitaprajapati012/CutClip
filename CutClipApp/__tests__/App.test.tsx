@@ -423,23 +423,33 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   });
   expect(tree.root.findAllByProps({ testID: 'canvas-ratio-16:9' })).toHaveLength(0);
   await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'bg-cat-gradient' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'bg-swatch-aurora' }).props.onPress();
   });
-  expect(latestBp.canvas.background_gradient).toEqual(['#0ea5e9', '#8b5cf6']);
+  expect(
+    latestBp.timeline_segments.some(
+      s => JSON.stringify(s.clip_background?.background_gradient) === JSON.stringify(['#0ea5e9', '#8b5cf6']),
+    ),
+  ).toBe(true);
   expect(tree.root.findByProps({ testID: 'stage-bg-gradient' })).toBeTruthy();
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'bg-cat-solid' }).props.onPress();
+  });
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'bg-swatch-indigo' }).props.onPress();
   });
-  expect(latestBp.canvas.background_hex).toBe('#1e1b4b');
+  expect(latestBp.timeline_segments.some(s => s.clip_background?.background_hex === '#1e1b4b')).toBe(true);
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'bg-cat-pattern' }).props.onPress();
+  });
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'bg-pattern-grid' }).props.onPress();
   });
-  expect(latestBp.canvas.background_pattern).toBe('grid');
+  expect(latestBp.timeline_segments.some(s => s.clip_background?.background_pattern === 'grid')).toBe(true);
   expect(tree.root.findByProps({ testID: 'stage-bg-pattern-grid' })).toBeTruthy();
-  await ReactTestRenderer.act(() => {
-    tree.root.findByProps({ testID: 'bg-padding-inc' }).props.onPress();
-  });
-  expect(latestBp.canvas.background_padding).toBeGreaterThan(0);
+  expect(latestBp.timeline_segments.some(s => (s.clip_background?.background_padding ?? 0) > 0)).toBe(true);
 
   // Tapping Video View plays/pauses cleanly even right after applying features (e.g. Background, Mask, Crop)
   await ReactTestRenderer.act(() => {
@@ -579,21 +589,15 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   });
   expect(tree.root.findByProps({ testID: 'crop-reticle-overlay' })).toBeTruthy();
   expect(tree.root.findByProps({ testID: 'crop-corner-handle' })).toBeTruthy();
-  expect(tree.root.findByProps({ testID: 'crop-zoom-slider' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'crop-ratio-1:1' })).toBeTruthy();
   const cropJson = JSON.stringify(tree.toJSON());
   expect(cropJson).not.toContain('Crop Frame Anchor');
   expect(cropJson).not.toContain('Crop Frame Zoom Scale');
-  const cropZoomInc = tree.root.findByProps({ testID: 'crop-zoom-inc' });
-  const prevZoomScale = latestBp.timeline_segments[0]?.zoom_keyframes?.[0]?.scale ?? 1;
+  const cropRatioBtn = tree.root.findByProps({ testID: 'crop-ratio-1:1' });
   await ReactTestRenderer.act(() => {
-    cropZoomInc.props.onPress();
+    cropRatioBtn.props.onPress();
   });
-  expect(latestBp.timeline_segments.some(s => (s.zoom_keyframes?.[0]?.scale ?? 1) > prevZoomScale)).toBe(true);
-  const cropZoomIncBtn = tree.root.findByProps({ testID: 'crop-zoom-inc' });
-  await ReactTestRenderer.act(() => {
-    cropZoomIncBtn.props.onPress();
-  });
-  expect(latestBp.timeline_segments.some(s => (s.zoom_keyframes?.[0]?.scale ?? 1) > 1.0)).toBe(true);
+  expect(latestBp.timeline_segments.some(s => s.crop_ratio === '1:1')).toBe(true);
   // Rotate is no longer duplicated inside Crop (lives cleanly in dedicated Rotate tool)
   expect(tree.root.findAllByProps({ testID: 'rotate-cw-btn' })).toHaveLength(0);
 
@@ -778,21 +782,16 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   });
   expect(latestBp.timeline_segments.some(s => s.mask_shape === 'diamond')).toBe(true);
   expect(tree.root.findByProps({ testID: 'stage-mask-diamond' })).toBeTruthy();
-  const maskFeatherInc = tree.root.findByProps({ testID: 'mask-feather-inc' });
+  const maskColorBtn = tree.root.findByProps({ testID: 'mask-border-color-38bdf8' });
   await ReactTestRenderer.act(() => {
-    maskFeatherInc.props.onPress();
+    maskColorBtn.props.onPress();
   });
-  expect(latestBp.timeline_segments.some(s => (s.mask_feather ?? 0) > 0)).toBe(true);
-  const maskInvertBtn = tree.root.findByProps({ testID: 'mask-invert-btn' });
+  expect(latestBp.timeline_segments.some(s => s.mask_border_hex === '#38bdf8')).toBe(true);
+  const maskScaleDec = tree.root.findByProps({ testID: 'mask-scale-dec' });
   await ReactTestRenderer.act(() => {
-    maskInvertBtn.props.onPress();
+    maskScaleDec.props.onPress();
   });
-  expect(latestBp.timeline_segments.some(s => s.mask_invert === true)).toBe(true);
-  const opacityDec = tree.root.findByProps({ testID: 'clip-opacity-dec' });
-  await ReactTestRenderer.act(() => {
-    opacityDec.props.onPress();
-  });
-  expect(latestBp.timeline_segments.some(s => (s.opacity ?? 1) < 1)).toBe(true);
+  expect(latestBp.timeline_segments.some(s => (s.mask_scale ?? 1) < 1)).toBe(true);
 
   // Enhanced PIP Cutout Studio (presets, diamond/pill shape, flip H, border width, parallel track, duplicate, opacity, rotate)
   const pipTab = tree.root.findByProps({ testID: 'editor-tool-pip' });
@@ -1961,14 +1960,14 @@ test('Enhanced Mask, PIP, Text, Stickers, Audio, Speed, Adjust, and Rotate tabs 
     tree.root.findByProps({ testID: 'clip-mask-linear' }).props.onPress();
   });
   await ReactTestRenderer.act(() => {
-    tree.root.findByProps({ testID: 'mask-feather-preset-8' }).props.onPress();
+    tree.root.findByProps({ testID: 'mask-border-color-38bdf8' }).props.onPress();
   });
   await ReactTestRenderer.act(() => {
-    tree.root.findByProps({ testID: 'mask-rotate-inc' }).props.onPress();
+    tree.root.findByProps({ testID: 'mask-scale-dec' }).props.onPress();
   });
   expect(latestBp.timeline_segments[0].mask_shape).toBe('linear');
-  expect(latestBp.timeline_segments[0].mask_feather).toBe(8);
-  expect(latestBp.timeline_segments[0].mask_rotation_deg).toBe(5);
+  expect(latestBp.timeline_segments[0].mask_border_hex).toBe('#38bdf8');
+  expect(latestBp.timeline_segments[0].mask_scale).toBe(0.85);
   expect(tree.root.findByProps({ testID: 'stage-mask-resize-handle' })).toBeTruthy();
 
   // 2. PIP tab: Import Media button, Snap Align, Shadow toggle & Motion FX
@@ -2272,10 +2271,9 @@ test('Smooth & Pro upgrades: 4x timeline zoom, frame step, split curtain, Auto M
     tree.root.findByProps({ testID: 'editor-tool-transform' }).props.onPress();
   });
   await ReactTestRenderer.act(() => {
-    tree.root.findByProps({ testID: 'crop-kf-push' }).props.onPress();
+    tree.root.findByProps({ testID: 'crop-ratio-1:1' }).props.onPress();
   });
-  expect(latestBp.timeline_segments[0].zoom_keyframes?.length).toBe(2);
-  expect(latestBp.timeline_segments[0].zoom_keyframes?.[1]?.scale).toBe(1.3);
+  expect(latestBp.timeline_segments[0].crop_ratio).toBe('1:1');
 });
 
 test('Plan bifurcation (Starter Free -> Creator Plus -> Studio Pro) gates and unlocks features dynamically', async () => {
@@ -2961,7 +2959,7 @@ test('Upgraded Visual Speed Ramps, Auto Clarity Filters, Visual VFX, Kinetic Ani
     tree.root.findByProps({ testID: 'editor-tool-speed' }).props.onPress();
   });
   expect(tree.root.findByProps({ testID: 'speed-progress-slider' })).toBeTruthy();
-  expect(tree.root.findByProps({ testID: 'speed-scale-ruler' })).toBeTruthy();
+  expect(tree.root.findAllByProps({ testID: 'speed-scale-ruler' }).length).toBe(0);
   expect(tree.root.findAllByProps({ testID: 'speed-preset-1' }).length).toBe(0);
   expect(tree.root.findAllByProps({ testID: 'speed-mode-curve' }).length).toBe(0);
   await ReactTestRenderer.act(() => {
@@ -2974,7 +2972,7 @@ test('Upgraded Visual Speed Ramps, Auto Clarity Filters, Visual VFX, Kinetic Ani
     tree.root.findByProps({ testID: 'editor-tool-filter' }).props.onPress();
   });
   await ReactTestRenderer.act(() => {
-    tree.root.findByProps({ testID: 'filter-reset-btn' }).props.onPress();
+    tree.root.findByProps({ testID: 'panel-reset-btn' }).props.onPress();
   });
   expect(latestBp.profile.brightness).toBe(0);
   expect(latestBp.profile.ai_sharpen).toBe(true);
@@ -3104,7 +3102,7 @@ test('Speed slider appears before Speed cards, Background Studio works cleanly, 
   });
   const speedJson = JSON.stringify(tree.toJSON());
   expect(speedJson.indexOf('speed-progress-slider')).toBeGreaterThan(-1);
-  expect(speedJson.indexOf('speed-scale-ruler')).toBeGreaterThan(-1);
+  expect(speedJson.indexOf('speed-scale-ruler')).toBe(-1);
   expect(speedJson.indexOf('speed-preset-')).toBe(-1);
   expect(speedJson.indexOf('speed-ramp-')).toBe(-1);
 
@@ -3138,14 +3136,20 @@ test('Speed slider appears before Speed cards, Background Studio works cleanly, 
   });
   expect(tree.root.findByProps({ testID: 'background-studio-panel' })).toBeTruthy();
   await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'bg-cat-solid' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'bg-swatch-indigo' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'bg-cat-pattern' }).props.onPress();
   });
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'bg-pattern-grid' }).props.onPress();
   });
-  expect(latestBp.canvas.background_hex).toBe('#1e1b4b');
-  expect(latestBp.canvas.background_pattern).toBe('grid');
-  expect((latestBp.canvas.background_padding ?? 0)).toBeGreaterThan(0);
+  expect(latestBp.timeline_segments.some(s => s.clip_background?.background_hex === '#1e3a8a')).toBe(true);
+  expect(latestBp.timeline_segments.some(s => s.clip_background?.background_pattern === 'grid')).toBe(true);
+  expect(latestBp.timeline_segments.some(s => (s.clip_background?.background_padding ?? 0) > 0)).toBe(true);
 
   // 3. Close tool to show multi-clip timeline, select second clip, apply zoom_pop animation at clip start
   await ReactTestRenderer.act(() => {

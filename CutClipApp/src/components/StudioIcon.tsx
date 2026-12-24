@@ -43,6 +43,7 @@ export type StudioIconName =
   | 'check'
   | 'doubleCheck'
   | 'close'
+  | 'mask'
   | 'rotateCw'
   | 'rotateCcw'
   | 'sparkles'
@@ -423,6 +424,12 @@ export function StudioIcon({ name, size = 18, color = '#f8fafc' }: Props): React
           <Path d="M5 10a7 7 0 0 0 14 0" {...strokeProps} />
           <Line x1="12" y1="17" x2="12" y2="22" {...strokeProps} />
           <Line x1="8" y1="22" x2="16" y2="22" {...strokeProps} />
+        </>
+      )}
+      {name === 'mask' && (
+        <>
+          <Rect x="3" y="3" width="18" height="18" rx="3" {...strokeProps} />
+          <Circle cx="12" cy="12" r="4.5" {...strokeProps} />
         </>
       )}
     </Svg>

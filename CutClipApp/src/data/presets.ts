@@ -655,6 +655,11 @@ export const CLIP_MASK_OPTIONS: Array<{ id: string; label: string; icon: string 
   { id: 'star', label: 'Star', icon: '★' },
   { id: 'split_lr', label: 'Split H', icon: '◧' },
   { id: 'split_tb', label: 'Split V', icon: '⬓' },
+  { id: 'hexagon', label: 'Hexagon', icon: '⬡' },
+  { id: 'triangle', label: 'Triangle', icon: '△' },
+  { id: 'pentagon', label: 'Pentagon', icon: '⬠' },
+  { id: 'cross', label: 'Cross', icon: '✚' },
+  { id: 'pill', label: 'Pill', icon: '▭' },
 ];
 
 export const NUMERIC_SPEED_CHIPS: number[] = [0.5, 1, 1.5, 2, 3, 5, 10, 20];
