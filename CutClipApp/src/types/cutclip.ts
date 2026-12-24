@@ -169,7 +169,12 @@ export interface PipOverlayItem {
   flip_h?: boolean;
   flip_v?: boolean;
   muted?: boolean;
+  volume?: number;
   shadow?: boolean;
+  speed?: number;
+  filter_id?: string;
+  crop_ratio?: string;
+  frozen?: boolean;
   start_sec: number;
   end_sec: number;
 }

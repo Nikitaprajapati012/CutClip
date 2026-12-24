@@ -675,6 +675,129 @@ export function ProjectStudioScreen({
     activeUploadPromiseRef.current = uploadPromise;
   }
 
+  function buildOfflineProjectSession(
+    clips: PickedClip[],
+    projectTitle: string,
+    projectCategory: ContentCategory,
+  ): {
+    offlineProject: CutClipProject;
+    offlineBlueprint: CompositionBlueprint;
+    localUriMap: Record<string, string>;
+  } {
+    const ordered = sortPickedClipsBySelectionOrder(clips);
+    const projectId = `local_${Date.now().toString(36)}`;
+    const nowIso = new Date().toISOString();
+    const localUriMap: Record<string, string> = {};
+    const rawClips = ordered.map((clip, idx) => {
+      const cid = `clip_${String(idx + 1).padStart(3, '0')}`;
+      const norm = normalizePickedClipForUpload(clip, idx);
+      localUriMap[cid] = norm.uri;
+      const dur = Math.max(1, Number((clip.duration ?? 5).toFixed(2)));
+      return {
+        clip_id: cid,
+        filename: norm.name,
+        duration_sec: dur,
+        width: 1080,
+        height: 1920,
+        fps: 30,
+      };
+    });
+
+    let cursor = 0;
+    const timelineSegments = rawClips.map((rc, idx) => {
+      const start = Number(cursor.toFixed(3));
+      const end = Number((cursor + rc.duration_sec).toFixed(3));
+      cursor = end;
+      return {
+        segment_id: `seg_${String(idx + 1).padStart(3, '0')}`,
+        clip_id: rc.clip_id,
+        source_start_sec: 0,
+        source_end_sec: rc.duration_sec,
+        timeline_start_sec: start,
+        timeline_end_sec: end,
+        speed: 1,
+        is_hook: false,
+        crop_focal_point: { x: 0.5, y: 0.5 },
+        zoom_keyframes: [],
+        transition_in: 'cut',
+        transition_duration_sec: 0,
+        sfx_cue: null,
+        excluded_by_user: false,
+      };
+    });
+
+    const totalDur = Number(Math.max(1, cursor).toFixed(2));
+    const offlineProject: CutClipProject = {
+      project_id: projectId,
+      title: projectTitle || 'New CutFit Edit',
+      category: projectCategory,
+      status: 'local_offline',
+      quality_preset: deriveQualityPreset(),
+      target_platforms: selectedPlatforms,
+      raw_clips: rawClips,
+      total_duration_sec: totalDur,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+
+    const offlineBlueprint: CompositionBlueprint = {
+      blueprint_id: `bp_${projectId}`,
+      project_id: projectId,
+      version: 1,
+      analysis_metadata: {
+        source_duration_sec: totalDur,
+        edited_duration_sec: totalDur,
+      },
+      profile: {
+        category: projectCategory,
+        pacing_style: 'dynamic',
+        loop_enabled: false,
+        color_lut: 'cutclip_crystal_rec709.cube',
+        ai_sharpen: false,
+      },
+      canvas: {
+        aspect_ratio: '9:16',
+        width: 1080,
+        height: 1920,
+        fps: 30,
+        safe_zone: {
+          top_pct: 10,
+          bottom_pct: 20,
+          right_pct: 12,
+        },
+      },
+      timeline_segments: timelineSegments,
+      captions: {
+        enabled: autoCaptionsPref,
+        template_id: 'hormozi_pop',
+        font_family: 'Montserrat-ExtraBold',
+        position_y_pct: 72,
+        words: [],
+      },
+      audio_mix: {
+        vocal_chain: {
+          denoise_model: 'rnnoise',
+          eq_preset: 'voice_presence',
+          target_lufs: -14,
+          volume: 1,
+        },
+        bg_music: {
+          genre: 'none',
+          base_volume: 0.28,
+          ducked_volume: 0.1,
+          duck_enabled: true,
+        },
+      },
+      stickers: [],
+      overlays: [],
+      pip_overlays: [],
+      sfx_events: [],
+      platform_packages: {},
+    };
+
+    return { offlineProject, offlineBlueprint, localUriMap };
+  }
+
   async function handleUploadRawClips(clipsOverride?: PickedClip[]) {
     const targetClips = clipsOverride ?? pickedClips;
     if (targetClips.length === 0) return;
@@ -697,11 +820,29 @@ export function ProjectStudioScreen({
         projectCategory: category,
       });
     } catch (err) {
-      const tried = getCandidateApiBases(apiBase).slice(0, 2).join(', ');
       const detail = err instanceof Error ? err.message : 'network error';
-      setErrorMsg(
-        `Upload failed (${tried}). Check backend on port 8000 / adb reverse or Settings URL (${detail}).`,
-      );
+      const isOfflineBackendErr =
+        /ECONNREFUSED|API 50[234]|network|timed out|timeout|abort|fetch|reachable/i.test(detail);
+      if (isOfflineBackendErr) {
+        const { offlineProject, offlineBlueprint, localUriMap } = buildOfflineProjectSession(
+          targetClips,
+          autoTitle,
+          category,
+        );
+        setLocalClipUris(localUriMap);
+        setProject(offlineProject);
+        setBlueprint(offlineBlueprint);
+        setJobs([]);
+        setUploadedClipIds({});
+        setClipSyncState(null);
+        setStatusMsg('Opened in local studio (backend offline — start server on port 8000 to export).');
+        goToTab('editor');
+      } else {
+        const tried = getCandidateApiBases(apiBase).slice(0, 2).join(', ');
+        setErrorMsg(
+          `Upload failed (${tried}). Check backend on port 8000 / adb reverse or Settings URL (${detail}).`,
+        );
+      }
     } finally {
       setBusy(false);
       setCreationProgress(null);

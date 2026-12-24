@@ -816,6 +816,203 @@ function buildShapeSvgPath(
   return `M 0,0 H ${w} V ${h} H 0 Z`;
 }
 
+function ColorSpectrumBoard({
+  testID,
+  selectedHex,
+  borderColor,
+  huge = false,
+  onPickColor,
+  onClose,
+}: {
+  testID?: string;
+  selectedHex?: string;
+  borderColor: string;
+  huge?: boolean;
+  onPickColor: (hex: string) => void;
+  onClose?: () => void;
+}): React.JSX.Element {
+  const [cursor, setCursor] = useState<{ xPct: number; yPct: number }>({ xPct: 55, yPct: 45 });
+  const [boardSize, setBoardSize] = useState<{ w: number; h: number }>({ w: 280, h: huge ? 196 : 112 });
+  const [satLevel, setSatLevel] = useState<number>(92);
+
+  const hslToHex = (h: number, s: number, l: number): string => {
+    const sNorm = s / 100;
+    const lNorm = l / 100;
+    const a = sNorm * Math.min(lNorm, 1 - lNorm);
+    const f = (n: number) => {
+      const k = (n + h / 30) % 12;
+      const color = lNorm - a * Math.max(Math.min(k - 3, 9 - k, 1), -1);
+      return Math.round(255 * color).toString(16).padStart(2, '0');
+    };
+    return `#${f(0)}${f(8)}${f(4)}`;
+  };
+
+  const pickFromTouch = (locX: number, locY: number) => {
+    const bw = Math.max(120, boardSize.w);
+    const bh = Math.max(60, boardSize.h);
+    const xFrac = Math.max(0, Math.min(1, locX / bw));
+    const yFrac = Math.max(0, Math.min(1, locY / bh));
+    const hue = Math.round(xFrac * 360);
+    const light = huge ? Math.round(94 - yFrac * 80) : Math.round(90 - yFrac * 74);
+    const pickedHex = hslToHex(hue, satLevel, light);
+    setCursor({ xPct: xFrac * 100, yPct: yFrac * 100 });
+    onPickColor(pickedHex);
+  };
+
+  const colCount = huge ? 32 : 24;
+  const hueCols = Array.from({ length: colCount }, (_, i) => Math.round((i / (colCount - 1)) * 348));
+  const lightRows = huge
+    ? [94, 86, 78, 70, 62, 54, 46, 38, 30, 22, 14]
+    : [88, 76, 64, 52, 40, 28, 18];
+  const neutralSwatches = [
+    '#ffffff', '#e2e8f0', '#cbd5e1', '#94a3b8', '#64748b',
+    '#475569', '#334155', '#1e293b', '#0f172a', '#000000',
+  ];
+  const displayHex = (selectedHex && selectedHex !== 'transparent' ? selectedHex : '#38bdf8').toUpperCase();
+
+  return (
+    <View style={{ gap: huge ? 8 : 0 }}>
+      {huge && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View
+              style={{
+                width: 22,
+                height: 22,
+                borderRadius: 11,
+                backgroundColor: displayHex,
+                borderWidth: 1.5,
+                borderColor: '#ffffff',
+              }}
+            />
+            <Text style={{ color: '#e2e8f0', fontSize: 11, fontWeight: '800', letterSpacing: 0.4 }}>
+              {displayHex}
+            </Text>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            {(
+              [
+                { label: 'Vivid', sat: 94 },
+                { label: 'Soft', sat: 64 },
+                { label: 'Muted', sat: 34 },
+              ] as const
+            ).map(opt => {
+              const activeSat = satLevel === opt.sat;
+              return (
+                <Pressable
+                  key={opt.label}
+                  testID={testID ? `${testID}-sat-${opt.label.toLowerCase()}` : undefined}
+                  onPress={() => setSatLevel(opt.sat)}
+                  style={{
+                    paddingHorizontal: 8,
+                    paddingVertical: 3,
+                    borderRadius: 999,
+                    backgroundColor: activeSat ? '#0891b2' : 'rgba(30,41,59,0.9)',
+                    borderWidth: 1,
+                    borderColor: activeSat ? '#22d3ee' : borderColor,
+                  }}
+                >
+                  <Text style={{ color: activeSat ? '#ffffff' : '#cbd5e1', fontSize: 10, fontWeight: '700' }}>
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+            {onClose && (
+              <Pressable
+                testID={testID ? `${testID}-close` : undefined}
+                onPress={onClose}
+                style={{
+                  paddingHorizontal: 8,
+                  paddingVertical: 3,
+                  borderRadius: 999,
+                  backgroundColor: 'rgba(51,65,85,0.8)',
+                  borderWidth: 1,
+                  borderColor,
+                }}
+              >
+                <Text style={{ color: '#f8fafc', fontSize: 10, fontWeight: '800' }}>Done</Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+      )}
+      <View
+        testID={testID}
+        onLayout={e => {
+          const { width, height } = e.nativeEvent.layout;
+          if (width > 40 && height > 30) {
+            setBoardSize({ w: width, h: height });
+          }
+        }}
+        onStartShouldSetResponder={() => true}
+        onMoveShouldSetResponder={() => true}
+        onResponderTerminationRequest={() => false}
+        onResponderGrant={e => pickFromTouch(e.nativeEvent.locationX, e.nativeEvent.locationY)}
+        onResponderMove={e => pickFromTouch(e.nativeEvent.locationX, e.nativeEvent.locationY)}
+        style={{
+          height: huge ? 196 : 112,
+          borderRadius: RADII.md,
+          overflow: 'hidden',
+          borderWidth: 1.5,
+          borderColor,
+        }}
+      >
+        <View pointerEvents="none" style={{ flex: 1, flexDirection: 'column' }}>
+          {lightRows.map(l => (
+            <View key={`mr_${l}`} style={{ flex: 1, flexDirection: 'row' }}>
+              {hueCols.map(h => (
+                <View
+                  key={`mc_${l}_${h}`}
+                  style={{ flex: 1, backgroundColor: hslToHex(h, satLevel, l) }}
+                />
+              ))}
+            </View>
+          ))}
+        </View>
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: `${cursor.xPct}%`,
+            top: `${cursor.yPct}%`,
+            width: 20,
+            height: 20,
+            marginLeft: -10,
+            marginTop: -10,
+            borderRadius: 10,
+            borderWidth: 2.5,
+            borderColor: '#ffffff',
+            backgroundColor: selectedHex && selectedHex !== 'transparent' ? selectedHex : '#38bdf8',
+          }}
+        />
+      </View>
+      {huge && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+          {neutralSwatches.map(hex => {
+            const active = selectedHex?.toLowerCase() === hex;
+            return (
+              <Pressable
+                key={`neutral_${hex}`}
+                testID={testID ? `${testID}-neutral-${hex.replace('#', '')}` : undefined}
+                onPress={() => onPickColor(hex)}
+                style={{
+                  flex: 1,
+                  height: 22,
+                  borderRadius: 6,
+                  backgroundColor: hex,
+                  borderWidth: active ? 2 : 1,
+                  borderColor: active ? '#22d3ee' : borderColor,
+                }}
+              />
+            );
+          })}
+        </View>
+      )}
+    </View>
+  );
+}
+
 function StageMaskOverlay({
   shape,
   scale,
@@ -1169,23 +1366,21 @@ function DraggablePipOverlay({
       : pip.shape === 'pill'
         ? Math.round(boxW * 0.68)
         : Math.round(boxW * 1.25);
+  const maxLeft = Math.max(4, stageWidth - boxW - 4);
+  const maxTop = Math.max(4, stageHeight - boxH - 4);
   const leftPx =
     stageWidth > 0
-      ? Math.max(4, Math.min(stageWidth - boxW - 4, (stageWidth * pip.x_pct) / 100 - boxW / 2))
+      ? Math.max(4, Math.min(maxLeft, (stageWidth * pip.x_pct) / 100 - boxW / 2))
       : undefined;
   const topPx =
     stageHeight > 0
-      ? Math.max(4, Math.min(stageHeight - boxH - 4, (stageHeight * pip.y_pct) / 100 - boxH / 2))
+      ? Math.max(4, Math.min(maxTop, (stageHeight * pip.y_pct) / 100 - boxH / 2))
       : undefined;
   const pipOpacity = Math.max(0.2, Math.min(1, pip.opacity ?? 1));
   const borderColSetting = pip.border_color ?? '#ffffff';
   const rawBw = pip.border_width ?? 2;
-  const pipBorderColor = selected
-    ? primaryColor
-    : borderColSetting === 'transparent'
-      ? 'transparent'
-      : borderColSetting;
-  const pipBorderWidth = pipBorderColor === 'transparent' ? 0 : Math.max(0, Math.min(6, selected ? Math.max(2, rawBw) : rawBw));
+  const pipBorderColor = borderColSetting === 'transparent' ? 'transparent' : borderColSetting;
+  const pipBorderWidth = pipBorderColor === 'transparent' ? 0 : Math.max(0, Math.min(16, rawBw));
   const pipRotDeg = pip.rotation_deg ?? 0;
   const vectorCutoutPath = isVectorMaskShape ? buildShapeSvgPath(boxW, boxH, pip.shape, 0.96, 50, 50) : '';
 
@@ -1263,11 +1458,34 @@ function DraggablePipOverlay({
               <Path
                 d={vectorCutoutPath}
                 fill="none"
-                stroke={pipBorderColor === 'transparent' ? 'rgba(255,255,255,0.28)' : pipBorderColor}
-                strokeWidth={Math.max(1.5, pipBorderWidth || 2)}
+                stroke={pipBorderColor === 'transparent' || pipBorderWidth === 0 ? 'none' : pipBorderColor}
+                strokeWidth={pipBorderColor === 'transparent' ? 0 : pipBorderWidth}
               />
             </Svg>
           </View>
+        )}
+        {selected && (
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              borderRadius:
+                isVectorMaskShape
+                  ? 4
+                  : pip.shape === 'circle' || pip.shape === 'pill'
+                    ? boxW / 2
+                    : pip.shape === 'rounded'
+                      ? 8
+                      : 2,
+              borderWidth: 1.5,
+              borderStyle: 'dashed',
+              borderColor: primaryColor,
+            }}
+          />
         )}
         {selected && (
           <View
@@ -2233,8 +2451,9 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   const [activeTool, setActiveTool] = useState<EditorTool | null>(null);
   const [bgCategory, setBgCategory] = useState<'blur' | 'gradient' | 'solid' | 'aesthetic' | 'pattern' | 'texture'>('blur');
   const [showMaskCustomColor, setShowMaskCustomColor] = useState(false);
-  const [maskColorCursor, setMaskColorCursor] = useState<{ xPct: number; yPct: number }>({ xPct: 55, yPct: 45 });
-  const [maskBoardSize, setMaskBoardSize] = useState<{ w: number; h: number }>({ w: 280, h: 110 });
+  const [pipSubTool, setPipSubTool] = useState<'edit' | 'duration' | 'filter' | 'volume' | 'animation' | 'crop' | 'mask' | 'speed'>('edit');
+  const [showPipCustomColor, setShowPipCustomColor] = useState(false);
+  const [pipColorPalette, setPipColorPalette] = useState<'all' | 'neon' | 'pastel' | 'warm' | 'cool' | 'mono'>('all');
   useEffect(() => {
     onTextScreenActiveChange?.(activeTool === 'text');
   }, [activeTool, onTextScreenActiveChange]);
@@ -2756,8 +2975,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       setVideoCollapsed(false);
       if (cur.activeTool !== null && cur.panelExpanded) {
         setPanelExpanded(false);
-      } else if (!cur.fullscreenPreview) {
-        setFullscreenPreview(true);
       }
       return;
     }
@@ -3910,6 +4127,46 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
     setSelectedPipId(dupId);
   }
 
+  function handleSplitPip(sourcePip: PipOverlayItem) {
+    const span = sourcePip.end_sec - sourcePip.start_sec;
+    if (span < 0.8) return;
+    const rawCut =
+      currentTime > sourcePip.start_sec + 0.35 && currentTime < sourcePip.end_sec - 0.35
+        ? currentTime
+        : sourcePip.start_sec + span * 0.5;
+    const cutSec = Number(rawCut.toFixed(2));
+    const splitId = `pip_${Date.now().toString().slice(-4)}`;
+    const leftHalf: PipOverlayItem = { ...sourcePip, end_sec: cutSec };
+    const rightHalf: PipOverlayItem = {
+      ...sourcePip,
+      pip_id: splitId,
+      label: `${sourcePip.label} 2`,
+      start_sec: cutSec,
+    };
+    commitBlueprint({
+      ...blueprint,
+      pip_overlays: pipOverlays.flatMap(p => (p.pip_id === sourcePip.pip_id ? [leftHalf, rightHalf] : [p])),
+    });
+    setSelectedPipId(splitId);
+  }
+
+  async function handleReplacePipMedia(pipId: string) {
+    try {
+      const res = await launchImageLibrary({
+        mediaType: 'mixed',
+        selectionLimit: 1,
+      });
+      const picked = res?.assets?.[0];
+      if (!picked?.uri) return;
+      handleUpdatePip(pipId, {
+        local_uri: picked.uri,
+        label: picked.fileName?.slice(0, 12) || 'PIP Clip',
+      });
+    } catch {
+      // Picker cancelled or unavailable
+    }
+  }
+
   function handleUpdatePipTiming(pipId: string, startSec: number, endSec: number) {
     const clampedStart = Number(Math.max(0, Math.min(computedTotalDuration - 0.4, startSec)).toFixed(2));
     const clampedEnd = Number(Math.max(clampedStart + 0.4, Math.min(computedTotalDuration, endSec)).toFixed(2));
@@ -4379,11 +4636,9 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
             }}
             style={[
               styles.videoFrame,
-              fullscreenPreview
-                ? styles.videoFrameAutoFill
-                : computedStageBox
-                  ? { width: computedStageBox.width, height: computedStageBox.height }
-                  : styles.videoFrameAutoFill,
+              computedStageBox
+                ? { width: computedStageBox.width, height: computedStageBox.height }
+                : styles.videoFrameAutoFill,
               !computedStageBox && { aspectRatio: stageAspect },
               { backgroundColor: canvasBgColor },
               !comparingOriginal && canvasFrameStyle === 'rounded' && styles.frameRounded,
@@ -8805,83 +9060,16 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   );
                 })}
               </ScrollView>
-              {showMaskCustomColor && (() => {
-                const hslToHex = (h: number, s: number, l: number): string => {
-                  const sNorm = s / 100;
-                  const lNorm = l / 100;
-                  const a = sNorm * Math.min(lNorm, 1 - lNorm);
-                  const f = (n: number) => {
-                    const k = (n + h / 30) % 12;
-                    const color = lNorm - a * Math.max(Math.min(k - 3, 9 - k, 1), -1);
-                    return Math.round(255 * color).toString(16).padStart(2, '0');
-                  };
-                  return `#${f(0)}${f(8)}${f(4)}`;
-                };
-                const pickFromTouch = (locX: number, locY: number) => {
-                  const bw = Math.max(120, maskBoardSize.w);
-                  const bh = Math.max(60, maskBoardSize.h);
-                  const xFrac = Math.max(0, Math.min(1, locX / bw));
-                  const yFrac = Math.max(0, Math.min(1, locY / bh));
-                  const hue = Math.round(xFrac * 360);
-                  const light = Math.round(90 - yFrac * 74);
-                  const pickedHex = hslToHex(hue, 92, light);
-                  setMaskColorCursor({ xPct: xFrac * 100, yPct: yFrac * 100 });
-                  updateScopedSegments(selectedSegment.segment_id, { mask_border_hex: pickedHex }, 'Mask Color');
-                };
-                const hueCols = Array.from({ length: 24 }, (_, i) => Math.round((i / 23) * 345));
-                const lightRows = [88, 76, 64, 52, 40, 28, 18];
-                return (
-                  <View
-                    testID="mask-shade-board"
-                    onLayout={e => {
-                      const { width, height } = e.nativeEvent.layout;
-                      if (width > 40 && height > 30) {
-                        setMaskBoardSize({ w: width, h: height });
-                      }
-                    }}
-                    onStartShouldSetResponder={() => true}
-                    onMoveShouldSetResponder={() => true}
-                    onResponderGrant={e => pickFromTouch(e.nativeEvent.locationX, e.nativeEvent.locationY)}
-                    onResponderMove={e => pickFromTouch(e.nativeEvent.locationX, e.nativeEvent.locationY)}
-                    style={{
-                      height: 112,
-                      borderRadius: RADII.md,
-                      overflow: 'hidden',
-                      borderWidth: 1.5,
-                      borderColor: theme.border,
-                    }}
-                  >
-                    <View pointerEvents="none" style={{ flex: 1, flexDirection: 'column' }}>
-                      {lightRows.map(l => (
-                        <View key={`mr_${l}`} style={{ flex: 1, flexDirection: 'row' }}>
-                          {hueCols.map(h => (
-                            <View
-                              key={`mc_${l}_${h}`}
-                              style={{ flex: 1, backgroundColor: hslToHex(h, 92, l) }}
-                            />
-                          ))}
-                        </View>
-                      ))}
-                    </View>
-                    <View
-                      pointerEvents="none"
-                      style={{
-                        position: 'absolute',
-                        left: `${maskColorCursor.xPct}%`,
-                        top: `${maskColorCursor.yPct}%`,
-                        width: 18,
-                        height: 18,
-                        marginLeft: -9,
-                        marginTop: -9,
-                        borderRadius: 9,
-                        borderWidth: 2.5,
-                        borderColor: '#ffffff',
-                        backgroundColor: selectedSegment.mask_border_hex || '#38bdf8',
-                      }}
-                    />
-                  </View>
-                );
-              })()}
+              {showMaskCustomColor && (
+                <ColorSpectrumBoard
+                  testID="mask-shade-board"
+                  selectedHex={selectedSegment.mask_border_hex}
+                  borderColor={theme.border}
+                  onPickColor={hex =>
+                    updateScopedSegments(selectedSegment.segment_id, { mask_border_hex: hex }, 'Mask Color')
+                  }
+                />
+              )}
               <StudioProgressSlider
                 sliderTestID="mask-scale-slider"
                 decTestID="mask-scale-dec"
@@ -8912,103 +9100,174 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
         </View>
       )}
 
-      {/* TOOL 5C: ENHANCED PICTURE-IN-PICTURE (PIP CUTOUT / REACTION CAM STUDIO) */}
+      {/* TOOL 5C: PICTURE-IN-PICTURE (INSHOT-STYLE, ZERO SCROLL) */}
       {activeTool === 'pip' && (
         <View style={styles.card}>
-          <View style={styles.rowBetween}>
-            <Text style={styles.cardTitle}>PIP ({pipOverlays.length})</Text>
-            <View style={styles.stageActions}>
+          {pipOverlays.length === 0 ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <Pressable testID="pip-import-media-btn" onPress={handleImportPipMedia} style={[styles.actionPill, styles.actionPillActive]}>
-                <Text style={styles.actionPillTextActive}>+ Media</Text>
+                <Text style={styles.actionPillTextActive}>+ Add PIP</Text>
               </Pressable>
               <Pressable testID="pip-add-btn" onPress={() => handleAddPipOverlay('rounded')} style={styles.actionPill}>
                 <Text style={styles.actionPillText}>+ PIP Cam</Text>
               </Pressable>
-              <Pressable testID="pip-add-pill-btn" onPress={() => handleAddPipOverlay('circle')} style={styles.actionPill}>
-                <Text style={styles.actionPillText}>+ Circle</Text>
-              </Pressable>
             </View>
-          </View>
-
-          {/* 1-Tap Layout Presets */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-            {[
-              { id: 'corner_cam', label: 'Corner Cam', shape: 'rounded' as const, x: 76, y: 18, scale: 1.0 },
-              { id: 'circle_host', label: 'Circle Reaction', shape: 'circle' as const, x: 76, y: 22, scale: 1.05 },
-              { id: 'split_top', label: 'Split Top/Bot', shape: 'rect' as const, x: 50, y: 24, scale: 1.65 },
-              { id: 'pill_badge', label: 'Pill Inset', shape: 'pill' as const, x: 28, y: 18, scale: 1.1 },
-              { id: 'diamond_cut', label: 'Diamond Cut', shape: 'diamond' as const, x: 74, y: 24, scale: 1.15 },
-              { id: 'heart_cut', label: 'Heart Frame', shape: 'heart' as const, x: 74, y: 24, scale: 1.15 },
-            ].map(preset => (
-              <Pressable
-                key={preset.id}
-                testID={`pip-preset-${preset.id}`}
-                onPress={() => {
-                  const target = pipOverlays.find(p => p.pip_id === selectedPipId) ?? pipOverlays[pipOverlays.length - 1];
-                  if (target) {
-                    handleUpdatePip(target.pip_id, {
-                      shape: preset.shape,
-                      x_pct: preset.x,
-                      y_pct: preset.y,
-                      scale: preset.scale,
-                    });
-                  } else {
-                    handleAddPipOverlay(preset.shape, {
-                      x_pct: preset.x,
-                      y_pct: preset.y,
-                      scale: preset.scale,
-                      label: preset.label.split(' ')[0],
-                    });
-                  }
-                }}
-                style={styles.miniPill}
-              >
-                <Text style={styles.miniPillText}>{preset.label}</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-
-          {pipOverlays.length === 0 ? null : (() => {
+          ) : (() => {
             const activePip = pipOverlays.find(p => p.pip_id === selectedPipId) ?? pipOverlays[pipOverlays.length - 1];
             if (!activePip) return null;
-            const uniqueClipSources = Array.from(new Set(activeVideoSegments.map(s => s.clip_id))).filter(Boolean);
             return (
               <>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-                  {pipOverlays.map(item => (
-                    <Pressable
-                      key={item.pip_id}
-                      onPress={() => setSelectedPipId(item.pip_id)}
-                      style={[styles.miniPill, item.pip_id === activePip.pip_id && styles.miniPillActive]}
-                    >
-                      <Text style={[styles.miniPillText, item.pip_id === activePip.pip_id && styles.miniPillTextActive]}>
-                        {item.label} ({item.start_sec.toFixed(1)}–{item.end_sec.toFixed(1)}s)
-                      </Text>
-                    </Pressable>
-                  ))}
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.iconActionStrip}>
+                  <Pressable
+                    testID="pip-action-add"
+                    onPress={handleImportPipMedia}
+                    style={styles.clipActionTile}
+                  >
+                    <StudioIcon name="plus" size={16} color={theme.primary} />
+                    <Text style={styles.clipActionLabel}>PIP</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="pip-action-edit"
+                    onPress={() => setPipSubTool('edit')}
+                    style={[styles.clipActionTile, pipSubTool === 'edit' && styles.iconActionBtnActive]}
+                  >
+                    <StudioIcon name="sliders" size={16} color={pipSubTool === 'edit' ? theme.onPrimary : theme.primary} />
+                    <Text style={[styles.clipActionLabel, pipSubTool === 'edit' && styles.clipActionLabelActive]}>Edit</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="pip-action-duration"
+                    onPress={() => setPipSubTool('duration')}
+                    style={[styles.clipActionTile, pipSubTool === 'duration' && styles.iconActionBtnActive]}
+                  >
+                    <StudioIcon name="clock" size={16} color={pipSubTool === 'duration' ? theme.onPrimary : theme.primary} />
+                    <Text style={[styles.clipActionLabel, pipSubTool === 'duration' && styles.clipActionLabelActive]}>Duration</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="pip-split-btn"
+                    onPress={() => handleSplitPip(activePip)}
+                    style={styles.clipActionTile}
+                  >
+                    <StudioIcon name="split" size={16} color={theme.primary} />
+                    <Text style={styles.clipActionLabel}>Split</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="pip-delete-btn"
+                    onPress={() => handleRemovePip(activePip.pip_id)}
+                    style={[styles.clipActionTile, styles.dangerPill]}
+                  >
+                    <StudioIcon name="trash" size={16} color={theme.dangerText} />
+                    <Text style={[styles.clipActionLabel, styles.clipActionLabelWarn]}>Delete</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="pip-action-filter"
+                    onPress={() => setPipSubTool('filter')}
+                    style={[styles.clipActionTile, pipSubTool === 'filter' && styles.iconActionBtnActive]}
+                  >
+                    <StudioIcon name="filter" size={16} color={pipSubTool === 'filter' ? theme.onPrimary : theme.primary} />
+                    <Text style={[styles.clipActionLabel, pipSubTool === 'filter' && styles.clipActionLabelActive]}>Filter</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="pip-action-volume"
+                    onPress={() => setPipSubTool('volume')}
+                    style={[styles.clipActionTile, pipSubTool === 'volume' && styles.iconActionBtnActive]}
+                  >
+                    <StudioIcon name="sound" size={16} color={pipSubTool === 'volume' ? theme.onPrimary : theme.primary} />
+                    <Text style={[styles.clipActionLabel, pipSubTool === 'volume' && styles.clipActionLabelActive]}>Volume</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="pip-action-animation"
+                    onPress={() => setPipSubTool('animation')}
+                    style={[styles.clipActionTile, pipSubTool === 'animation' && styles.iconActionBtnActive]}
+                  >
+                    <StudioIcon name="animate" size={16} color={pipSubTool === 'animation' ? theme.onPrimary : theme.primary} />
+                    <Text style={[styles.clipActionLabel, pipSubTool === 'animation' && styles.clipActionLabelActive]}>Animation</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="pip-action-crop"
+                    onPress={() => setPipSubTool('crop')}
+                    style={[styles.clipActionTile, pipSubTool === 'crop' && styles.iconActionBtnActive]}
+                  >
+                    <StudioIcon name="crop" size={16} color={pipSubTool === 'crop' ? theme.onPrimary : theme.primary} />
+                    <Text style={[styles.clipActionLabel, pipSubTool === 'crop' && styles.clipActionLabelActive]}>Crop</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="pip-action-mask"
+                    onPress={() => setPipSubTool('mask')}
+                    style={[styles.clipActionTile, pipSubTool === 'mask' && styles.iconActionBtnActive]}
+                  >
+                    <StudioIcon name="mask" size={16} color={pipSubTool === 'mask' ? theme.onPrimary : theme.primary} />
+                    <Text style={[styles.clipActionLabel, pipSubTool === 'mask' && styles.clipActionLabelActive]}>Mask</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="pip-action-speed"
+                    onPress={() => setPipSubTool('speed')}
+                    style={[styles.clipActionTile, pipSubTool === 'speed' && styles.iconActionBtnActive]}
+                  >
+                    <StudioIcon name="speed" size={16} color={pipSubTool === 'speed' ? theme.onPrimary : theme.primary} />
+                    <Text style={[styles.clipActionLabel, pipSubTool === 'speed' && styles.clipActionLabelActive]}>Speed</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="pip-replace-btn"
+                    onPress={() => handleReplacePipMedia(activePip.pip_id)}
+                    style={styles.clipActionTile}
+                  >
+                    <StudioIcon name="refresh" size={16} color={theme.primary} />
+                    <Text style={styles.clipActionLabel}>Replace</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="pip-duplicate-btn"
+                    onPress={() => handleDuplicatePip(activePip)}
+                    style={styles.clipActionTile}
+                  >
+                    <StudioIcon name="duplicate" size={16} color={theme.primary} />
+                    <Text style={styles.clipActionLabel}>Duplicate</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="pip-freeze-btn"
+                    onPress={() => handleUpdatePip(activePip.pip_id, { frozen: !activePip.frozen })}
+                    style={[styles.clipActionTile, activePip.frozen && styles.iconActionBtnActive]}
+                  >
+                    <StudioIcon name="freeze" size={16} color={activePip.frozen ? theme.onPrimary : theme.primary} />
+                    <Text style={[styles.clipActionLabel, activePip.frozen && styles.clipActionLabelActive]}>Freeze</Text>
+                  </Pressable>
                 </ScrollView>
 
-                {uniqueClipSources.length > 1 && (
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-                    <Pressable
-                      onPress={() => handleUpdatePip(activePip.pip_id, { source_clip_id: undefined })}
-                      style={[styles.miniPill, !activePip.source_clip_id && styles.miniPillActive]}
-                    >
-                      <Text style={[styles.miniPillText, !activePip.source_clip_id && styles.miniPillTextActive]}>
-                        Sync Main
-                      </Text>
-                    </Pressable>
-                    {uniqueClipSources.map((cid, idx) => {
-                      const active = activePip.source_clip_id === cid;
+                {pipSubTool === 'duration' && (
+                  <View style={{ gap: 6 }}>
+                    <StudioProgressSlider
+                      sliderTestID="pip-dur-slider"
+                      label="Duration"
+                      valueText={`${(activePip.end_sec - activePip.start_sec).toFixed(1)}s`}
+                      fraction={Math.max(0.05, Math.min(1, (activePip.end_sec - activePip.start_sec) / Math.max(1, computedTotalDuration)))}
+                      defaultFraction={0.5}
+                      styles={styles}
+                      onChangeFraction={f => {
+                        const dur = Math.max(0.5, f * Math.max(1, computedTotalDuration));
+                        handleUpdatePipTiming(activePip.pip_id, activePip.start_sec, activePip.start_sec + dur);
+                      }}
+                    />
+                  </View>
+                )}
+
+                {pipSubTool === 'filter' && (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
+                    {COLOR_FILTERS.slice(0, 18).map(flt => {
+                      const activeF = (activePip.filter_id ?? 'cutclip_crystal_rec709.cube') === flt.id;
                       return (
                         <Pressable
-                          key={cid}
-                          testID={`pip-source-${idx + 1}`}
-                          onPress={() => handleUpdatePip(activePip.pip_id, { source_clip_id: cid })}
-                          style={[styles.miniPill, active && styles.miniPillActive]}
+                          key={`pf_${flt.id}`}
+                          testID={`pip-filter-${flt.id}`}
+                          onPress={() => handleUpdatePip(activePip.pip_id, { filter_id: flt.id })}
+                          style={[styles.visualThumbCard, activeF && styles.visualThumbCardActive]}
                         >
-                          <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
-                            Clip {idx + 1} Source
+                          <View style={styles.visualThumbBox}>
+                            {sampleThumbUrl ? (
+                              <Image fadeDuration={0} source={{ uri: sampleThumbUrl }} style={styles.visualThumbImg} />
+                            ) : null}
+                            <View style={[StyleSheet.absoluteFill, { backgroundColor: flt.tint || 'transparent' }]} />
+                          </View>
+                          <Text numberOfLines={1} style={[styles.thumbCardLabel, activeF && styles.thumbCardLabelActive]}>
+                            {flt.label}
                           </Text>
                         </Pressable>
                       );
@@ -9016,260 +9275,300 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   </ScrollView>
                 )}
 
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-                  {PIP_SHAPES.map(sh => {
-                    const active = activePip.shape === sh.id;
-                    return (
-                      <Pressable
-                        key={sh.id}
-                        testID={`pip-shape-${sh.id}`}
-                        onPress={() => handleUpdatePip(activePip.pip_id, { shape: sh.id })}
-                        style={[styles.miniPill, active && styles.miniPillActive]}
-                      >
-                        <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>{sh.label}</Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
+                {pipSubTool === 'volume' && (
+                  <View style={{ gap: 6 }}>
+                    <StudioProgressSlider
+                      sliderTestID="pip-volume-slider"
+                      decTestID="pip-volume-dec"
+                      incTestID="pip-volume-inc"
+                      label="Volume"
+                      valueText={`${Math.round((activePip.volume ?? 1.0) * 100)}%`}
+                      fraction={(activePip.volume ?? 1.0) / 2.0}
+                      defaultFraction={0.5}
+                      styles={styles}
+                      onChangeFraction={f =>
+                        handleUpdatePip(activePip.pip_id, {
+                          volume: Number((f * 2.0).toFixed(2)),
+                          muted: f <= 0.02,
+                        })
+                      }
+                      onDec={() =>
+                        handleUpdatePip(activePip.pip_id, {
+                          volume: Number(Math.max(0, (activePip.volume ?? 1.0) - 0.15).toFixed(2)),
+                        })
+                      }
+                      onInc={() =>
+                        handleUpdatePip(activePip.pip_id, {
+                          volume: Number(Math.min(2.0, (activePip.volume ?? 1.0) + 0.15).toFixed(2)),
+                          muted: false,
+                        })
+                      }
+                    />
+                  </View>
+                )}
 
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-                  <Pressable
-                    testID="pip-flip-h-btn"
-                    onPress={() => handleUpdatePip(activePip.pip_id, { flip_h: !activePip.flip_h })}
-                    style={[styles.miniPill, activePip.flip_h && styles.miniPillActive]}
-                  >
-                    <Text style={[styles.miniPillText, activePip.flip_h && styles.miniPillTextActive]}>Flip H</Text>
-                  </Pressable>
-                  <Pressable
-                    testID="pip-flip-v-btn"
-                    onPress={() => handleUpdatePip(activePip.pip_id, { flip_v: !activePip.flip_v })}
-                    style={[styles.miniPill, activePip.flip_v && styles.miniPillActive]}
-                  >
-                    <Text style={[styles.miniPillText, activePip.flip_v && styles.miniPillTextActive]}>Flip V</Text>
-                  </Pressable>
-                  <Pressable
-                    testID="pip-rotate-btn"
-                    onPress={() =>
-                      handleUpdatePip(activePip.pip_id, {
-                        rotation_deg: ((activePip.rotation_deg ?? 0) + 90) % 360,
-                      })
-                    }
-                    style={styles.miniPill}
-                  >
-                    <Text style={styles.miniPillText}>+90°</Text>
-                  </Pressable>
-                  <Pressable
-                    testID="pip-mute-btn"
-                    onPress={() => handleUpdatePip(activePip.pip_id, { muted: !(activePip.muted ?? true) })}
-                    style={[styles.miniPill, !(activePip.muted ?? true) && styles.miniPillActive]}
-                  >
-                    <Text style={[styles.miniPillText, !(activePip.muted ?? true) && styles.miniPillTextActive]}>
-                      {(activePip.muted ?? true) ? 'Muted' : 'Audio ON'}
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    testID="pip-shadow-btn"
-                    onPress={() => handleUpdatePip(activePip.pip_id, { shadow: !(activePip.shadow ?? true) })}
-                    style={[styles.miniPill, (activePip.shadow ?? true) && styles.miniPillActive]}
-                  >
-                    <Text style={[styles.miniPillText, (activePip.shadow ?? true) && styles.miniPillTextActive]}>
-                      {(activePip.shadow ?? true) ? 'Shadow ON' : 'Shadow OFF'}
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    testID="pip-full-dur-btn"
-                    onPress={() =>
-                      handleUpdatePip(activePip.pip_id, {
-                        start_sec: 0,
-                        end_sec: Number(computedTotalDuration.toFixed(2)),
-                      })
-                    }
-                    style={styles.miniPill}
-                  >
-                    <Text style={styles.miniPillText}>Full Clip</Text>
-                  </Pressable>
-                  <Pressable
-                    testID="pip-chroma-btn"
-                    onPress={() =>
-                      handleUpdatePip(activePip.pip_id, {
-                        chroma_key_hex: activePip.chroma_key_hex ? null : '#22c55e',
-                      })
-                    }
-                    style={[styles.miniPill, Boolean(activePip.chroma_key_hex) && styles.miniPillActive]}
-                  >
-                    <Text style={[styles.miniPillText, Boolean(activePip.chroma_key_hex) && styles.miniPillTextActive]}>
-                      {activePip.chroma_key_hex ? 'Green Key ON' : 'Green Key'}
-                    </Text>
-                  </Pressable>
-                  {(['normal', 'screen', 'overlay', 'darken'] as const).map(bm => {
-                    const activeBm = (activePip.blend_mode ?? 'normal') === bm;
-                    return (
-                      <Pressable
-                        key={bm}
-                        testID={`pip-blend-${bm}`}
-                        onPress={() => handleUpdatePip(activePip.pip_id, { blend_mode: bm })}
-                        style={[styles.miniPill, activeBm && styles.miniPillActive]}
-                      >
-                        <Text style={[styles.miniPillText, activeBm && styles.miniPillTextActive]}>
-                          {bm.charAt(0).toUpperCase() + bm.slice(1)}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                  <Pressable
-                    testID="pip-duplicate-btn"
-                    onPress={() => handleDuplicatePip(activePip)}
-                    style={styles.miniPill}
-                  >
-                    <Text style={styles.miniPillText}>Duplicate</Text>
-                  </Pressable>
-                  <Pressable
-                    testID="pip-delete-btn"
-                    onPress={() => handleRemovePip(activePip.pip_id)}
-                    style={[styles.miniPill, styles.dangerPill]}
-                  >
-                    <Text style={styles.removeChipText}>Remove</Text>
-                  </Pressable>
-                </ScrollView>
+                {pipSubTool === 'animation' && (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
+                    {ANIMATION_PRESETS.slice(0, 20).map(an => {
+                      const activeA = (activePip.animation ?? 'none') === an.id;
+                      return (
+                        <Pressable
+                          key={`pan_${an.id}`}
+                          testID={`pip-subanim-${an.id}`}
+                          onPress={() => handleUpdatePip(activePip.pip_id, { animation: an.id })}
+                          style={[styles.visualThumbCard, activeA && styles.visualThumbCardActive]}
+                        >
+                          <View style={styles.visualThumbBox}>
+                            {sampleThumbUrl ? (
+                              <Image fadeDuration={0} source={{ uri: sampleThumbUrl }} style={[styles.visualThumbImg, { opacity: 0.52 }]} />
+                            ) : null}
+                            <View style={styles.thumbOverlayBadge}>
+                              <ClipAnimationGraphic animId={an.id} accent={activeA ? theme.primary : '#f8fafc'} size={22} />
+                            </View>
+                          </View>
+                          <Text numberOfLines={1} style={[styles.thumbCardLabel, activeA && styles.thumbCardLabelActive]}>
+                            {an.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                )}
 
-                {/* Quick Snap Align & Entrance Motion */}
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-                  {[
-                    { id: 'tl', label: 'Top L', x: 24, y: 18 },
-                    { id: 'tr', label: 'Top R', x: 76, y: 18 },
-                    { id: 'c', label: 'Center', x: 50, y: 46 },
-                    { id: 'bl', label: 'Bot L', x: 24, y: 74 },
-                    { id: 'br', label: 'Bot R', x: 76, y: 74 },
-                  ].map(pos => {
-                    const activePos = Math.abs(activePip.x_pct - pos.x) <= 6 && Math.abs(activePip.y_pct - pos.y) <= 6;
-                    return (
-                      <Pressable
-                        key={pos.id}
-                        testID={`pip-snap-${pos.id}`}
-                        onPress={() => handleUpdatePip(activePip.pip_id, { x_pct: pos.x, y_pct: pos.y })}
-                        style={[styles.miniPill, activePos && styles.miniPillActive]}
-                      >
-                        <Text style={[styles.miniPillText, activePos && styles.miniPillTextActive]}>
-                          {pos.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                  {(['none', 'pop', 'slide_left', 'slide_up', 'fade'] as const).map(animId => {
-                    const activeA = (activePip.animation ?? 'none') === animId;
-                    return (
-                      <Pressable
-                        key={animId}
-                        testID={`pip-anim-${animId}`}
-                        onPress={() => handleUpdatePip(activePip.pip_id, { animation: animId })}
-                        style={[styles.miniPill, activeA && styles.miniPillActive]}
-                      >
-                        <Text style={[styles.miniPillText, activeA && styles.miniPillTextActive]}>
-                          FX: {animId.replace('_', ' ')}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
+                {pipSubTool === 'crop' && (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
+                    {[
+                      { id: 'original', label: 'Original', w: 18, h: 22 },
+                      { id: 'free', label: 'Free', w: 20, h: 16 },
+                      { id: '1:1', label: '1:1', w: 18, h: 18 },
+                      { id: '4:5', label: '4:5', w: 16, h: 20 },
+                      { id: '9:16', label: '9:16', w: 13, h: 22 },
+                      { id: '16:9', label: '16:9', w: 24, h: 14 },
+                      { id: '3:4', label: '3:4', w: 15, h: 20 },
+                      { id: '4:3', label: '4:3', w: 20, h: 15 },
+                      { id: '21:9', label: '21:9', w: 26, h: 11 },
+                    ].map(cr => {
+                      const activeC = (activePip.crop_ratio ?? 'original') === cr.id;
+                      return (
+                        <Pressable
+                          key={`pcr_${cr.id}`}
+                          testID={`pip-crop-${cr.id}`}
+                          onPress={() => handleUpdatePip(activePip.pip_id, { crop_ratio: cr.id })}
+                          style={[styles.canvasVisualTile, activeC && styles.canvasVisualTileActive]}
+                        >
+                          <View
+                            style={[
+                              styles.canvasRatioWireframe,
+                              { width: cr.w, height: cr.h, borderColor: activeC ? theme.primary : theme.textMuted },
+                            ]}
+                          />
+                          <Text style={[styles.canvasRatioText, activeC && styles.miniPillTextActive]}>{cr.label}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                )}
 
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-                  {PIP_BORDER_SWATCHES.map(hex => {
-                    const active = (activePip.border_color ?? '#ffffff') === hex;
-                    return (
-                      <Pressable
-                        key={hex}
-                        testID={`pip-border-${hex === 'transparent' ? 'none' : hex}`}
-                        onPress={() => handleUpdatePip(activePip.pip_id, { border_color: hex })}
-                        style={[
-                          styles.swatchChip,
-                          active && styles.swatchChipActive,
-                          {
-                            backgroundColor: hex === 'transparent' ? theme.surfaceSubtle : hex,
-                            borderColor: hex === 'transparent' ? theme.border : hex,
-                          },
-                        ]}
-                      >
-                        {hex === 'transparent' ? <Text style={styles.miniPillText}>No Border</Text> : null}
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
+                {pipSubTool === 'speed' && (
+                  <StudioProgressSlider
+                    sliderTestID="pip-speed-slider"
+                    decTestID="pip-speed-dec"
+                    incTestID="pip-speed-inc"
+                    label="Speed"
+                    valueText={formatSpeedLabel(activePip.speed ?? 1)}
+                    fraction={speedToFraction(activePip.speed ?? 1)}
+                    defaultFraction={0.25}
+                    styles={styles}
+                    onChangeFraction={f => handleUpdatePip(activePip.pip_id, { speed: fractionToSpeed(f) })}
+                    onDec={() => {
+                      const cur = activePip.speed ?? 1;
+                      const step = cur > 5 ? 1.0 : cur > 2 ? 0.5 : 0.25;
+                      handleUpdatePip(activePip.pip_id, { speed: Number(Math.max(0.25, cur - step).toFixed(2)) });
+                    }}
+                    onInc={() => {
+                      const cur = activePip.speed ?? 1;
+                      const step = cur >= 5 ? 1.0 : cur >= 2 ? 0.5 : 0.25;
+                      handleUpdatePip(activePip.pip_id, { speed: Number(Math.min(20.0, cur + step).toFixed(2)) });
+                    }}
+                  />
+                )}
 
-                <StudioProgressSlider
-                  sliderTestID="pip-scale-slider"
-                  decTestID="pip-scale-dec"
-                  incTestID="pip-scale-inc"
-                  label="PIP Size"
-                  valueText={`${Math.round((activePip.scale || 1.0) * 100)}%`}
-                  fraction={((activePip.scale || 1.0) - 0.5) / 1.9}
-                  defaultFraction={(1.0 - 0.5) / 1.9}
-                  styles={styles}
-                  onChangeFraction={f =>
-                    handleUpdatePip(activePip.pip_id, {
-                      scale: Number(Math.max(0.5, Math.min(2.4, 0.5 + f * 1.9)).toFixed(2)),
-                    })
-                  }
-                  onDec={() =>
-                    handleUpdatePip(activePip.pip_id, {
-                      scale: Number(Math.max(0.5, (activePip.scale || 1) - 0.15).toFixed(2)),
-                    })
-                  }
-                  onInc={() =>
-                    handleUpdatePip(activePip.pip_id, {
-                      scale: Number(Math.min(2.4, (activePip.scale || 1) + 0.15).toFixed(2)),
-                    })
-                  }
-                />
-                <StudioProgressSlider
-                  sliderTestID="pip-opacity-slider"
-                  decTestID="pip-opacity-dec"
-                  incTestID="pip-opacity-inc"
-                  label="PIP Alpha"
-                  valueText={`${Math.round((activePip.opacity ?? 1.0) * 100)}%`}
-                  fraction={((activePip.opacity ?? 1.0) - 0.2) / 0.8}
-                  defaultFraction={1.0}
-                  styles={styles}
-                  onChangeFraction={f =>
-                    handleUpdatePip(activePip.pip_id, {
-                      opacity: Number(Math.max(0.2, Math.min(1.0, 0.2 + f * 0.8)).toFixed(2)),
-                    })
-                  }
-                  onDec={() =>
-                    handleUpdatePip(activePip.pip_id, {
-                      opacity: Number(Math.max(0.2, (activePip.opacity ?? 1.0) - 0.15).toFixed(2)),
-                    })
-                  }
-                  onInc={() =>
-                    handleUpdatePip(activePip.pip_id, {
-                      opacity: Number(Math.min(1.0, (activePip.opacity ?? 1.0) + 0.15).toFixed(2)),
-                    })
-                  }
-                />
-                <StudioProgressSlider
-                  sliderTestID="pip-border-width-slider"
-                  decTestID="pip-border-dec"
-                  incTestID="pip-border-inc"
-                  label="Border"
-                  valueText={`${Math.round(activePip.border_width ?? 2)}px`}
-                  fraction={(activePip.border_width ?? 2) / 6}
-                  defaultFraction={2 / 6}
-                  styles={styles}
-                  onChangeFraction={f =>
-                    handleUpdatePip(activePip.pip_id, {
-                      border_width: Number(Math.max(0, Math.min(6, Math.round(f * 6))).toFixed(0)),
-                    })
-                  }
-                  onDec={() =>
-                    handleUpdatePip(activePip.pip_id, {
-                      border_width: Math.max(0, (activePip.border_width ?? 2) - 1),
-                    })
-                  }
-                  onInc={() =>
-                    handleUpdatePip(activePip.pip_id, {
-                      border_width: Math.min(6, (activePip.border_width ?? 2) + 1),
-                    })
-                  }
-                />
+                {pipSubTool === 'mask' && (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
+                    {CLIP_MASK_OPTIONS.map(mk => {
+                      const mappedShape =
+                        mk.id === 'circle' || mk.id === 'heart' || mk.id === 'diamond' || mk.id === 'pill'
+                          ? mk.id
+                          : mk.id === 'rounded_box'
+                            ? 'rounded'
+                            : 'rect';
+                      const active = activePip.shape === mappedShape && mk.id !== 'none';
+                      return (
+                        <Pressable
+                          key={`pmk_${mk.id}`}
+                          onPress={() => handleUpdatePip(activePip.pip_id, { shape: mappedShape })}
+                          style={[styles.maskTile, active && styles.maskTileActive]}
+                        >
+                          <View style={styles.maskTileBox}>
+                            <MaskShapeThumb shape={mk.id} color={active ? theme.primary : theme.textSecondary} />
+                          </View>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                )}
+
+                {pipSubTool === 'edit' && (() => {
+                  const paletteMap: Record<'all' | 'neon' | 'pastel' | 'warm' | 'cool' | 'mono', string[]> = {
+                    all: [
+                      ...PIP_BORDER_SWATCHES,
+                      '#f43f5e', '#ec4899', '#a855f7', '#6366f1', '#0ea5e9',
+                      '#14b8a6', '#22c55e', '#eab308', '#f97316', '#94a3b8', '#000000',
+                    ],
+                    neon: ['#22d3ee', '#00f5d4', '#39ff14', '#facc15', '#ff007f', '#c026d3', '#7c3aed', '#3b82f6'],
+                    pastel: ['#bae6fd', '#a7f3d0', '#fef08a', '#fbcfe8', '#ddd6fe', '#fed7aa', '#fecdd3', '#e2e8f0'],
+                    warm: ['#ef4444', '#f43f5e', '#f97316', '#f59e0b', '#eab308', '#fbbf24', '#be123c', '#9a3412'],
+                    cool: ['#06b6d4', '#0ea5e9', '#3b82f6', '#6366f1', '#8b5cf6', '#14b8a6', '#10b981', '#1d4ed8'],
+                    mono: ['#ffffff', '#f1f5f9', '#cbd5e1', '#94a3b8', '#64748b', '#334155', '#18181b', '#000000', 'transparent'],
+                  };
+                  const activeSwatches = paletteMap[pipColorPalette].filter((v, idx, arr) => arr.indexOf(v) === idx);
+                  return (
+                    <View style={{ gap: 8 }}>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
+                        {(
+                          [
+                            { id: 'all', label: 'All' },
+                            { id: 'neon', label: 'Neon' },
+                            { id: 'pastel', label: 'Pastel' },
+                            { id: 'warm', label: 'Warm' },
+                            { id: 'cool', label: 'Cool' },
+                            { id: 'mono', label: 'Mono' },
+                          ] as const
+                        ).map(pal => {
+                          const activePal = pipColorPalette === pal.id;
+                          return (
+                            <Pressable
+                              key={`pip_pal_${pal.id}`}
+                              testID={`pip-palette-${pal.id}`}
+                              onPress={() => setPipColorPalette(pal.id)}
+                              style={[styles.miniPill, activePal && styles.miniPillActive]}
+                            >
+                              <Text style={[styles.miniPillText, activePal && styles.miniPillTextActive]}>
+                                {pal.label}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </ScrollView>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
+                        <Pressable
+                          key="pip_border_custom"
+                          testID="pip-custom-color-btn"
+                          accessibilityRole="button"
+                          accessibilityLabel="Custom PIP border color"
+                          onPress={() => setShowPipCustomColor(v => !v)}
+                          style={[styles.canvasCircleWrap, showPipCustomColor && styles.canvasCircleWrapActive]}
+                        >
+                          <View
+                            style={[
+                              styles.canvasCircleSwatch,
+                              {
+                                backgroundColor:
+                                  activePip.border_color && activePip.border_color !== 'transparent'
+                                    ? activePip.border_color
+                                    : '#1e293b',
+                                borderStyle: 'dashed',
+                                borderColor: theme.primary,
+                              },
+                            ]}
+                          >
+                            <Text style={{ color: '#ffffff', fontSize: 13, fontWeight: '900' }}>+</Text>
+                          </View>
+                        </Pressable>
+                        {activeSwatches.map(hex => {
+                          const active = (activePip.border_color ?? '#ffffff') === hex;
+                          return (
+                            <Pressable
+                              key={hex}
+                              testID={`pip-border-${hex === 'transparent' ? 'none' : hex}`}
+                              onPress={() => handleUpdatePip(activePip.pip_id, { border_color: hex })}
+                              style={[
+                                styles.swatchChip,
+                                active && styles.swatchChipActive,
+                                {
+                                  backgroundColor: hex === 'transparent' ? theme.surfaceSubtle : hex,
+                                  borderColor: hex === 'transparent' ? theme.border : hex,
+                                },
+                              ]}
+                            >
+                              {hex === 'transparent' ? <Text style={styles.miniPillText}>No Border</Text> : null}
+                            </Pressable>
+                          );
+                        })}
+                      </ScrollView>
+                      {showPipCustomColor && (
+                        <ColorSpectrumBoard
+                          testID="pip-shade-board"
+                          huge
+                          selectedHex={activePip.border_color === 'transparent' ? undefined : activePip.border_color}
+                          borderColor={theme.border}
+                          onPickColor={hex => handleUpdatePip(activePip.pip_id, { border_color: hex })}
+                          onClose={() => setShowPipCustomColor(false)}
+                        />
+                      )}
+                      <StudioProgressSlider
+                        sliderTestID="pip-frame-size-slider"
+                        decTestID="pip-frame-size-dec"
+                        incTestID="pip-frame-size-inc"
+                        label="Frame Size"
+                        valueText={`${Math.round((activePip.scale ?? 1.0) * 100)}%`}
+                        fraction={Math.max(0, Math.min(1, ((activePip.scale ?? 1.0) - 0.5) / 1.9))}
+                        defaultFraction={(1.0 - 0.5) / 1.9}
+                        styles={styles}
+                        onChangeFraction={f =>
+                          handleUpdatePip(activePip.pip_id, {
+                            scale: Number(Math.max(0.5, Math.min(2.4, 0.5 + f * 1.9)).toFixed(2)),
+                          })
+                        }
+                        onDec={() =>
+                          handleUpdatePip(activePip.pip_id, {
+                            scale: Number(Math.max(0.5, (activePip.scale ?? 1.0) - 0.15).toFixed(2)),
+                          })
+                        }
+                        onInc={() =>
+                          handleUpdatePip(activePip.pip_id, {
+                            scale: Number(Math.min(2.4, (activePip.scale ?? 1.0) + 0.15).toFixed(2)),
+                          })
+                        }
+                      />
+                      <StudioProgressSlider
+                        sliderTestID="pip-border-width-slider"
+                        decTestID="pip-border-dec"
+                        incTestID="pip-border-inc"
+                        label="Border"
+                        valueText={`${Math.round(activePip.border_width ?? 2)}px`}
+                        fraction={(activePip.border_width ?? 2) / 16}
+                        defaultFraction={2 / 16}
+                        styles={styles}
+                        onChangeFraction={f =>
+                          handleUpdatePip(activePip.pip_id, {
+                            border_width: Number(Math.max(0, Math.min(16, Math.round(f * 16))).toFixed(0)),
+                          })
+                        }
+                        onDec={() =>
+                          handleUpdatePip(activePip.pip_id, {
+                            border_width: Math.max(0, (activePip.border_width ?? 2) - 2),
+                          })
+                        }
+                        onInc={() =>
+                          handleUpdatePip(activePip.pip_id, {
+                            border_width: Math.min(16, (activePip.border_width ?? 2) + 2),
+                          })
+                        }
+                      />
+                    </View>
+                  );
+                })()}
               </>
             );
           })()}

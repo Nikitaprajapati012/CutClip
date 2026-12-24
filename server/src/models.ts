@@ -266,7 +266,12 @@ export const PipOverlayItemSchema = z.object({
   flip_h: z.boolean().default(false),
   flip_v: z.boolean().default(false),
   muted: z.boolean().default(true),
+  volume: z.number().default(1.0),
   shadow: z.boolean().default(true),
+  speed: z.number().default(1.0),
+  filter_id: z.string().optional(),
+  crop_ratio: z.string().optional(),
+  frozen: z.boolean().default(false),
   start_sec: z.number().default(0.0),
   end_sec: z.number().default(5.0),
 });

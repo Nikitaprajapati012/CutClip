@@ -807,21 +807,57 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   expect(tree.root.findByProps({ testID: `stage-pip-${addedPipId}` })).toBeTruthy();
   expect(tree.root.findByProps({ testID: `stage-pip-resize-${addedPipId}` })).toBeTruthy();
   expect(tree.root.findByProps({ testID: 'pip-timeline-track' })).toBeTruthy();
-  const pipPillShape = tree.root.findByProps({ testID: 'pip-shape-pill' });
+  const pipBorderInc = tree.root.findByProps({ testID: 'pip-border-inc' });
   await ReactTestRenderer.act(() => {
-    pipPillShape.props.onPress();
+    pipBorderInc.props.onPress();
   });
-  expect(latestBp.pip_overlays?.[0].shape).toBe('pill');
-  const pipFlipHBtn = tree.root.findByProps({ testID: 'pip-flip-h-btn' });
+  expect(latestBp.pip_overlays?.[0].border_width).toBe(4);
+
+  // PIP Edit: color palettes, custom huge color palette, and PIP frame size
   await ReactTestRenderer.act(() => {
-    pipFlipHBtn.props.onPress();
+    tree.root.findByProps({ testID: 'pip-palette-neon' }).props.onPress();
   });
-  expect(latestBp.pip_overlays?.[0].flip_h).toBe(true);
-  const pipAlphaDec = tree.root.findByProps({ testID: 'pip-opacity-dec' });
   await ReactTestRenderer.act(() => {
-    pipAlphaDec.props.onPress();
+    tree.root.findByProps({ testID: 'pip-border-#ff007f' }).props.onPress();
   });
-  expect((latestBp.pip_overlays?.[0].opacity ?? 1) < 1).toBe(true);
+  expect(latestBp.pip_overlays?.[0].border_color).toBe('#ff007f');
+  const stagePipView = tree.root.findByProps({ testID: `stage-pip-${addedPipId}` });
+  expect(stagePipView.props.style.borderColor).toBe('#ff007f');
+  expect(stagePipView.props.style.borderWidth).toBe(4);
+
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'pip-custom-color-btn' }).props.onPress();
+  });
+  const pipShadeBoard = tree.root
+    .findAllByProps({ testID: 'pip-shade-board' })
+    .find(n => typeof n.props.onResponderGrant === 'function')!;
+  expect(pipShadeBoard.props.style.height).toBe(196);
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'pip-shade-board-sat-soft' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    pipShadeBoard.props.onResponderGrant({ nativeEvent: { locationX: 140, locationY: 98 } });
+  });
+  expect(latestBp.pip_overlays?.[0].border_color).toMatch(/^#[0-9a-f]{6}$/i);
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'pip-shade-board-neutral-000000' }).props.onPress();
+  });
+  expect(latestBp.pip_overlays?.[0].border_color).toBe('#000000');
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'pip-shade-board-close' }).props.onPress();
+  });
+
+  const widthBeforeScale = tree.root.findByProps({ testID: `stage-pip-${addedPipId}` }).props.style.width;
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'pip-frame-size-inc' }).props.onPress();
+  });
+  expect(latestBp.pip_overlays?.[0].scale).toBe(1.15);
+  const widthAfterInc = tree.root.findByProps({ testID: `stage-pip-${addedPipId}` }).props.style.width;
+  expect(widthAfterInc).toBeGreaterThan(widthBeforeScale);
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'pip-frame-size-dec' }).props.onPress();
+  });
+  expect(latestBp.pip_overlays?.[0].scale).toBe(1);
   const pipDupBtn = tree.root.findByProps({ testID: 'pip-duplicate-btn' });
   await ReactTestRenderer.act(() => {
     pipDupBtn.props.onPress();
@@ -1279,16 +1315,16 @@ test('TimelineEditorView uses collapsible timeline & scroll expand/collapse feat
 
   const videoSurface = tree.root.findByProps({ testID: 'video-stage-gesture-surface' });
   await swipeVertical(videoSurface, 60);
-  expect(tree.root.findAllByProps({ testID: 'parallel-timeline-studio' })).toHaveLength(0);
+  expect(tree.root.findByProps({ testID: 'parallel-timeline-studio' })).toBeTruthy();
 
   await swipeVertical(videoSurface, -60);
   expect(tree.root.findByProps({ testID: 'parallel-timeline-studio' })).toBeTruthy();
 
-  // Another finger scroll up collapses video view to compact mode (grabber reflects collapsed state)
+  // Vertical drag no longer collapses video view into compact/sliver mode
   await swipeVertical(videoSurface, -60);
   expect(
     tree.root.findByProps({ testID: 'video-view-handle' }).props.accessibilityLabel,
-  ).toBe('Expand video view');
+  ).toBe('Resize video view');
 
   // Finger scroll down expands collapsed video view back to normal
   await swipeVertical(videoSurface, 60);
@@ -1979,17 +2015,16 @@ test('Enhanced Mask, PIP, Text, Stickers, Audio, Speed, Adjust, and Rotate tabs 
     tree.root.findByProps({ testID: 'pip-add-btn' }).props.onPress();
   });
   await ReactTestRenderer.act(() => {
-    tree.root.findByProps({ testID: 'pip-snap-tl' }).props.onPress();
+    tree.root.findByProps({ testID: 'pip-action-animation' }).props.onPress();
   });
   await ReactTestRenderer.act(() => {
-    tree.root.findByProps({ testID: 'pip-shadow-btn' }).props.onPress();
+    tree.root.findByProps({ testID: 'pip-subanim-zoom_pop' }).props.onPress();
   });
   await ReactTestRenderer.act(() => {
-    tree.root.findByProps({ testID: 'pip-anim-slide_left' }).props.onPress();
+    tree.root.findByProps({ testID: 'pip-freeze-btn' }).props.onPress();
   });
-  expect(latestBp.pip_overlays?.[0].x_pct).toBe(24);
-  expect(latestBp.pip_overlays?.[0].shadow).toBe(false);
-  expect(latestBp.pip_overlays?.[0].animation).toBe('slide_left');
+  expect(latestBp.pip_overlays?.[0].animation).toBe('zoom_pop');
+  expect(latestBp.pip_overlays?.[0].frozen).toBe(true);
 
   // 3. Text tab: Quick Hook, Style Combos, Spacing/Opacity & Motion sub-tab
   await ReactTestRenderer.act(() => {
