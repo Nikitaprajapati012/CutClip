@@ -858,6 +858,55 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
     tree.root.findByProps({ testID: 'pip-frame-size-dec' }).props.onPress();
   });
   expect(latestBp.pip_overlays?.[0].scale).toBe(1);
+
+  // PIP Split bottom sheet
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'pip-split-btn' }).props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'pip-split-sheet' })).toBeTruthy();
+  const pipPipeline = tree.root.findByProps({ testID: 'pip-split-pipeline' });
+  expect(pipPipeline).toBeTruthy();
+  await ReactTestRenderer.act(() => {
+    pipPipeline.props.onResponderGrant({ nativeEvent: { locationX: 120 } });
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'pip-split-confirm-btn' }).props.onPress();
+  });
+  expect((latestBp.pip_overlays ?? []).length).toBe(2);
+  expect(latestBp.pip_overlays?.[0].end_sec).toBe(latestBp.pip_overlays?.[1].start_sec);
+  // Delete the extra split half before testing PIP Crop & Mask
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'pip-delete-btn' }).props.onPress();
+  });
+  expect((latestBp.pip_overlays ?? []).length).toBe(1);
+
+  // PIP Crop separate window
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'pip-action-crop' }).props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'pip-crop-modal' })).toBeTruthy();
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'pip-crop-1:1' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'pip-crop-done-btn' }).props.onPress();
+  });
+  expect(latestBp.pip_overlays?.[0].crop_ratio).toBe('1:1');
+
+  // PIP Mask parity (shapes, color palettes, mask resize)
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'pip-action-mask' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'pip-mask-circle' }).props.onPress();
+  });
+  expect(latestBp.pip_overlays?.[0].mask_shape).toBe('circle');
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'pip-mask-border-color-f43f5e' }).props.onPress();
+    tree.root.findByProps({ testID: 'pip-mask-scale-dec' }).props.onPress();
+  });
+  expect(latestBp.pip_overlays?.[0].mask_border_hex).toBe('#f43f5e');
+  expect(latestBp.pip_overlays?.[0].mask_scale).toBe(0.85);
   const pipDupBtn = tree.root.findByProps({ testID: 'pip-duplicate-btn' });
   await ReactTestRenderer.act(() => {
     pipDupBtn.props.onPress();

@@ -174,6 +174,14 @@ export interface PipOverlayItem {
   speed?: number;
   filter_id?: string;
   crop_ratio?: string;
+  crop_focal_x?: number;
+  crop_focal_y?: number;
+  crop_zoom?: number;
+  mask_shape?: string;
+  mask_border_hex?: string;
+  mask_scale?: number;
+  mask_x_pct?: number;
+  mask_y_pct?: number;
   frozen?: boolean;
   start_sec: number;
   end_sec: number;

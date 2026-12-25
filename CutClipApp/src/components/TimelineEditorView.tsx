@@ -1013,6 +1013,228 @@ function ColorSpectrumBoard({
   );
 }
 
+const CROP_RATIO_OPTIONS: ReadonlyArray<{
+  id: string;
+  label: string;
+  w: number;
+  h: number;
+  dashed: boolean;
+}> = [
+  { id: 'original', label: 'Original', w: 18, h: 22, dashed: false },
+  { id: 'free', label: 'Free', w: 20, h: 16, dashed: true },
+  { id: '1:1', label: '1:1', w: 18, h: 18, dashed: false },
+  { id: '4:5', label: '4:5', w: 16, h: 20, dashed: false },
+  { id: '9:16', label: '9:16', w: 13, h: 22, dashed: false },
+  { id: '16:9', label: '16:9', w: 24, h: 14, dashed: false },
+  { id: '3:4', label: '3:4', w: 15, h: 20, dashed: false },
+  { id: '4:3', label: '4:3', w: 20, h: 15, dashed: false },
+  { id: '2:3', label: '2:3', w: 14, h: 21, dashed: false },
+  { id: '3:2', label: '3:2', w: 21, h: 14, dashed: false },
+  { id: '5:4', label: '5:4', w: 20, h: 16, dashed: false },
+  { id: '21:9', label: '21:9', w: 26, h: 11, dashed: false },
+  { id: '2:1', label: '2:1', w: 24, h: 12, dashed: false },
+  { id: '1.85:1', label: '1.85:1', w: 23, h: 13, dashed: false },
+];
+
+const CROP_RATIO_ASPECT_MAP: Record<string, number | null> = {
+  original: null,
+  free: null,
+  '1:1': 1,
+  '4:5': 4 / 5,
+  '9:16': 9 / 16,
+  '16:9': 16 / 9,
+  '3:4': 3 / 4,
+  '4:3': 4 / 3,
+  '2:3': 2 / 3,
+  '3:2': 3 / 2,
+  '5:4': 5 / 4,
+  '21:9': 21 / 9,
+  '2:1': 2,
+  '1.85:1': 1.85,
+};
+
+const MASK_BORDER_SWATCHES = [
+  '#ffffff', '#f8fafc', '#e2e8f0', '#94a3b8', '#475569', '#18181b', '#000000',
+  '#fecdd3', '#fda4af', '#f43f5e', '#ef4444', '#dc2626', '#991b1b',
+  '#fbcfe8', '#ec4899', '#d946ef', '#a855f7', '#8b5cf6', '#6366f1',
+  '#bfdbfe', '#60a5fa', '#3b82f6', '#2563eb', '#0ea5e9', '#38bdf8',
+  '#06b6d4', '#14b8a6', '#10b981', '#22c55e', '#84cc16', '#eab308',
+  '#fbbf24', '#f59e0b', '#f97316', '#ea580c', '#9a3412', '#78350f',
+];
+
+function CropRatioStrip({
+  selectedRatio,
+  onSelectRatio,
+  testIDPrefix,
+  theme,
+  styles,
+}: {
+  selectedRatio: string;
+  onSelectRatio: (ratioId: string) => void;
+  testIDPrefix: string;
+  theme: ThemePalette;
+  styles: ReturnType<typeof createStyles>;
+}): React.JSX.Element {
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
+      {CROP_RATIO_OPTIONS.map(cr => {
+        const active = selectedRatio === cr.id;
+        return (
+          <Pressable
+            key={`${testIDPrefix}_${cr.id}`}
+            testID={`${testIDPrefix}-${cr.id}`}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+            onPress={() => onSelectRatio(cr.id)}
+            style={[styles.canvasVisualTile, active && styles.canvasVisualTileActive]}
+          >
+            <View
+              style={[
+                styles.canvasRatioWireframe,
+                {
+                  width: cr.w,
+                  height: cr.h,
+                  borderColor: active ? theme.primary : theme.textMuted,
+                  borderStyle: cr.dashed ? 'dashed' : 'solid',
+                },
+              ]}
+            />
+            <Text style={[styles.canvasRatioText, active && styles.miniPillTextActive]}>{cr.label}</Text>
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
+function MaskControlsPanel({
+  maskShape,
+  maskBorderHex,
+  maskScale,
+  showCustomColor,
+  onToggleCustomColor,
+  onSelectShape,
+  onSelectColor,
+  onChangeScale,
+  shapeTestIDPrefix,
+  controlTestIDPrefix,
+  hugeColorBoard = false,
+  theme,
+  styles,
+}: {
+  maskShape: string;
+  maskBorderHex?: string;
+  maskScale: number;
+  showCustomColor: boolean;
+  onToggleCustomColor: () => void;
+  onSelectShape: (shapeId: string, label: string) => void;
+  onSelectColor: (hex: string) => void;
+  onChangeScale: (nextScale: number) => void;
+  shapeTestIDPrefix: string;
+  controlTestIDPrefix: string;
+  hugeColorBoard?: boolean;
+  theme: ThemePalette;
+  styles: ReturnType<typeof createStyles>;
+}): React.JSX.Element {
+  return (
+    <>
+      <ScrollView
+        horizontal
+        removeClippedSubviews={Platform.OS === 'android'}
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.thumbStrip}
+      >
+        {CLIP_MASK_OPTIONS.map(mk => {
+          const active = maskShape === mk.id;
+          return (
+            <Pressable
+              key={`${shapeTestIDPrefix}_${mk.id}`}
+              testID={`${shapeTestIDPrefix}-${mk.id}`}
+              onPress={() => onSelectShape(mk.id, mk.label)}
+              style={[styles.maskTile, active && styles.maskTileActive]}
+            >
+              <View style={styles.maskTileBox}>
+                <MaskShapeThumb shape={mk.id} color={active ? theme.primary : theme.textSecondary} />
+              </View>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+      {maskShape !== 'none' && (
+        <>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
+            <Pressable
+              key={`${controlTestIDPrefix}_custom`}
+              testID={`${controlTestIDPrefix}-custom-color-btn`}
+              accessibilityRole="button"
+              accessibilityLabel="Custom mask border color"
+              onPress={onToggleCustomColor}
+              style={[styles.canvasCircleWrap, showCustomColor && styles.canvasCircleWrapActive]}
+            >
+              <View
+                style={[
+                  styles.canvasCircleSwatch,
+                  {
+                    backgroundColor: maskBorderHex || '#1e293b',
+                    borderStyle: 'dashed',
+                    borderColor: theme.primary,
+                  },
+                ]}
+              >
+                <Text style={{ color: '#ffffff', fontSize: 13, fontWeight: '900' }}>+</Text>
+              </View>
+            </Pressable>
+            {MASK_BORDER_SWATCHES.map(hex => {
+              const active = (maskBorderHex || theme.primary) === hex;
+              return (
+                <Pressable
+                  key={`${controlTestIDPrefix}_col_${hex}`}
+                  testID={`${controlTestIDPrefix}-border-color-${hex.replace('#', '')}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => onSelectColor(hex)}
+                  style={[styles.canvasCircleWrap, active && styles.canvasCircleWrapActive]}
+                >
+                  <View style={[styles.canvasCircleSwatch, { backgroundColor: hex }]} />
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+          {showCustomColor && (
+            <ColorSpectrumBoard
+              testID={`${controlTestIDPrefix}-shade-board`}
+              huge={hugeColorBoard}
+              selectedHex={maskBorderHex}
+              borderColor={theme.border}
+              onPickColor={onSelectColor}
+              onClose={hugeColorBoard ? onToggleCustomColor : undefined}
+            />
+          )}
+          <StudioProgressSlider
+            sliderTestID={`${controlTestIDPrefix}-scale-slider`}
+            decTestID={`${controlTestIDPrefix}-scale-dec`}
+            incTestID={`${controlTestIDPrefix}-scale-inc`}
+            label="Size"
+            valueText={`${Math.round(maskScale * 100)}%`}
+            fraction={(maskScale - 0.2) / 0.8}
+            defaultFraction={1.0}
+            styles={styles}
+            onChangeFraction={f =>
+              onChangeScale(Number(Math.max(0.2, Math.min(1.0, 0.2 + f * 0.8)).toFixed(2)))
+            }
+            onDec={() =>
+              onChangeScale(Number(Math.max(0.2, maskScale - 0.15).toFixed(2)))
+            }
+            onInc={() =>
+              onChangeScale(Number(Math.min(1.0, maskScale + 0.15).toFixed(2)))
+            }
+          />
+        </>
+      )}
+    </>
+  );
+}
+
 function StageMaskOverlay({
   shape,
   scale,
@@ -1359,9 +1581,12 @@ function DraggablePipOverlay({
   const effScale = Math.max(0.5, Math.min(2.4, liveScale ?? (pip.scale || 1.0)));
   const baseW = stageWidth > 0 ? Math.max(58, Math.round(stageWidth * 0.28)) : 60;
   const boxW = Math.round(baseW * effScale);
-  const isVectorMaskShape = pip.shape === 'diamond' || pip.shape === 'heart';
-  const boxH =
-    pip.shape === 'circle' || isVectorMaskShape
+  const activeMask = pip.mask_shape && pip.mask_shape !== 'none' ? pip.mask_shape : null;
+  const isVectorMaskShape = Boolean(activeMask) || pip.shape === 'diamond' || pip.shape === 'heart';
+  const explicitCropRatio = pip.crop_ratio ? CROP_RATIO_ASPECT_MAP[pip.crop_ratio] ?? undefined : undefined;
+  const boxH = explicitCropRatio
+    ? Math.max(32, Math.round(boxW / explicitCropRatio))
+    : pip.shape === 'circle' || pip.shape === 'diamond' || pip.shape === 'heart'
       ? boxW
       : pip.shape === 'pill'
         ? Math.round(boxW * 0.68)
@@ -1382,7 +1607,26 @@ function DraggablePipOverlay({
   const pipBorderColor = borderColSetting === 'transparent' ? 'transparent' : borderColSetting;
   const pipBorderWidth = pipBorderColor === 'transparent' ? 0 : Math.max(0, Math.min(16, rawBw));
   const pipRotDeg = pip.rotation_deg ?? 0;
-  const vectorCutoutPath = isVectorMaskShape ? buildShapeSvgPath(boxW, boxH, pip.shape, 0.96, 50, 50) : '';
+  const maskShapeToRender = activeMask ?? (pip.shape === 'diamond' || pip.shape === 'heart' ? pip.shape : null);
+  const vectorCutoutPath = maskShapeToRender
+    ? buildShapeSvgPath(
+        boxW,
+        boxH,
+        maskShapeToRender,
+        activeMask ? Math.max(0.2, Math.min(1.0, pip.mask_scale ?? 1.0)) : 0.96,
+        activeMask ? (pip.mask_x_pct ?? 50) : 50,
+        activeMask ? (pip.mask_y_pct ?? 50) : 50,
+      )
+    : '';
+  const maskStrokeCol = activeMask
+    ? pip.mask_border_hex || (pipBorderColor === 'transparent' ? '#ffffff' : pipBorderColor)
+    : pipBorderColor;
+  const pipFilterTint = pip.filter_id
+    ? COLOR_FILTERS.find(f => f.id === pip.filter_id)?.tint
+    : undefined;
+  const pipCropZoom = Math.max(1, Math.min(3, pip.crop_zoom ?? 1));
+  const pipFocalOffsetX = ((0.5 - (pip.crop_focal_x ?? 0.5)) * boxW * (pipCropZoom - 1)) * 0.5;
+  const pipFocalOffsetY = ((0.5 - (pip.crop_focal_y ?? 0.5)) * boxH * (pipCropZoom - 1)) * 0.5;
 
   return (
     <Animated.View
@@ -1439,14 +1683,23 @@ function DraggablePipOverlay({
             style={{
               width: '100%',
               height: '100%',
-              transform: [{ scaleX: pip.flip_h ? -1 : 1 }, { scaleY: pip.flip_v ? -1 : 1 }],
+              transform: [
+                { translateX: pipFocalOffsetX },
+                { translateY: pipFocalOffsetY },
+                { scale: pipCropZoom },
+                { scaleX: pip.flip_h ? -1 : 1 },
+                { scaleY: pip.flip_v ? -1 : 1 },
+              ],
             }}
             resizeMode="cover"
           />
         ) : (
           <Text style={{ color: '#e2e8f0', fontSize: 9, fontWeight: '900' }}>{pip.label}</Text>
         )}
-        {isVectorMaskShape && (
+        {pipFilterTint ? (
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: pipFilterTint }]} />
+        ) : null}
+        {Boolean(maskShapeToRender) && (
           <View pointerEvents="none" style={StyleSheet.absoluteFill}>
             <Svg width="100%" height="100%" viewBox={`0 0 ${boxW} ${boxH}`}>
               <Path
@@ -1458,8 +1711,8 @@ function DraggablePipOverlay({
               <Path
                 d={vectorCutoutPath}
                 fill="none"
-                stroke={pipBorderColor === 'transparent' || pipBorderWidth === 0 ? 'none' : pipBorderColor}
-                strokeWidth={pipBorderColor === 'transparent' ? 0 : pipBorderWidth}
+                stroke={maskStrokeCol === 'transparent' || (!activeMask && pipBorderWidth === 0) ? 'none' : maskStrokeCol}
+                strokeWidth={activeMask ? Math.max(2, pipBorderWidth || 2) : (pipBorderColor === 'transparent' ? 0 : pipBorderWidth)}
               />
             </Svg>
           </View>
@@ -2454,6 +2707,15 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   const [pipSubTool, setPipSubTool] = useState<'edit' | 'duration' | 'filter' | 'volume' | 'animation' | 'crop' | 'mask' | 'speed'>('edit');
   const [showPipCustomColor, setShowPipCustomColor] = useState(false);
   const [pipColorPalette, setPipColorPalette] = useState<'all' | 'neon' | 'pastel' | 'warm' | 'cool' | 'mono'>('all');
+  const [showPipSplitSheet, setShowPipSplitSheet] = useState(false);
+  const [pipSplitPointSec, setPipSplitPointSec] = useState(0);
+  const [pipSplitPipelineWidth, setPipSplitPipelineWidth] = useState(280);
+  const [showPipMaskCustomColor, setShowPipMaskCustomColor] = useState(false);
+  const [showPipCropModal, setShowPipCropModal] = useState(false);
+  const [draftPipCropRatio, setDraftPipCropRatio] = useState<string>('original');
+  const [draftPipCropFocal, setDraftPipCropFocal] = useState<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
+  const [draftPipCropZoom, setDraftPipCropZoom] = useState<number>(1);
+  const [pipCropStageSize, setPipCropStageSize] = useState<{ width: number; height: number }>({ width: 260, height: 340 });
   useEffect(() => {
     onTextScreenActiveChange?.(activeTool === 'text');
   }, [activeTool, onTextScreenActiveChange]);
@@ -2917,8 +3179,14 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
     [overlays, currentTime],
   );
   const visiblePips = useMemo(
-    () => pipOverlays.filter(pip => currentTime >= pip.start_sec - 0.1 && currentTime <= pip.end_sec + 0.1),
-    [pipOverlays, currentTime],
+    () =>
+      pipOverlays.filter(
+        pip =>
+          currentTime >= pip.start_sec - 0.01 &&
+          (currentTime < pip.end_sec ||
+            (pip.end_sec >= computedTotalDuration - 0.05 && currentTime <= pip.end_sec + 0.05)),
+      ),
+    [pipOverlays, currentTime, computedTotalDuration],
   );
 
   function triggerSmoothLayout() {
@@ -4127,14 +4395,34 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
     setSelectedPipId(dupId);
   }
 
-  function handleSplitPip(sourcePip: PipOverlayItem) {
+  function openPipSplitSheet(sourcePip: PipOverlayItem) {
     const span = sourcePip.end_sec - sourcePip.start_sec;
-    if (span < 0.8) return;
-    const rawCut =
-      currentTime > sourcePip.start_sec + 0.35 && currentTime < sourcePip.end_sec - 0.35
+    if (span < 0.8) {
+      setEditActionHint('PIP clip must be at least 0.8s to split');
+      return;
+    }
+    const minCut = sourcePip.start_sec + 0.35;
+    const maxCut = sourcePip.end_sec - 0.35;
+    const initialCut =
+      currentTime > minCut && currentTime < maxCut
         ? currentTime
         : sourcePip.start_sec + span * 0.5;
-    const cutSec = Number(rawCut.toFixed(2));
+    setPipSplitPointSec(Number(Math.max(minCut, Math.min(maxCut, initialCut)).toFixed(2)));
+    setShowPipSplitSheet(true);
+  }
+
+  function handleSplitPip(sourcePip: PipOverlayItem, customCutSec?: number) {
+    const span = sourcePip.end_sec - sourcePip.start_sec;
+    if (span < 0.8) return;
+    const minCut = sourcePip.start_sec + 0.35;
+    const maxCut = sourcePip.end_sec - 0.35;
+    const fallbackCut =
+      currentTime > minCut && currentTime < maxCut
+        ? currentTime
+        : sourcePip.start_sec + span * 0.5;
+    const cutSec = Number(
+      Math.max(minCut, Math.min(maxCut, customCutSec ?? fallbackCut)).toFixed(2),
+    );
     const splitId = `pip_${Date.now().toString().slice(-4)}`;
     const leftHalf: PipOverlayItem = { ...sourcePip, end_sec: cutSec };
     const rightHalf: PipOverlayItem = {
@@ -4147,6 +4435,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       ...blueprint,
       pip_overlays: pipOverlays.flatMap(p => (p.pip_id === sourcePip.pip_id ? [leftHalf, rightHalf] : [p])),
     });
+    triggerHaptic(10);
     setSelectedPipId(splitId);
   }
 
@@ -4174,10 +4463,13 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   }
 
   function handleUpdatePip(pipId: string, patch: Partial<PipOverlayItem>) {
-    commitBlueprint({
-      ...blueprint,
-      pip_overlays: pipOverlays.map(p => (p.pip_id === pipId ? { ...p, ...patch } : p)),
-    });
+    const curBp = blueprintRef.current;
+    const nextBp: CompositionBlueprint = {
+      ...curBp,
+      pip_overlays: (curBp.pip_overlays ?? []).map(p => (p.pip_id === pipId ? { ...p, ...patch } : p)),
+    };
+    blueprintRef.current = nextBp;
+    commitBlueprint(nextBp);
   }
 
   function handleRemovePip(pipId: string) {
@@ -5875,22 +6167,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
             )}
             {!comparingOriginal && activeTool === 'transform' && selectedSegment && (() => {
               const activeCropRatio = selectedSegment.crop_ratio ?? 'original';
-              const ratioMap: Record<string, number | null> = {
-                original: null,
-                free: null,
-                '1:1': 1,
-                '4:5': 4 / 5,
-                '9:16': 9 / 16,
-                '16:9': 16 / 9,
-                '3:4': 3 / 4,
-                '4:3': 4 / 3,
-                '2:3': 2 / 3,
-                '3:2': 3 / 2,
-                '5:4': 5 / 4,
-                '21:9': 21 / 9,
-                '2:1': 2,
-                '1.85:1': 1.85,
-              };
               const isFixed = activeCropRatio !== 'original' && activeCropRatio !== 'free';
               return (
                 <InteractiveCropFrame
@@ -5900,7 +6176,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   stageWidth={stageSize.width}
                   stageHeight={stageSize.height}
                   cropLabel={activeCropRatio.toUpperCase()}
-                  cropAspectRatio={ratioMap[activeCropRatio] ?? null}
+                  cropAspectRatio={CROP_RATIO_ASPECT_MAP[activeCropRatio] ?? null}
                   isFixedRatio={isFixed}
                   primaryColor={theme.primary}
                   styles={styles}
@@ -6242,7 +6518,12 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 style={[
                   styles.parallelRowLabelBox,
                   styles.labelAccentPip,
-                  { height: activeTool !== null ? 22 : 26 },
+                {
+                  height:
+                    activeTool !== null
+                      ? Math.min(48, Math.max(22, pipOverlays.length * 22))
+                      : Math.min(72, Math.max(26, pipOverlays.length * 24)),
+                },
                   activeTool === 'pip' && styles.parallelRowLabelActive,
                 ]}
               >
@@ -6276,7 +6557,12 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 style={[
                   styles.parallelRowLabelBox,
                   styles.labelAccentPip,
-                  { height: activeTool !== null ? 22 : 26 },
+                {
+                  height:
+                    activeTool !== null
+                      ? Math.min(48, Math.max(22, pipOverlays.length * 22))
+                      : Math.min(72, Math.max(26, pipOverlays.length * 24)),
+                },
                   activeTool === 'audio' && styles.parallelRowLabelActive,
                 ]}
               >
@@ -6455,7 +6741,19 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
 
                 {/* Stream 3: PIP STREAM (Parallel, Draggable & Left/Right Resizable) */}
                 {pipOverlays.length > 0 && (
-                  <View testID="pip-timeline-track" style={[styles.parallelPipRow, activeTool !== null && styles.parallelLaneCompact]}>
+                  <View
+                    testID="pip-timeline-track"
+                    style={[
+                      styles.parallelPipRow,
+                      {
+                        minHeight: activeTool !== null ? 22 : 26,
+                        height:
+                          activeTool !== null
+                            ? Math.min(48, Math.max(22, pipOverlays.length * 22))
+                            : Math.min(72, Math.max(26, pipOverlays.length * 24)),
+                      },
+                    ]}
+                  >
                     <ScrollView nestedScrollEnabled showsVerticalScrollIndicator={pipOverlays.length > 1}>
                       <View style={styles.overlayBarsStack}>
                         {pipOverlays.map(pip => (
@@ -8838,53 +9136,13 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       {/* TOOL 5: CROP FRAME RATIO (PER CLIP) */}
       {activeTool === 'transform' && selectedSegment && (
         <View style={styles.card}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-            {(
-              [
-                { id: 'original', label: 'Original', w: 18, h: 22, dashed: false },
-                { id: 'free', label: 'Free', w: 20, h: 16, dashed: true },
-                { id: '1:1', label: '1:1', w: 18, h: 18, dashed: false },
-                { id: '4:5', label: '4:5', w: 16, h: 20, dashed: false },
-                { id: '9:16', label: '9:16', w: 13, h: 22, dashed: false },
-                { id: '16:9', label: '16:9', w: 24, h: 14, dashed: false },
-                { id: '3:4', label: '3:4', w: 15, h: 20, dashed: false },
-                { id: '4:3', label: '4:3', w: 20, h: 15, dashed: false },
-                { id: '2:3', label: '2:3', w: 14, h: 21, dashed: false },
-                { id: '3:2', label: '3:2', w: 21, h: 14, dashed: false },
-                { id: '5:4', label: '5:4', w: 20, h: 16, dashed: false },
-                { id: '21:9', label: '21:9', w: 26, h: 11, dashed: false },
-                { id: '2:1', label: '2:1', w: 24, h: 12, dashed: false },
-                { id: '1.85:1', label: '1.85:1', w: 23, h: 13, dashed: false },
-              ] as const
-            ).map(cr => {
-              const active = (selectedSegment.crop_ratio ?? 'original') === cr.id;
-              return (
-                <Pressable
-                  key={`cr_${cr.id}`}
-                  testID={`crop-ratio-${cr.id}`}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  onPress={() => updateSegment(selectedSegment.segment_id, { crop_ratio: cr.id })}
-                  style={[styles.canvasVisualTile, active && styles.canvasVisualTileActive]}
-                >
-                  <View
-                    style={[
-                      styles.canvasRatioWireframe,
-                      {
-                        width: cr.w,
-                        height: cr.h,
-                        borderColor: active ? theme.primary : theme.textMuted,
-                        borderStyle: cr.dashed ? 'dashed' : 'solid',
-                      },
-                    ]}
-                  />
-                  <Text style={[styles.canvasRatioText, active && styles.miniPillTextActive]}>
-                    {cr.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
+          <CropRatioStrip
+            selectedRatio={selectedSegment.crop_ratio ?? 'original'}
+            onSelectRatio={ratioId => updateSegment(selectedSegment.segment_id, { crop_ratio: ratioId })}
+            testIDPrefix="crop-ratio"
+            theme={theme}
+            styles={styles}
+          />
         </View>
       )}
 
@@ -8989,114 +9247,26 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       {/* TOOL 5B: MASK ON FRAME */}
       {activeTool === 'mask' && selectedSegment && (
         <View style={styles.card}>
-          <ScrollView
-            horizontal
-            removeClippedSubviews={Platform.OS === 'android'}
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.thumbStrip}
-          >
-            {CLIP_MASK_OPTIONS.map(mk => {
-              const active = (selectedSegment.mask_shape ?? 'none') === mk.id;
-              return (
-                <Pressable
-                  key={mk.id}
-                  testID={`clip-mask-${mk.id}`}
-                  onPress={() => updateScopedSegments(selectedSegment.segment_id, { mask_shape: mk.id }, `Mask ${mk.label}`)}
-                  style={[styles.maskTile, active && styles.maskTileActive]}
-                >
-                  <View style={styles.maskTileBox}>
-                    <MaskShapeThumb shape={mk.id} color={active ? theme.primary : theme.textSecondary} />
-                  </View>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-          {(selectedSegment.mask_shape ?? 'none') !== 'none' && (
-            <>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-                <Pressable
-                  key="mk_col_custom"
-                  testID="mask-custom-color-btn"
-                  accessibilityRole="button"
-                  accessibilityLabel="Custom mask border color"
-                  onPress={() => setShowMaskCustomColor(v => !v)}
-                  style={[styles.canvasCircleWrap, showMaskCustomColor && styles.canvasCircleWrapActive]}
-                >
-                  <View
-                    style={[
-                      styles.canvasCircleSwatch,
-                      {
-                        backgroundColor: selectedSegment.mask_border_hex || '#1e293b',
-                        borderStyle: 'dashed',
-                        borderColor: theme.primary,
-                      },
-                    ]}
-                  >
-                    <Text style={{ color: '#ffffff', fontSize: 13, fontWeight: '900' }}>+</Text>
-                  </View>
-                </Pressable>
-                {[
-                  '#ffffff', '#f8fafc', '#e2e8f0', '#94a3b8', '#475569', '#18181b', '#000000',
-                  '#fecdd3', '#fda4af', '#f43f5e', '#ef4444', '#dc2626', '#991b1b',
-                  '#fbcfe8', '#ec4899', '#d946ef', '#a855f7', '#8b5cf6', '#6366f1',
-                  '#bfdbfe', '#60a5fa', '#3b82f6', '#2563eb', '#0ea5e9', '#38bdf8',
-                  '#06b6d4', '#14b8a6', '#10b981', '#22c55e', '#84cc16', '#eab308',
-                  '#fbbf24', '#f59e0b', '#f97316', '#ea580c', '#9a3412', '#78350f',
-                ].map(hex => {
-                  const active = (selectedSegment.mask_border_hex || theme.primary) === hex;
-                  return (
-                    <Pressable
-                      key={`mk_col_${hex}`}
-                      testID={`mask-border-color-${hex.replace('#', '')}`}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
-                      onPress={() =>
-                        updateScopedSegments(selectedSegment.segment_id, { mask_border_hex: hex }, 'Mask Color')
-                      }
-                      style={[styles.canvasCircleWrap, active && styles.canvasCircleWrapActive]}
-                    >
-                      <View style={[styles.canvasCircleSwatch, { backgroundColor: hex }]} />
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-              {showMaskCustomColor && (
-                <ColorSpectrumBoard
-                  testID="mask-shade-board"
-                  selectedHex={selectedSegment.mask_border_hex}
-                  borderColor={theme.border}
-                  onPickColor={hex =>
-                    updateScopedSegments(selectedSegment.segment_id, { mask_border_hex: hex }, 'Mask Color')
-                  }
-                />
-              )}
-              <StudioProgressSlider
-                sliderTestID="mask-scale-slider"
-                decTestID="mask-scale-dec"
-                incTestID="mask-scale-inc"
-                label="Size"
-                valueText={`${Math.round((selectedSegment.mask_scale ?? 1.0) * 100)}%`}
-                fraction={((selectedSegment.mask_scale ?? 1.0) - 0.2) / 0.8}
-                defaultFraction={1.0}
-                styles={styles}
-                onChangeFraction={f =>
-                  updateScopedSegments(selectedSegment.segment_id, {
-                    mask_scale: Number(Math.max(0.2, Math.min(1.0, 0.2 + f * 0.8)).toFixed(2)),
-                  }, 'Mask Size')
-                }
-                onDec={() =>
-                  updateScopedSegments(selectedSegment.segment_id, {
-                    mask_scale: Number(Math.max(0.2, (selectedSegment.mask_scale ?? 1.0) - 0.15).toFixed(2)),
-                  }, 'Mask Size')
-                }
-                onInc={() =>
-                  updateScopedSegments(selectedSegment.segment_id, {
-                    mask_scale: Number(Math.min(1.0, (selectedSegment.mask_scale ?? 1.0) + 0.15).toFixed(2)),
-                  }, 'Mask Size')
-                }
-              />
-            </>
-          )}
+          <MaskControlsPanel
+            maskShape={selectedSegment.mask_shape ?? 'none'}
+            maskBorderHex={selectedSegment.mask_border_hex}
+            maskScale={selectedSegment.mask_scale ?? 1.0}
+            showCustomColor={showMaskCustomColor}
+            onToggleCustomColor={() => setShowMaskCustomColor(v => !v)}
+            onSelectShape={(shapeId, label) =>
+              updateScopedSegments(selectedSegment.segment_id, { mask_shape: shapeId }, `Mask ${label}`)
+            }
+            onSelectColor={hex =>
+              updateScopedSegments(selectedSegment.segment_id, { mask_border_hex: hex }, 'Mask Color')
+            }
+            onChangeScale={nextScale =>
+              updateScopedSegments(selectedSegment.segment_id, { mask_scale: nextScale }, 'Mask Size')
+            }
+            shapeTestIDPrefix="clip-mask"
+            controlTestIDPrefix="mask"
+            theme={theme}
+            styles={styles}
+          />
         </View>
       )}
 
@@ -9144,7 +9314,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   </Pressable>
                   <Pressable
                     testID="pip-split-btn"
-                    onPress={() => handleSplitPip(activePip)}
+                    onPress={() => openPipSplitSheet(activePip)}
                     style={styles.clipActionTile}
                   >
                     <StudioIcon name="split" size={16} color={theme.primary} />
@@ -9184,7 +9354,16 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   </Pressable>
                   <Pressable
                     testID="pip-action-crop"
-                    onPress={() => setPipSubTool('crop')}
+                    onPress={() => {
+                      setPipSubTool('crop');
+                      setDraftPipCropRatio(activePip.crop_ratio ?? 'original');
+                      setDraftPipCropFocal({
+                        x: activePip.crop_focal_x ?? 0.5,
+                        y: activePip.crop_focal_y ?? 0.5,
+                      });
+                      setDraftPipCropZoom(activePip.crop_zoom ?? 1);
+                      setShowPipCropModal(true);
+                    }}
                     style={[styles.clipActionTile, pipSubTool === 'crop' && styles.iconActionBtnActive]}
                   >
                     <StudioIcon name="crop" size={16} color={pipSubTool === 'crop' ? theme.onPrimary : theme.primary} />
@@ -9336,37 +9515,28 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 )}
 
                 {pipSubTool === 'crop' && (
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
-                    {[
-                      { id: 'original', label: 'Original', w: 18, h: 22 },
-                      { id: 'free', label: 'Free', w: 20, h: 16 },
-                      { id: '1:1', label: '1:1', w: 18, h: 18 },
-                      { id: '4:5', label: '4:5', w: 16, h: 20 },
-                      { id: '9:16', label: '9:16', w: 13, h: 22 },
-                      { id: '16:9', label: '16:9', w: 24, h: 14 },
-                      { id: '3:4', label: '3:4', w: 15, h: 20 },
-                      { id: '4:3', label: '4:3', w: 20, h: 15 },
-                      { id: '21:9', label: '21:9', w: 26, h: 11 },
-                    ].map(cr => {
-                      const activeC = (activePip.crop_ratio ?? 'original') === cr.id;
-                      return (
-                        <Pressable
-                          key={`pcr_${cr.id}`}
-                          testID={`pip-crop-${cr.id}`}
-                          onPress={() => handleUpdatePip(activePip.pip_id, { crop_ratio: cr.id })}
-                          style={[styles.canvasVisualTile, activeC && styles.canvasVisualTileActive]}
-                        >
-                          <View
-                            style={[
-                              styles.canvasRatioWireframe,
-                              { width: cr.w, height: cr.h, borderColor: activeC ? theme.primary : theme.textMuted },
-                            ]}
-                          />
-                          <Text style={[styles.canvasRatioText, activeC && styles.miniPillTextActive]}>{cr.label}</Text>
-                        </Pressable>
-                      );
-                    })}
-                  </ScrollView>
+                  <View style={{ gap: 8 }}>
+                    <View style={styles.rowBetween}>
+                      <Text style={styles.miniPillText}>
+                        Crop Ratio: {(activePip.crop_ratio ?? 'original').toUpperCase()}
+                      </Text>
+                      <Pressable
+                        testID="pip-open-crop-modal-btn"
+                        onPress={() => {
+                          setDraftPipCropRatio(activePip.crop_ratio ?? 'original');
+                          setDraftPipCropFocal({
+                            x: activePip.crop_focal_x ?? 0.5,
+                            y: activePip.crop_focal_y ?? 0.5,
+                          });
+                          setDraftPipCropZoom(activePip.crop_zoom ?? 1);
+                          setShowPipCropModal(true);
+                        }}
+                        style={[styles.miniPill, styles.miniPillActive]}
+                      >
+                        <Text style={styles.miniPillTextActive}>Open Crop Window</Text>
+                      </Pressable>
+                    </View>
+                  </View>
                 )}
 
                 {pipSubTool === 'speed' && (
@@ -9394,28 +9564,34 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 )}
 
                 {pipSubTool === 'mask' && (
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
-                    {CLIP_MASK_OPTIONS.map(mk => {
-                      const mappedShape =
-                        mk.id === 'circle' || mk.id === 'heart' || mk.id === 'diamond' || mk.id === 'pill'
-                          ? mk.id
-                          : mk.id === 'rounded_box'
-                            ? 'rounded'
-                            : 'rect';
-                      const active = activePip.shape === mappedShape && mk.id !== 'none';
-                      return (
-                        <Pressable
-                          key={`pmk_${mk.id}`}
-                          onPress={() => handleUpdatePip(activePip.pip_id, { shape: mappedShape })}
-                          style={[styles.maskTile, active && styles.maskTileActive]}
-                        >
-                          <View style={styles.maskTileBox}>
-                            <MaskShapeThumb shape={mk.id} color={active ? theme.primary : theme.textSecondary} />
-                          </View>
-                        </Pressable>
-                      );
-                    })}
-                  </ScrollView>
+                  <View style={{ gap: 8 }}>
+                    <MaskControlsPanel
+                      maskShape={activePip.mask_shape ?? 'none'}
+                      maskBorderHex={activePip.mask_border_hex}
+                      maskScale={activePip.mask_scale ?? 1.0}
+                      showCustomColor={showPipMaskCustomColor}
+                      onToggleCustomColor={() => setShowPipMaskCustomColor(v => !v)}
+                      onSelectShape={shapeId => {
+                        const mappedShape =
+                          shapeId === 'circle' || shapeId === 'heart' || shapeId === 'diamond' || shapeId === 'pill'
+                            ? shapeId
+                            : shapeId === 'rounded_box'
+                              ? 'rounded'
+                              : activePip.shape;
+                        handleUpdatePip(activePip.pip_id, {
+                          mask_shape: shapeId,
+                          shape: mappedShape,
+                        });
+                      }}
+                      onSelectColor={hex => handleUpdatePip(activePip.pip_id, { mask_border_hex: hex })}
+                      onChangeScale={nextScale => handleUpdatePip(activePip.pip_id, { mask_scale: nextScale })}
+                      shapeTestIDPrefix="pip-mask"
+                      controlTestIDPrefix="pip-mask"
+                      hugeColorBoard
+                      theme={theme}
+                      styles={styles}
+                    />
+                  </View>
                 )}
 
                 {pipSubTool === 'edit' && (() => {
@@ -10386,6 +10562,251 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
         </ScrollView>
       </View>
       )}
+
+      {/* PIP Split Bottom Sheet Modal */}
+      {(() => {
+        const activeSplitPip =
+          pipOverlays.find(p => p.pip_id === selectedPipId) ?? pipOverlays[pipOverlays.length - 1];
+        if (!showPipSplitSheet || !activeSplitPip) return null;
+        const minCut = Number((activeSplitPip.start_sec + 0.35).toFixed(2));
+        const maxCut = Number((activeSplitPip.end_sec - 0.35).toFixed(2));
+        const clampedCut = Number(Math.max(minCut, Math.min(maxCut, pipSplitPointSec)).toFixed(2));
+        const totalSpan = Math.max(0.8, activeSplitPip.end_sec - activeSplitPip.start_sec);
+        const cutPct = Math.max(
+          4,
+          Math.min(96, ((clampedCut - activeSplitPip.start_sec) / totalSpan) * 100),
+        );
+        const pipThumbUri =
+          activeSplitPip.local_uri ||
+          (activeSplitPip.source_clip_id ? localClipUris?.[activeSplitPip.source_clip_id] : undefined) ||
+          sampleThumbUrl;
+        const pipelineTicks = Array.from({ length: 5 }, (_, i) =>
+          Number((activeSplitPip.start_sec + (totalSpan * i) / 4).toFixed(1)),
+        );
+        const handlePipelineTouch = (locX: number) => {
+          const w = Math.max(80, pipSplitPipelineWidth);
+          const frac = Math.max(0, Math.min(1, locX / w));
+          const raw = activeSplitPip.start_sec + frac * totalSpan;
+          setPipSplitPointSec(Number(Math.max(minCut, Math.min(maxCut, raw)).toFixed(2)));
+        };
+        return (
+          <Modal
+            visible={showPipSplitSheet}
+            transparent
+            animationType="slide"
+            onRequestClose={() => setShowPipSplitSheet(false)}
+          >
+            <Pressable
+              style={styles.bottomSheetBackdrop}
+              onPress={() => setShowPipSplitSheet(false)}
+            >
+              <Pressable
+                testID="pip-split-sheet"
+                style={styles.bottomSheetCard}
+                onPress={() => {}}
+              >
+                <View style={styles.bottomSheetHandle} />
+                <View style={styles.rowBetween}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <StudioIcon name="split" size={16} color={theme.primary} />
+                    <Text style={styles.overlayModalTitle}>Split</Text>
+                    <View style={styles.pipSplitLabelPill}>
+                      <Text style={styles.pipSplitLabelPillText}>{activeSplitPip.label}</Text>
+                    </View>
+                  </View>
+                  <Pressable
+                    testID="pip-split-close-btn"
+                    onPress={() => setShowPipSplitSheet(false)}
+                    style={styles.miniIconBtn}
+                  >
+                    <StudioIcon name="close" size={13} color={theme.textMuted} />
+                  </Pressable>
+                </View>
+
+                {/* PIP Video Pipeline Filmstrip with Draggable Cut Line */}
+                <View style={styles.pipPipelineShell}>
+                  <View style={styles.pipPipelineRuler}>
+                    {pipelineTicks.map((tSec, idx) => (
+                      <Text key={`ptick_${idx}`} style={styles.pipPipelineTickText}>
+                        {tSec.toFixed(1)}s
+                      </Text>
+                    ))}
+                  </View>
+                  <View
+                    testID="pip-split-pipeline"
+                    onLayout={e => {
+                      const w = e.nativeEvent.layout.width;
+                      if (w > 60) setPipSplitPipelineWidth(w);
+                    }}
+                    onStartShouldSetResponder={() => true}
+                    onMoveShouldSetResponder={() => true}
+                    onResponderTerminationRequest={() => false}
+                    onResponderGrant={e => handlePipelineTouch(e.nativeEvent.locationX)}
+                    onResponderMove={e => handlePipelineTouch(e.nativeEvent.locationX)}
+                    style={styles.pipPipelineStrip}
+                  >
+                    <View pointerEvents="none" style={styles.pipPipelineFramesRow}>
+                      {Array.from({ length: 10 }, (_, idx) => (
+                        <View key={`pframe_${idx}`} style={styles.pipPipelineFrameCell}>
+                          {pipThumbUri ? (
+                            <Image
+                              fadeDuration={0}
+                              source={{ uri: pipThumbUri }}
+                              style={styles.pipPipelineFrameImg}
+                              resizeMode="cover"
+                            />
+                          ) : (
+                            <View style={styles.pipPipelineFramePlaceholder} />
+                          )}
+                        </View>
+                      ))}
+                    </View>
+                    <View
+                      pointerEvents="none"
+                      style={[
+                        styles.pipPipelineLeftTint,
+                        { width: `${cutPct}%` },
+                      ]}
+                    />
+                    <View
+                      pointerEvents="none"
+                      style={[styles.pipPipelineNeedle, { left: `${cutPct}%` }]}
+                    >
+                      <View style={styles.pipPipelineNeedleBadge}>
+                        <Text style={styles.pipPipelineNeedleBadgeText}>
+                          {clampedCut.toFixed(2)}s
+                        </Text>
+                      </View>
+                      <View style={styles.pipPipelineNeedleLine} />
+                    </View>
+                  </View>
+                </View>
+
+                <View style={styles.pipSplitFooter}>
+                  <Pressable
+                    testID="pip-split-cancel-btn"
+                    onPress={() => setShowPipSplitSheet(false)}
+                    style={[styles.actionPill, { flex: 1, alignItems: 'center' }]}
+                  >
+                    <Text style={styles.actionPillText}>Cancel</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="pip-split-confirm-btn"
+                    onPress={() => {
+                      handleSplitPip(activeSplitPip, clampedCut);
+                      setShowPipSplitSheet(false);
+                      setEditActionHint(`✓ Split ${activeSplitPip.label} at ${clampedCut.toFixed(2)}s`);
+                    }}
+                    style={[styles.actionPill, styles.actionPillActive, { flex: 1.4, alignItems: 'center' }]}
+                  >
+                    <Text style={styles.actionPillTextActive}>Split</Text>
+                  </Pressable>
+                </View>
+              </Pressable>
+            </Pressable>
+          </Modal>
+        );
+      })()}
+
+      {/* Dedicated PIP Crop Window Modal (Same as Main Video Crop) */}
+      {(() => {
+        const activeCropPip =
+          pipOverlays.find(p => p.pip_id === selectedPipId) ?? pipOverlays[pipOverlays.length - 1];
+        if (!showPipCropModal || !activeCropPip) return null;
+        const pipCropThumbUri =
+          activeCropPip.local_uri ||
+          (activeCropPip.source_clip_id ? localClipUris?.[activeCropPip.source_clip_id] : undefined) ||
+          sampleThumbUrl;
+        const isFixed = draftPipCropRatio !== 'original' && draftPipCropRatio !== 'free';
+        return (
+          <Modal
+            visible={showPipCropModal}
+            transparent
+            animationType="slide"
+            onRequestClose={() => setShowPipCropModal(false)}
+          >
+            <View testID="pip-crop-modal" style={styles.pipCropWindowBackdrop}>
+              <View style={styles.pipCropWindowHeader}>
+                <Pressable
+                  testID="pip-crop-cancel-btn"
+                  onPress={() => setShowPipCropModal(false)}
+                  style={styles.miniPill}
+                >
+                  <Text style={styles.miniPillText}>Back</Text>
+                </Pressable>
+                <Text style={styles.overlayModalTitle}>Crop PIP · {activeCropPip.label}</Text>
+                <Pressable
+                  testID="pip-crop-done-btn"
+                  onPress={() => {
+                    handleUpdatePip(activeCropPip.pip_id, {
+                      crop_ratio: draftPipCropRatio,
+                      crop_focal_x: draftPipCropFocal.x,
+                      crop_focal_y: draftPipCropFocal.y,
+                      crop_zoom: draftPipCropZoom,
+                    });
+                    setShowPipCropModal(false);
+                    setPipSubTool('edit');
+                    setEditActionHint(`✓ Cropped PIP (${draftPipCropRatio.toUpperCase()})`);
+                  }}
+                  style={[styles.miniPill, styles.miniPillActive]}
+                >
+                  <Text style={styles.miniPillTextActive}>Done</Text>
+                </Pressable>
+              </View>
+
+              <View
+                style={styles.pipCropStageBox}
+                onLayout={e => {
+                  const { width, height } = e.nativeEvent.layout;
+                  if (width > 80 && height > 80) {
+                    setPipCropStageSize({ width, height });
+                  }
+                }}
+              >
+                {pipCropThumbUri ? (
+                  <Image
+                    fadeDuration={0}
+                    source={{ uri: pipCropThumbUri }}
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      transform: [{ scale: draftPipCropZoom }],
+                    }}
+                    resizeMode="contain"
+                  />
+                ) : (
+                  <View style={styles.pipPipelineFramePlaceholder} />
+                )}
+                <InteractiveCropFrame
+                  focalX={draftPipCropFocal.x}
+                  focalY={draftPipCropFocal.y}
+                  zoomScale={draftPipCropZoom}
+                  stageWidth={pipCropStageSize.width}
+                  stageHeight={pipCropStageSize.height}
+                  cropLabel={draftPipCropRatio.toUpperCase()}
+                  cropAspectRatio={CROP_RATIO_ASPECT_MAP[draftPipCropRatio] ?? null}
+                  isFixedRatio={isFixed}
+                  primaryColor={theme.primary}
+                  styles={styles}
+                  onTapStage={() => {}}
+                  onCommitFocal={(nx, ny) => setDraftPipCropFocal({ x: nx, y: ny })}
+                  onCommitZoom={nextZoom => setDraftPipCropZoom(nextZoom)}
+                />
+              </View>
+
+              <View style={styles.pipCropRatioBar}>
+                <CropRatioStrip
+                  selectedRatio={draftPipCropRatio}
+                  onSelectRatio={setDraftPipCropRatio}
+                  testIDPrefix="pip-crop"
+                  theme={theme}
+                  styles={styles}
+                />
+              </View>
+            </View>
+          </Modal>
+        );
+      })()}
 
       {/* Add Raw Clip Chooser Modal (Photo/Video vs Blank) */}
       <Modal
@@ -13266,6 +13687,146 @@ const createStyles = (t: ThemePalette) =>
       ...CARD_ELEVATION,
     },
     overlayModalTitle: { color: t.textPrimary, fontSize: 15, fontWeight: '900' },
+    bottomSheetBackdrop: {
+      flex: 1,
+      backgroundColor: 'rgba(2, 6, 23, 0.55)',
+      justifyContent: 'flex-end',
+    },
+    bottomSheetCard: {
+      backgroundColor: t.surface,
+      borderTopLeftRadius: RADII.xl,
+      borderTopRightRadius: RADII.xl,
+      borderTopWidth: 1,
+      borderLeftWidth: 1,
+      borderRightWidth: 1,
+      borderColor: t.border,
+      paddingHorizontal: 18,
+      paddingTop: 10,
+      paddingBottom: 24,
+      gap: 14,
+      ...CARD_ELEVATION,
+    },
+    bottomSheetHandle: {
+      alignSelf: 'center',
+      width: 40,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: t.border,
+      marginBottom: 2,
+    },
+    pipSplitLabelPill: {
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: t.border,
+      borderRadius: RADII.pill,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+    },
+    pipSplitLabelPillText: { color: t.primary, fontSize: 10.5, fontWeight: '800' },
+    pipPipelineShell: {
+      gap: 4,
+    },
+    pipPipelineRuler: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      paddingHorizontal: 2,
+    },
+    pipPipelineTickText: {
+      color: t.textMuted,
+      fontSize: 9.5,
+      fontWeight: '700',
+    },
+    pipPipelineStrip: {
+      position: 'relative',
+      height: 54,
+      borderRadius: RADII.md,
+      overflow: 'visible',
+      borderWidth: 1.5,
+      borderColor: t.primary,
+      backgroundColor: '#0f172a',
+    },
+    pipPipelineFramesRow: {
+      flex: 1,
+      flexDirection: 'row',
+      borderRadius: RADII.md - 1,
+      overflow: 'hidden',
+    },
+    pipPipelineFrameCell: {
+      flex: 1,
+      height: '100%',
+      borderRightWidth: 0.5,
+      borderRightColor: 'rgba(15, 23, 42, 0.5)',
+    },
+    pipPipelineFrameImg: {
+      width: '100%',
+      height: '100%',
+    },
+    pipPipelineFramePlaceholder: {
+      flex: 1,
+      backgroundColor: '#1e293b',
+    },
+    pipPipelineLeftTint: {
+      position: 'absolute',
+      top: 0,
+      bottom: 0,
+      left: 0,
+      backgroundColor: 'rgba(6, 182, 212, 0.16)',
+      borderTopLeftRadius: RADII.md - 1,
+      borderBottomLeftRadius: RADII.md - 1,
+    },
+    pipPipelineNeedle: {
+      position: 'absolute',
+      top: -10,
+      bottom: -4,
+      width: 2,
+      marginLeft: -1,
+      alignItems: 'center',
+    },
+    pipPipelineNeedleBadge: {
+      backgroundColor: t.primary,
+      paddingHorizontal: 5,
+      paddingVertical: 1,
+      borderRadius: 4,
+      marginBottom: 1,
+    },
+    pipPipelineNeedleBadgeText: {
+      color: t.onPrimary,
+      fontSize: 8.5,
+      fontWeight: '900',
+    },
+    pipPipelineNeedleLine: {
+      flex: 1,
+      width: 2.5,
+      backgroundColor: '#ffffff',
+      borderRadius: 2,
+    },
+    pipSplitSnapRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    pipSplitFooter: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 2 },
+    pipCropWindowBackdrop: {
+      flex: 1,
+      backgroundColor: '#05070b',
+      paddingTop: 42,
+      paddingBottom: 24,
+      paddingHorizontal: 14,
+      gap: 12,
+    },
+    pipCropWindowHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    pipCropStageBox: {
+      flex: 1,
+      borderRadius: RADII.lg,
+      overflow: 'hidden',
+      backgroundColor: '#0b1120',
+      borderWidth: 1,
+      borderColor: t.border,
+      position: 'relative',
+    },
+    pipCropRatioBar: {
+      paddingVertical: 6,
+    },
     addClipOptionsRow: { flexDirection: 'row', gap: 10 },
     addClipOptionTile: {
       flex: 1,
