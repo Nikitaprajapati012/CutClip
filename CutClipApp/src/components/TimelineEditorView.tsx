@@ -19,7 +19,8 @@ import {
 import Video, { type VideoRef } from 'react-native-video';
 import ReactNativeBlobUtil from 'react-native-blob-util';
 import { launchImageLibrary } from 'react-native-image-picker';
-import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop, Text as SvgText } from 'react-native-svg';
+import { TextStudioModal, type TextStudioTabId } from './TextStudioModal';
 import { hasPlanAccess } from '../data/plans';
 import {
   ADJUST_LOOK_PRESETS,
@@ -28,21 +29,15 @@ import {
   CANVAS_BG_PRESETS,
   CANVAS_FRAME_OPTIONS,
   CANVAS_PATTERN_OPTIONS,
-  CAPTION_STYLES,
   CLIP_MASK_OPTIONS,
   COLOR_FILTERS,
   CROP_MODES,
   EMOJI_SUBGROUPS,
-  OVERLAY_BG_OPTIONS,
   OVERLAY_COLOR_SWATCHES,
-  OVERLAY_FONT_OPTIONS,
-  OVERLAY_SIZE_OPTIONS,
   PIP_BORDER_SWATCHES,
   PIP_SHAPES,
   SONG_LIBRARY,
   STICKER_PACK,
-  TEXT_ANIM_OPTIONS,
-  TEXT_STYLE_COMBOS,
   TRANSITION_OPTIONS,
   VIDEO_FX_CATEGORIES,
   VIDEO_FX_OPTIONS,
@@ -89,10 +84,7 @@ import { SafeSvgUri } from './SafeGuards';
 import { GifVectorArtwork } from './StickerArtwork';
 import { StickersScreenModal } from './StickersScreenModal';
 import {
-  CaptionPositionPhone,
-  CaptionStyleVisualCard,
   ClipAnimationGraphic,
-  TextMotionGraphic,
   TransitionDiagramGraphic,
   VisualFxThumbArtwork,
 } from './StudioMotionVisuals';
@@ -147,7 +139,7 @@ type EditorTool =
   | 'stickers'
   | 'audio';
 
-type TextSubTab = 'add' | 'style' | 'animate' | 'captions';
+type TextSubTab = 'add' | 'style' | 'settings' | 'animate' | 'captions';
 
 const WAVEFORM_BARS = [9, 17, 12, 21, 15, 24, 13, 19, 25, 14, 18, 22, 11, 20, 16, 23, 13, 18, 12, 16];
 
@@ -444,6 +436,7 @@ function DraggableStickerOverlay({
 
 function DraggableTextOverlay({
   ov,
+  currentTime,
   stageWidth,
   stageHeight,
   selected,
@@ -455,6 +448,7 @@ function DraggableTextOverlay({
   onDelete,
 }: {
   ov: TextOverlayItem;
+  currentTime: number;
   stageWidth: number;
   stageHeight: number;
   selected: boolean;
@@ -466,6 +460,7 @@ function DraggableTextOverlay({
   onDelete?: (overlayId: string) => void;
 }): React.JSX.Element {
   const [pillWidth, setPillWidth] = useState(0);
+  const [textBoxSize, setTextBoxSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const dragXY = useRef(new Animated.ValueXY()).current;
   const latestRef = useRef({ ov, stageWidth, stageHeight, onSelect, onCommitPosition, onSnapGuide });
   latestRef.current = { ov, stageWidth, stageHeight, onSelect, onCommitPosition, onSnapGuide };
@@ -518,59 +513,274 @@ function DraggableTextOverlay({
 
   const bgStyle = ov.bg_style || ov.style || 'pill_dark';
   const fontStyle = ov.font_style || 'bold_sans';
-  const bgColor =
+  const hexWithAlpha = (hex: string, alpha: number): string => {
+    const clean = hex.replace('#', '');
+    if (clean.length !== 6) return hex;
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return hex;
+    return `rgba(${r},${g},${b},${Math.max(0, Math.min(1, alpha)).toFixed(2)})`;
+  };
+  const baseBgColor =
     bgStyle === 'none'
       ? 'transparent'
       : bgStyle === 'outline_stroke'
         ? 'rgba(2,6,23,0.28)'
         : bgStyle === 'glass'
           ? 'rgba(255,255,255,0.18)'
-          : bgStyle === 'highlight_pop'
-            ? '#facc15'
-            : bgStyle === 'block_3d'
-              ? '#7c3aed'
-              : bgStyle === 'solid_neon'
-                ? ov.color_hex
-                : bgStyle === 'neon_glow'
-                  ? 'rgba(15,23,42,0.72)'
-                  : bgStyle === 'comic_pop'
-                    ? '#facc15'
-                    : bgStyle === 'gold_luxury'
-                      ? 'rgba(24,18,8,0.90)'
-                      : 'rgba(2,6,23,0.82)';
+          : bgStyle === 'aurora_glass'
+            ? 'rgba(49, 46, 129, 0.72)'
+            : bgStyle === 'cyber_frame'
+              ? 'rgba(8, 22, 42, 0.88)'
+              : bgStyle === 'brutalist_box'
+                ? '#f8fafc'
+                : bgStyle === 'pastel_pill'
+                  ? '#e0e7ff'
+                  : bgStyle === 'sunset_glow'
+                    ? 'rgba(67, 20, 7, 0.86)'
+                    : bgStyle === 'highlight_pop'
+                      ? '#facc15'
+                      : bgStyle === 'block_3d'
+                        ? '#7c3aed'
+                        : bgStyle === 'solid_neon'
+                          ? ov.color_hex
+                          : bgStyle === 'neon_glow'
+                            ? 'rgba(15,23,42,0.72)'
+                            : bgStyle === 'comic_pop'
+                              ? '#facc15'
+                              : bgStyle === 'gold_luxury'
+                                ? 'rgba(24,18,8,0.90)'
+                                : 'rgba(2,6,23,0.82)';
+  const bgColor =
+    bgStyle === 'none'
+      ? 'transparent'
+      : ov.label_color
+        ? hexWithAlpha(ov.label_color, ov.label_opacity ?? 0.88)
+        : ov.label_opacity !== undefined && baseBgColor.startsWith('#')
+          ? hexWithAlpha(baseBgColor, ov.label_opacity)
+          : baseBgColor;
   const txtColor =
-    bgStyle === 'solid_neon' || bgStyle === 'comic_pop' || bgStyle === 'highlight_pop'
+    !ov.label_color &&
+    (bgStyle === 'solid_neon' ||
+      bgStyle === 'comic_pop' ||
+      bgStyle === 'highlight_pop' ||
+      bgStyle === 'brutalist_box')
       ? '#090d16'
-      : bgStyle === 'gold_luxury'
-        ? '#fde68a'
-        : ov.color_hex;
+      : !ov.label_color && bgStyle === 'pastel_pill'
+        ? '#1e293b'
+        : !ov.label_color && bgStyle === 'gold_luxury'
+          ? '#fde68a'
+          : ov.color_hex;
   const strokeTint = ov.stroke_color || ov.color_hex;
+  const strokeWidth = ov.stroke_width ?? 0;
+  const outerStrokeTint = ov.outer_stroke_color || '#ffffff';
+  const outerStrokeWidth = ov.outer_stroke_width ?? 0;
+  const extrudeDepth = ov.extrude_depth ?? 0;
+  const extrudeColor = ov.extrude_color || '#dc2626';
+  const glitchOffset = ov.glitch_offset ?? 0;
+  const glowIntensity = ov.glow_intensity ?? 0;
+  const glowColor = ov.glow_color || ov.color_hex;
   const borderCol = selected
     ? primaryColor
-    : bgStyle === 'none'
-      ? 'transparent'
-      : bgStyle === 'outline_stroke'
-        ? strokeTint
-        : bgStyle === 'glass'
-          ? 'rgba(255,255,255,0.48)'
-          : bgStyle === 'comic_pop' || bgStyle === 'block_3d'
-            ? '#020617'
-            : bgStyle === 'gold_luxury'
-              ? '#f59e0b'
-              : ov.color_hex;
+    : ov.label_border_width && ov.label_border_width > 0 && ov.label_border_color
+      ? ov.label_border_color
+      : bgStyle === 'none'
+        ? 'transparent'
+        : bgStyle === 'outline_stroke' || bgStyle === 'cyber_frame'
+          ? strokeTint
+          : bgStyle === 'aurora_glass'
+            ? '#818cf8'
+            : bgStyle === 'pastel_pill'
+              ? '#a5b4fc'
+              : bgStyle === 'sunset_glow'
+                ? '#fb923c'
+                : bgStyle === 'glass'
+                  ? 'rgba(255,255,255,0.48)'
+                  : bgStyle === 'comic_pop' || bgStyle === 'block_3d' || bgStyle === 'brutalist_box'
+                    ? '#020617'
+                    : bgStyle === 'gold_luxury'
+                      ? '#f59e0b'
+                      : ov.color_hex;
   const computedLeft =
     pillWidth > 0 && stageWidth > 0
       ? Math.max(10, Math.min(stageWidth - pillWidth - 10, (stageWidth * ov.x_pct) / 100 - pillWidth / 2))
       : undefined;
 
   const ovAnim = ov.animation || 'none';
-  const ovAlpha = ov.opacity ?? 1.0;
+  const ovAnimOut = ov.animation_out || 'none';
+  const ovAnimLoop = ov.animation_loop || 'none';
+  const animDur = Math.max(0.2, ov.animation_duration_sec ?? 0.5);
+  const inP = Math.max(0, Math.min(1, (currentTime - ov.start_sec) / animDur));
+  const outP = Math.max(0, Math.min(1, (ov.end_sec - currentTime) / animDur));
+  const loopAngle = (currentTime - ov.start_sec) * Math.PI * 2;
+
+  let motionAlpha = 1;
+  let motionTX = 0;
+  let motionTY = 0;
+  let motionScale = 1;
+  let motionRotOffset = 0;
+
+  if (ovAnim === 'fade' || ovAnim === 'blur_in') {
+    motionAlpha *= inP;
+    motionScale *= 0.94 + 0.06 * inP;
+  } else if (ovAnim === 'pop' || ovAnim === 'elastic_zoom') {
+    motionAlpha *= Math.min(1, inP * 2);
+    motionScale *= 0.4 + 0.6 * inP;
+  } else if (ovAnim === 'slide_up') {
+    motionAlpha *= inP;
+    motionTY += (1 - inP) * 24;
+  } else if (ovAnim === 'slide_down' || ovAnim === 'kinetic_drop') {
+    motionAlpha *= inP;
+    motionTY -= (1 - inP) * 24;
+  } else if (ovAnim === 'slide_left') {
+    motionAlpha *= inP;
+    motionTX += (1 - inP) * 32;
+  } else if (ovAnim === 'slide_right') {
+    motionAlpha *= inP;
+    motionTX -= (1 - inP) * 32;
+  } else if (ovAnim === 'roll_in') {
+    motionRotOffset -= (1 - inP) * 16;
+    motionTX -= (1 - inP) * 26;
+    motionScale *= 0.75 + 0.25 * inP;
+  } else if (ovAnim === 'bounce') {
+    motionScale *= 1 + Math.sin(inP * Math.PI) * 0.12;
+  }
+
+  if (ovAnimOut !== 'none' && outP < 1) {
+    if (ovAnimOut === 'fade_out' || ovAnimOut === 'dissolve_out') {
+      motionAlpha *= outP;
+    } else if (ovAnimOut === 'pop_out' || ovAnimOut === 'zoom_out') {
+      motionAlpha *= outP;
+      motionScale *= 0.3 + 0.7 * outP;
+    } else if (ovAnimOut === 'slide_down_out') {
+      motionAlpha *= outP;
+      motionTY += (1 - outP) * 24;
+    } else if (ovAnimOut === 'slide_up_out') {
+      motionAlpha *= outP;
+      motionTY -= (1 - outP) * 24;
+    } else if (ovAnimOut === 'wipe_out') {
+      motionAlpha *= outP;
+      motionTX += (1 - outP) * 36;
+    } else if (ovAnimOut === 'flip_out') {
+      motionAlpha *= outP;
+      motionRotOffset += (1 - outP) * 16;
+    }
+  }
+
+  if (ovAnimLoop === 'pulse' || ovAnimLoop === 'heartbeat') {
+    motionScale *= 1 + 0.07 * Math.sin(loopAngle);
+  } else if (ovAnimLoop === 'wave_float' || ovAnimLoop === 'bounce_loop') {
+    motionTY += Math.sin(loopAngle) * 5;
+  } else if (ovAnimLoop === 'tilt_swing') {
+    motionRotOffset += Math.sin(loopAngle) * 5;
+  } else if (ovAnimLoop === 'vibrate' || ovAnimLoop === 'glitch_flicker') {
+    motionTX += Math.sin(loopAngle * 4) * 2;
+  } else if (ovAnimLoop === 'neon_flash' || ovAnimLoop === 'shimmer') {
+    motionAlpha *= 0.65 + 0.35 * Math.abs(Math.cos(loopAngle * 0.8));
+  }
+
+  const ovAlpha = (ov.opacity ?? 1.0) * motionAlpha;
   const ovTrack = ov.letter_spacing ?? 0;
   const ovAlign = ov.align ?? 'center';
-  const ovRotDeg = ov.rotation_deg ?? (bgStyle === 'comic_pop' ? -2 : 0);
+  const ovRotDeg = (ov.rotation_deg ?? (bgStyle === 'comic_pop' ? -2 : 0)) + motionRotOffset;
   const ovRadius = ov.pill_radius ?? (bgStyle === 'comic_pop' || bgStyle === 'block_3d' || bgStyle === 'highlight_pop' ? 6 : bgStyle === 'gold_luxury' ? 4 : undefined);
   const showShadow = ov.shadow ?? true;
-  const displayText = ovAnim === 'typewriter' ? `${ov.text} ▏` : ov.text;
+  const shadowColor = ov.shadow_color
+    ? hexWithAlpha(ov.shadow_color, ov.shadow_opacity ?? 0.85)
+    : 'rgba(2,6,23,0.92)';
+  const shadowRadius = ov.shadow_blur ?? 4;
+  const shadowOffset = {
+    width: ov.shadow_offset_x ?? 1,
+    height: ov.shadow_offset_y ?? 1,
+  };
+  const rawDisplayText =
+    ovAnim === 'typewriter'
+      ? inP > 0.02 && inP < 1
+        ? `${ov.text.slice(0, Math.max(1, Math.round(ov.text.length * inP)))} ▏`
+        : `${ov.text} ▏`
+      : ov.text;
+  const displayText =
+    ov.text_case === 'uppercase'
+      ? rawDisplayText.toUpperCase()
+      : ov.text_case === 'lowercase'
+        ? rawDisplayText.toLowerCase()
+        : rawDisplayText;
+  const resolvedFontSize = ov.font_size ?? 15;
+  const resolvedLineHeight = ov.line_height_mult
+    ? Math.round(resolvedFontSize * ov.line_height_mult)
+    : undefined;
+  const resolvedLetterSpacing =
+    ovTrack !== 0
+      ? ovTrack
+      : ovAnim === 'tracking'
+        ? 2.2
+        : fontStyle === 'editorial_clean' || fontStyle === 'airy_light'
+          ? 1.1
+          : fontStyle === 'neon_tech'
+            ? 1.5
+            : bgStyle === 'gold_luxury'
+              ? 1.1
+              : 0;
+  const resolvedTextStyle = {
+    color: txtColor,
+    fontSize: resolvedFontSize,
+    lineHeight: resolvedLineHeight,
+    textAlign: ovAlign,
+    fontWeight: (
+      fontStyle === 'airy_light'
+        ? '400'
+        : fontStyle === 'serif_classic' || fontStyle === 'editorial_clean'
+          ? '700'
+          : '900'
+    ) as '400' | '700' | '900',
+    fontStyle: (fontStyle === 'handwritten' ? 'italic' : 'normal') as 'italic' | 'normal',
+    fontFamily:
+      fontStyle === 'mono_code'
+        ? 'monospace'
+        : fontStyle === 'serif_classic'
+          ? 'serif'
+          : undefined,
+    textTransform: (ov.text_case && ov.text_case !== 'none'
+      ? ov.text_case
+      : fontStyle === 'condensed_impact'
+        ? 'uppercase'
+        : 'none') as 'none' | 'uppercase' | 'lowercase',
+    letterSpacing: resolvedLetterSpacing,
+  };
+  const buildStrokeOffsets = (w: number) =>
+    w > 0
+      ? w <= 2
+        ? [
+            [-w, 0],
+            [w, 0],
+            [0, -w],
+            [0, w],
+          ]
+        : [
+            [-w, 0],
+            [w, 0],
+            [0, -w],
+            [0, w],
+            [-w * 0.72, -w * 0.72],
+            [w * 0.72, -w * 0.72],
+            [-w * 0.72, w * 0.72],
+            [w * 0.72, w * 0.72],
+          ]
+      : [];
+  const strokeOffsets = buildStrokeOffsets(strokeWidth);
+  const outerStrokeOffsets = buildStrokeOffsets(outerStrokeWidth);
+  const extrudeSteps = extrudeDepth > 0 ? Array.from({ length: Math.min(6, Math.round(extrudeDepth)) }, (_, i) => Math.min(6, Math.round(extrudeDepth)) - i) : [];
+  const gradAngle = ov.gradient_angle ?? 0;
+  const gradCoords =
+    gradAngle === 45
+      ? { x1: '0', y1: '1', x2: '1', y2: '0' }
+      : gradAngle === 90
+        ? { x1: '0', y1: '0', x2: '0', y2: '1' }
+        : gradAngle === 135
+          ? { x1: '0', y1: '0', x2: '1', y2: '1' }
+          : { x1: '0', y1: '0', x2: '1', y2: '0' };
+  const hasGradient = Boolean(ov.gradient_colors && ov.gradient_colors.length === 2);
   return (
     <Animated.View
       testID={`stage-ovl-${ov.overlay_id}`}
@@ -584,8 +794,18 @@ function DraggableTextOverlay({
           ...(computedLeft !== undefined ? { left: computedLeft, alignSelf: 'auto' as const } : { alignSelf: 'center' as const }),
           backgroundColor: bgColor,
           borderColor: borderCol,
-          borderWidth: selected ? 1.8 : bgStyle === 'comic_pop' || bgStyle === 'outline_stroke' || bgStyle === 'block_3d' ? 2 : 1,
+          borderWidth: selected
+            ? 1.8
+            : ov.label_border_width && ov.label_border_width > 0
+              ? ov.label_border_width
+              : bgStyle === 'none'
+                ? 0
+                : bgStyle === 'comic_pop' || bgStyle === 'outline_stroke' || bgStyle === 'block_3d'
+                  ? 2
+                  : 1,
           ...(ovRadius !== undefined ? { borderRadius: ovRadius } : {}),
+          ...(ov.label_padding_x !== undefined ? { paddingHorizontal: ov.label_padding_x } : {}),
+          ...(ov.label_padding_y !== undefined ? { paddingVertical: ov.label_padding_y } : {}),
           ...(bgStyle === 'neon_glow'
             ? { shadowColor: ov.color_hex, shadowOpacity: 0.9, shadowRadius: 10, elevation: 6 }
             : bgStyle === 'comic_pop' || bgStyle === 'block_3d'
@@ -594,55 +814,166 @@ function DraggableTextOverlay({
           transform: [
             { translateX: dragXY.x },
             { translateY: dragXY.y },
-            ...(ovRotDeg !== 0 ? [{ rotate: `${ovRotDeg}deg` }] : ovAnim === 'wave_float' ? [{ rotate: '-1.5deg' }] : []),
-            ...(ovAnim === 'bounce' || ovAnim === 'elastic_zoom' ? [{ scale: 1.05 }] : []),
+            { translateX: motionTX },
+            { translateY: motionTY },
+            ...(ovRotDeg !== 0 ? [{ rotate: `${ovRotDeg}deg` }] : []),
+            { scale: motionScale },
           ],
         },
       ]}
     >
-      <Text
-        style={{
-          color: txtColor,
-          fontSize: ov.font_size ?? 15,
-          textAlign: ovAlign,
-          fontWeight:
-            fontStyle === 'airy_light'
-              ? '400'
-              : fontStyle === 'serif_classic' || fontStyle === 'editorial_clean'
-                ? '700'
-                : '900',
-          fontStyle: fontStyle === 'handwritten' ? 'italic' : 'normal',
-          fontFamily:
-            fontStyle === 'mono_code'
-              ? 'monospace'
-              : fontStyle === 'serif_classic'
-                ? 'serif'
-                : undefined,
-          textTransform: fontStyle === 'condensed_impact' ? 'uppercase' : 'none',
-          ...(ovTrack > 0.05
-            ? { letterSpacing: ovTrack }
-            : ovAnim === 'tracking'
-              ? { letterSpacing: 2.2 }
-              : fontStyle === 'editorial_clean' || fontStyle === 'airy_light'
-                ? { letterSpacing: 1.1 }
-                : fontStyle === 'neon_tech'
-                  ? { letterSpacing: 1.5 }
-                  : {}),
-          ...(bgStyle === 'neon_glow' || ovAnim === 'neon_flash'
-            ? { textShadowColor: ov.color_hex, textShadowRadius: 10, textShadowOffset: { width: 0, height: 0 } }
-            : ovAnim === 'glitch_flicker'
-              ? { textShadowColor: '#22d3ee', textShadowRadius: 2, textShadowOffset: { width: 2, height: -1 } }
-              : bgStyle === 'outline_stroke'
-                ? { textShadowColor: strokeTint, textShadowRadius: 3, textShadowOffset: { width: 0, height: 0 } }
-                : showShadow && (bgStyle === 'none' || bgStyle === 'glass')
-                  ? { textShadowColor: 'rgba(2,6,23,0.92)', textShadowRadius: 3, textShadowOffset: { width: 1, height: 1 } }
-                  : bgStyle === 'gold_luxury' && ovTrack <= 0.05
-                    ? { letterSpacing: 1.1 }
-                    : {}),
+      <View
+        style={{ position: 'relative', alignItems: ovAlign === 'left' ? 'flex-start' : ovAlign === 'right' ? 'flex-end' : 'center' }}
+        onLayout={e => {
+          const { width, height } = e.nativeEvent.layout;
+          if (Math.abs(width - textBoxSize.w) > 1 || Math.abs(height - textBoxSize.h) > 1) {
+            setTextBoxSize({ w: width, h: height });
+          }
         }}
       >
-        {displayText}
-      </Text>
+        {extrudeSteps.map(step => (
+          <Text
+            key={`extrude_${step}`}
+            pointerEvents="none"
+            style={[
+              resolvedTextStyle,
+              {
+                position: 'absolute',
+                color: extrudeColor,
+                transform: [{ translateX: step * 1.1 }, { translateY: step * 1.1 }],
+              },
+            ]}
+          >
+            {displayText}
+          </Text>
+        ))}
+        {glitchOffset > 0 && (
+          <>
+            <Text
+              pointerEvents="none"
+              style={[
+                resolvedTextStyle,
+                {
+                  position: 'absolute',
+                  color: '#22d3ee',
+                  opacity: 0.85,
+                  transform: [{ translateX: -glitchOffset }, { translateY: -glitchOffset * 0.35 }],
+                },
+              ]}
+            >
+              {displayText}
+            </Text>
+            <Text
+              pointerEvents="none"
+              style={[
+                resolvedTextStyle,
+                {
+                  position: 'absolute',
+                  color: '#f43f5e',
+                  opacity: 0.85,
+                  transform: [{ translateX: glitchOffset }, { translateY: glitchOffset * 0.35 }],
+                },
+              ]}
+            >
+              {displayText}
+            </Text>
+          </>
+        )}
+        {outerStrokeOffsets.map(([dx, dy], idx) => (
+          <Text
+            key={`outer_stroke_${idx}`}
+            pointerEvents="none"
+            style={[
+              resolvedTextStyle,
+              {
+                position: 'absolute',
+                color: outerStrokeTint,
+                transform: [{ translateX: dx }, { translateY: dy }],
+              },
+            ]}
+          >
+            {displayText}
+          </Text>
+        ))}
+        {strokeOffsets.map(([dx, dy], idx) => (
+          <Text
+            key={`stroke_${idx}`}
+            pointerEvents="none"
+            style={[
+              resolvedTextStyle,
+              {
+                position: 'absolute',
+                color: strokeTint,
+                transform: [{ translateX: dx }, { translateY: dy }],
+              },
+            ]}
+          >
+            {displayText}
+          </Text>
+        ))}
+        <Text
+          style={[
+            resolvedTextStyle,
+            hasGradient && textBoxSize.w > 0 ? { opacity: 0 } : undefined,
+            glowIntensity > 0
+              ? { textShadowColor: glowColor, textShadowRadius: glowIntensity, textShadowOffset: { width: 0, height: 0 } }
+              : bgStyle === 'neon_glow' || ovAnim === 'neon_flash'
+                ? { textShadowColor: ov.color_hex, textShadowRadius: 10, textShadowOffset: { width: 0, height: 0 } }
+                : ovAnim === 'glitch_flicker'
+                  ? { textShadowColor: '#22d3ee', textShadowRadius: 2, textShadowOffset: { width: 2, height: -1 } }
+                  : showShadow
+                    ? { textShadowColor: shadowColor, textShadowRadius: shadowRadius, textShadowOffset: shadowOffset }
+                    : bgStyle === 'outline_stroke'
+                      ? { textShadowColor: strokeTint, textShadowRadius: 3, textShadowOffset: { width: 0, height: 0 } }
+                      : undefined,
+          ]}
+        >
+          {displayText}
+        </Text>
+        {hasGradient && textBoxSize.w > 0 && textBoxSize.h > 0 && ov.gradient_colors && (
+          <Svg
+            pointerEvents="none"
+            width={Math.ceil(textBoxSize.w)}
+            height={Math.ceil(textBoxSize.h)}
+            style={StyleSheet.absoluteFill}
+          >
+            <Defs>
+              <LinearGradient
+                id={`ov_grad_${ov.overlay_id}`}
+                x1={gradCoords.x1}
+                y1={gradCoords.y1}
+                x2={gradCoords.x2}
+                y2={gradCoords.y2}
+              >
+                <Stop offset="0" stopColor={ov.gradient_colors[0]} />
+                <Stop offset="1" stopColor={ov.gradient_colors[1]} />
+              </LinearGradient>
+            </Defs>
+            {displayText.split('\n').map((line, lineIdx, arr) => {
+              const step = textBoxSize.h / Math.max(1, arr.length);
+              const yPos = step * lineIdx + step * 0.78;
+              const xPos =
+                ovAlign === 'left' ? 0 : ovAlign === 'right' ? textBoxSize.w : textBoxSize.w / 2;
+              const anchor = ovAlign === 'left' ? 'start' : ovAlign === 'right' ? 'end' : 'middle';
+              return (
+                <SvgText
+                  key={`gline_${lineIdx}`}
+                  x={xPos}
+                  y={yPos}
+                  textAnchor={anchor}
+                  fontSize={resolvedFontSize}
+                  fontWeight={resolvedTextStyle.fontWeight}
+                  fontStyle={resolvedTextStyle.fontStyle}
+                  letterSpacing={resolvedLetterSpacing}
+                  fill={`url(#ov_grad_${ov.overlay_id})`}
+                >
+                  {line}
+                </SvgText>
+              );
+            })}
+          </Svg>
+        )}
+      </View>
       {selected && onDelete && (
         <Pressable
           testID={`stage-delete-ovl-${ov.overlay_id}`}
@@ -2723,6 +3054,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   const [panelExpanded, setPanelExpanded] = useState(false);
   const [videoCollapsed, setVideoCollapsed] = useState(false);
   const [textSubTab, setTextSubTab] = useState<TextSubTab>('add');
+  const [textStudioModalOpen, setTextStudioModalOpen] = useState(false);
   const workspaceScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const lastScrollYRef = useRef(0);
   const isUserScrollingRef = useRef(false);
@@ -2984,14 +3316,51 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   const timelineToSourceRef = useRef(timelineTimeToSourceTime);
   timelineToSourceRef.current = timelineTimeToSourceTime;
 
+  function getFocusedClipRange(): { start: number; end: number } | null {
+    if (activeTool === null) return null;
+    if (activeTool === 'pip') {
+      const targetPip = pipOverlays.find(p => p.pip_id === selectedPipId) ?? pipOverlays[pipOverlays.length - 1];
+      if (targetPip && targetPip.end_sec > targetPip.start_sec + 0.1) {
+        return { start: targetPip.start_sec, end: targetPip.end_sec };
+      }
+    }
+    if (selectedSegment && selectedSegment.timeline_end_sec > selectedSegment.timeline_start_sec + 0.1) {
+      return {
+        start: selectedSegment.timeline_start_sec,
+        end: selectedSegment.timeline_end_sec,
+      };
+    }
+    return null;
+  }
+
+  const focusedClipRangeRef = useRef(getFocusedClipRange);
+  focusedClipRangeRef.current = getFocusedClipRange;
+
+  useEffect(() => {
+    const range = focusedClipRangeRef.current();
+    if (!range) return;
+    const curT = currentTimeRef.current;
+    if (curT < range.start - 0.05 || curT >= range.end - 0.08) {
+      seekTo(range.start);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTool]);
+
   // Drives playback when offline/demo, reversed, or >4x fast-forward (up to 20x) cleanly
   useEffect(() => {
     const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
     if (proc?.env?.JEST_WORKER_ID || paused || !useSteppedPlaybackDriver) return;
     const stepMs = 80;
     const id = setInterval(() => {
+      const range = focusedClipRangeRef.current();
       const nextRaw = currentTimeRef.current + stepMs / 1000;
-      const nextT = nextRaw >= computedTotalDuration ? 0 : Number(nextRaw.toFixed(3));
+      const nextT = range
+        ? nextRaw < range.start || nextRaw >= range.end
+          ? range.start
+          : Number(nextRaw.toFixed(3))
+        : nextRaw >= computedTotalDuration
+          ? 0
+          : Number(nextRaw.toFixed(3));
       currentTimeRef.current = nextT;
       setCurrentTime(nextT);
       if (proxyVideoUrl && !activeVideoFailed && !isBlankPreview) {
@@ -3011,16 +3380,14 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       void stopAuditionSound();
       let targetTimeline = currentTimeRef.current;
       let shouldSeek = false;
-      if (targetTimeline >= computedTotalDuration - 0.12) {
+      const range = getFocusedClipRange();
+      if (range) {
+        if (targetTimeline < range.start || targetTimeline >= range.end - 0.08) {
+          targetTimeline = range.start;
+          shouldSeek = true;
+        }
+      } else if (targetTimeline >= computedTotalDuration - 0.12) {
         targetTimeline = 0;
-        shouldSeek = true;
-      } else if (
-        activeTool === 'speed' &&
-        selectedSegment &&
-        (targetTimeline < selectedSegment.timeline_start_sec ||
-          targetTimeline >= selectedSegment.timeline_end_sec - 0.08)
-      ) {
-        targetTimeline = selectedSegment.timeline_start_sec;
         shouldSeek = true;
       }
       if (shouldSeek) {
@@ -5630,18 +5997,15 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                       s => s.segment_id === curSeg.segment_id,
                     );
                     if (rawSrc >= curSeg.source_end_sec - 0.08) {
-                      if (
-                        activeTool !== null &&
-                        applyScope === 'clip' &&
-                        selectedSegment &&
-                        curSeg.segment_id === selectedSegment.segment_id
-                      ) {
+                      const focusedRange = focusedClipRangeRef.current();
+                      if (focusedRange && curSeg.timeline_end_sec >= focusedRange.end - 0.05) {
+                        const { sourceSec: loopSrc } = timelineToSourceRef.current(focusedRange.start);
                         pendingSeekRef.current = {
-                          targetSec: selectedSegment.source_start_sec,
+                          targetSec: loopSrc,
                           fromSec: rawSrc,
                           startedAtMs: Date.now(),
                         };
-                        seekTo(selectedSegment.timeline_start_sec);
+                        seekTo(focusedRange.start);
                         return;
                       }
                       const nextSeg =
@@ -5670,6 +6034,17 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                       return;
                     }
                     const nextTimeline = sourceTimeToTimelineTime(rawSrc, curSeg);
+                    const focusedRange = focusedClipRangeRef.current();
+                    if (focusedRange && nextTimeline >= focusedRange.end - 0.08) {
+                      const { sourceSec: loopSrc } = timelineToSourceRef.current(focusedRange.start);
+                      pendingSeekRef.current = {
+                        targetSec: loopSrc,
+                        fromSec: rawSrc,
+                        startedAtMs: Date.now(),
+                      };
+                      seekTo(focusedRange.start);
+                      return;
+                    }
                     const nowMs = Date.now();
                     const isJest = Boolean(
                       (globalThis as { process?: { env?: Record<string, string> } }).process?.env?.JEST_WORKER_ID,
@@ -5690,6 +6065,11 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                     }
                   }}
                   onEnd={() => {
+                    const focusedRange = focusedClipRangeRef.current();
+                    if (focusedRange) {
+                      seekTo(focusedRange.start);
+                      return;
+                    }
                     const curSeg =
                       findPlaybackSegmentAt(activeNonExcludedSegments, currentTimeRef.current) ??
                       activePlaybackSegRef.current;
@@ -6281,6 +6661,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               <DraggableTextOverlay
                 key={ov.overlay_id}
                 ov={ov}
+                currentTime={currentTime}
                 stageWidth={stageSize.width}
                 stageHeight={stageSize.height}
                 selected={selectedOverlayId === ov.overlay_id}
@@ -6319,38 +6700,123 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
             )}
 
             {/* Kinetic Word-by-Word Karaoke Captions */}
-            {!comparingOriginal && (blueprint.captions.enabled ?? true) && previewWords.length > 0 && (
-              <View
-                pointerEvents="none"
-                style={[
-                  styles.captionOverlay,
-                  { bottom: `${Math.max(15, 100 - blueprint.captions.position_y_pct)}%` },
-                  (blueprint.captions.template_id === 'high_contrast_fb' || blueprint.captions.template_id === 'karaoke_pill') && styles.captionBoxed,
-                  blueprint.captions.template_id === 'neon_glow' && styles.captionNeon,
-                ]}
-              >
-                <Text style={styles.captionOverlayText}>
-                  {previewWords.map((w, wIdx) => {
-                    const isSpeaking = currentTime >= w.start_sec - 0.12 && currentTime <= w.end_sec + 0.12;
-                    return (
-                      <Text
-                        key={w.word_id}
-                        style={[
-                          styles.captionWordBase,
-                          blueprint.captions.template_id === 'cream_serif' && { fontFamily: 'serif', fontStyle: 'italic' },
-                          blueprint.captions.template_id === 'cinema_sub' && { letterSpacing: 1.3, fontWeight: '600' },
-                          isSpeaking && [styles.captionWordActive, { color: captionHighlightHex }],
-                          w.emphasis && styles.captionWordEmph,
-                        ]}
-                      >
-                        {w.emphasis ? w.text.toUpperCase() : w.text}
-                        {wIdx < previewWords.length - 1 ? ' ' : ''}
-                      </Text>
-                    );
-                  })}
-                </Text>
-              </View>
-            )}
+            {!comparingOriginal && (blueprint.captions.enabled ?? true) && previewWords.length > 0 && (() => {
+              const capTpl = blueprint.captions.template_id;
+              const capHl = blueprint.captions.highlight_color ?? captionHighlightHex;
+              const capTextCol = blueprint.captions.text_color ?? '#ffffff';
+              const capFontSize = blueprint.captions.font_size ?? 14;
+              const capUppercase = blueprint.captions.uppercase ?? (capTpl === 'hormozi_punch' || capTpl === 'word_pop');
+              const capAlign = blueprint.captions.align ?? 'center';
+              const wpl = blueprint.captions.words_per_line ?? 6;
+              const activeIdx = previewWords.findIndex(
+                w => currentTime >= w.start_sec - 0.12 && currentTime <= w.end_sec + 0.12,
+              );
+              const sliceStart =
+                wpl >= 6 || activeIdx < 0
+                  ? 0
+                  : Math.max(0, Math.floor(activeIdx / wpl) * wpl);
+              const visibleWords =
+                wpl >= 6 ? previewWords : previewWords.slice(sliceStart, sliceStart + wpl);
+              return (
+                <View
+                  pointerEvents="none"
+                  style={[
+                    styles.captionOverlay,
+                    { bottom: `${Math.max(12, 100 - blueprint.captions.position_y_pct)}%` },
+                    (capTpl === 'high_contrast_fb' || capTpl === 'karaoke_pill' || capTpl === 'box_highlight') &&
+                      styles.captionBoxed,
+                    (capTpl === 'neon_glow' || capTpl === 'glow_karaoke') && styles.captionNeon,
+                    capTpl === 'glass_sub' && {
+                      backgroundColor: 'rgba(255,255,255,0.16)',
+                      borderColor: 'rgba(255,255,255,0.38)',
+                      borderWidth: 1,
+                      borderRadius: 99,
+                      paddingHorizontal: 14,
+                      paddingVertical: 5,
+                    },
+                    capTpl === 'tape_callout' && {
+                      backgroundColor: '#facc15',
+                      borderColor: '#020617',
+                      borderWidth: 1.5,
+                      borderRadius: 4,
+                      transform: [{ rotate: '-2deg' }],
+                    },
+                    capTpl === 'mono_type' && {
+                      backgroundColor: 'rgba(2,6,23,0.86)',
+                      borderColor: '#34d399',
+                      borderWidth: 1,
+                      borderRadius: 6,
+                    },
+                    capTpl === 'corporate_clean' && {
+                      borderLeftWidth: 3,
+                      borderLeftColor: capHl,
+                      paddingLeft: 10,
+                      backgroundColor: 'rgba(2,6,23,0.72)',
+                    },
+                  ]}
+                >
+                  <Text style={[styles.captionOverlayText, { textAlign: capAlign }]}>
+                    {visibleWords.map((w, wIdx) => {
+                      const isSpeaking = currentTime >= w.start_sec - 0.12 && currentTime <= w.end_sec + 0.12;
+                      const wordStr = capUppercase || w.emphasis ? w.text.toUpperCase() : w.text;
+                      return (
+                        <Text
+                          key={w.word_id}
+                          style={[
+                            styles.captionWordBase,
+                            {
+                              color: capTpl === 'tape_callout' ? '#090d16' : capTextCol,
+                              fontSize: capFontSize,
+                            },
+                            capTpl === 'cream_serif' && { fontFamily: 'serif', fontStyle: 'italic' },
+                            capTpl === 'cinema_sub' && { letterSpacing: 1.5, fontWeight: '600' },
+                            capTpl === 'mono_type' && { fontFamily: 'monospace', color: '#a7f3d0' },
+                            (capTpl === 'outline_bold' || capTpl === 'impact_slash') && {
+                              textShadowColor: '#020617',
+                              textShadowRadius: 2,
+                              textShadowOffset: { width: 1, height: 1 },
+                              fontWeight: '900',
+                            },
+                            isSpeaking && [
+                              styles.captionWordActive,
+                              {
+                                color:
+                                  capTpl === 'tape_callout'
+                                    ? '#dc2626'
+                                    : capTpl === 'reels_gradient'
+                                      ? '#fb7185'
+                                      : capHl,
+                              },
+                              (capTpl === 'karaoke_pill' || capTpl === 'box_highlight') && {
+                                backgroundColor: capHl,
+                                color: '#090d16',
+                              },
+                              capTpl === 'underline_sweep' && {
+                                textDecorationLine: 'underline',
+                                textDecorationColor: capHl,
+                              },
+                              (capTpl === 'glow_karaoke' || capTpl === 'neon_glow') && {
+                                textShadowColor: capHl,
+                                textShadowRadius: 10,
+                                textShadowOffset: { width: 0, height: 0 },
+                              },
+                              (capTpl === 'word_pop' || capTpl === 'impact_slash') && {
+                                fontSize: capFontSize + 3,
+                                fontWeight: '900',
+                              },
+                            ],
+                            w.emphasis && styles.captionWordEmph,
+                          ]}
+                        >
+                          {wordStr}
+                          {wIdx < visibleWords.length - 1 ? ' ' : ''}
+                        </Text>
+                      );
+                    })}
+                  </Text>
+                </View>
+              );
+            })()}
 
             {(paused || tapFeedback !== null) && (
               <View pointerEvents="none" style={styles.playOverlayPill}>
@@ -6875,6 +7341,15 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
         >
           <View style={styles.sheetHandleBar}>
             <View style={styles.sheetLeftCluster}>
+              <Pressable
+                testID="panel-back-btn"
+                accessibilityRole="button"
+                accessibilityLabel="Back to bottom tabs"
+                onPress={() => setActiveTool(null)}
+                style={styles.miniIconBtn}
+              >
+                <StudioIcon name="arrowLeft" size={13} color={theme.textPrimary} />
+              </Pressable>
               {timelineCollapsed && (
                 <View testID="timeline-collapsed-bar">
                   <Pressable
@@ -9754,657 +10229,195 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       {/* TOOL 6: STANDARD CLEAN TEXT SELECTION STUDIO */}
       {activeTool === 'text' && (
         <View style={styles.card}>
-          <View style={styles.textSubTabTrack}>
-            {(
-              [
-                { id: 'add', icon: 'plus', label: 'Add' },
-                { id: 'style', icon: 'sparkles', label: 'Styles' },
-                { id: 'animate', icon: 'animate', label: 'Motion' },
-                { id: 'captions', icon: 'text', label: 'Captions' },
-              ] as Array<{ id: TextSubTab; icon: StudioIconName; label: string }>
-            ).map(st => {
-              const active = textSubTab === st.id;
-              const locked =
-                (st.id === 'style' || st.id === 'animate') &&
-                !hasPlanAccess(planId, 'text_styles_pro');
-              return (
-                <Pressable
-                  key={st.id}
-                  testID={`text-subtab-${st.id}`}
-                  onPress={() => {
-                    if (locked) {
-                      onRequestUpgrade?.('text_styles_pro', `Creative Text ${st.label}`);
-                      return;
-                    }
-                    setTextSubTab(st.id);
-                  }}
-                  style={[styles.textSubTabBtn, active && styles.textSubTabBtnActive]}
-                >
-                  <StudioIcon
-                    name={st.icon}
-                    size={13}
-                    color={active ? '#ffffff' : theme.textSecondary}
-                  />
-                  <Text style={[styles.textSubTabText, active && styles.textSubTabTextActive]}>
-                    {st.label}{locked ? ' 🔒' : ''}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          {textSubTab === 'add' && (
-            <View style={styles.subTabBody}>
-              <View style={styles.overlayInputRow}>
-                <TextInput
-                  testID="overlay-text-input"
-                  style={styles.overlayInput}
-                  value={customOverlayInput}
-                  onChangeText={setCustomOverlayInput}
-                  placeholder="Enter text overlay..."
-                  placeholderTextColor={theme.textMuted}
-                />
-                <Pressable
-                  testID="add-overlay-btn"
-                  onPress={() => handleAddTextOverlay(customOverlayInput)}
-                  style={styles.addOverlayBtn}
-                >
-                  <Text style={styles.addOverlayText}>+ Add</Text>
-                </Pressable>
-                {selectedOverlayId && customOverlayInput.trim().length > 0 && (
+          {!textStudioModalOpen && (
+            <View style={styles.textLauncherRow}>
+              {(
+                [
+                  { id: 'style', icon: 'sparkles', label: 'Styles', sub: 'Fill · Border · 3D' },
+                  { id: 'animate', icon: 'animate', label: 'Motion', sub: 'In · Out · Loop' },
+                  { id: 'captions', icon: 'film', label: 'Captions', sub: 'Auto Subtitles' },
+                  { id: 'settings', icon: 'settings', label: 'Settings', sub: 'Opacity · Size · Tilt' },
+                ] as Array<{ id: TextStudioTabId; icon: StudioIconName; label: string; sub: string }>
+              ).map(st => {
+                const locked =
+                  (st.id === 'style' || st.id === 'animate') &&
+                  !hasPlanAccess(planId, 'text_styles_pro');
+                return (
                   <Pressable
-                    testID="update-overlay-btn"
+                    key={st.id}
+                    testID={`text-subtab-${st.id}`}
                     onPress={() => {
-                      handleUpdateOverlayTiming(selectedOverlayId, { text: customOverlayInput.trim() });
-                      setCustomOverlayInput('');
+                      if (locked) {
+                        onRequestUpgrade?.('text_styles_pro', `Creative Text ${st.label}`);
+                        return;
+                      }
+                      setTextSubTab(st.id);
+                      setTextStudioModalOpen(true);
                     }}
-                    style={[styles.addOverlayBtn, styles.saveOverlayBtn]}
+                    style={styles.textLauncherCard}
                   >
-                    <Text style={styles.addOverlayText}>Save</Text>
-                  </Pressable>
-                )}
-              </View>
-
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
-                {[
-                  { text: 'STEP 01', tag: 'Hook', color: '#38bdf8', bg: '#0f172a' },
-                  { text: 'BEFORE ⇆ AFTER', tag: 'Split', color: '#34d399', bg: '#064e3b' },
-                  { text: 'WAIT FOR IT', tag: 'Viral', color: '#facc15', bg: '#1e1b4b' },
-                  { text: 'LINK IN BIO', tag: 'CTA', color: '#f472b6', bg: '#4c0519' },
-                  { text: 'GRWM ✦', tag: 'Aesthetic', color: '#f8fafc', bg: '#312e81' },
-                  { text: 'PART 02 »', tag: 'Series', color: '#fde68a', bg: '#451a03' },
-                ].map(item => (
-                  <Pressable
-                    key={item.text}
-                    testID={`text-quick-hook-${item.text.replace(/[^a-zA-Z0-9]/g, '').toLowerCase()}`}
-                    onPress={() => handleAddTextOverlay(item.text)}
-                    style={[
-                      styles.quickCalloutCard,
-                      { backgroundColor: item.bg, borderColor: `${item.color}88` },
-                    ]}
-                  >
-                    <Text style={[styles.quickCalloutMain, { color: item.color }]}>{item.text}</Text>
-                    <Text style={[styles.quickCalloutSub, { color: 'rgba(248,250,252,0.75)' }]}>
-                      + {item.tag}
+                    <View style={styles.textLauncherIconWrap}>
+                      <StudioIcon name={st.icon} size={14} color={theme.primary} />
+                    </View>
+                    <Text numberOfLines={1} style={styles.textLauncherTitle}>
+                      {st.label}{locked ? ' 🔒' : ''}
+                    </Text>
+                    <Text numberOfLines={1} style={styles.textLauncherSub}>
+                      {st.sub}
                     </Text>
                   </Pressable>
-                ))}
-              </ScrollView>
+                );
+              })}
+            </View>
+          )}
 
-              {overlays.length > 0 && (
-                <View style={styles.inspectorRow}>
-                  {overlays.map(ov => {
-                    const sel = selectedOverlayId === ov.overlay_id;
-                    return (
-                      <View key={ov.overlay_id} style={[styles.ovlChipBtn, sel && styles.ovlChipBtnActive]}>
-                        <Pressable
-                          onPress={() => {
-                            setSelectedOverlayId(ov.overlay_id);
-                            setCustomOverlayInput(ov.text);
-                            seekTo(ov.start_sec);
-                          }}
-                        >
-                          <Text style={styles.ovlChipText}>{ov.text}</Text>
-                        </Pressable>
-                        <Pressable
-                          testID={`ovl-full-dur-${ov.overlay_id}`}
-                          accessibilityLabel={`Stretch ${ov.text} to video end`}
-                          onPress={() =>
-                            handleUpdateOverlayTiming(ov.overlay_id, {
-                              start_sec: 0,
-                              end_sec: computedTotalDuration,
-                            })
-                          }
-                          style={styles.ovlFullBtn}
-                        >
-                          <Text style={styles.ovlFullText}>Full</Text>
-                        </Pressable>
-                        <Pressable
-                          testID={`dup-ovl-chip-${ov.overlay_id}`}
-                          accessibilityLabel={`Duplicate ${ov.text}`}
-                          onPress={() => handleDuplicateOverlay(ov)}
-                          style={styles.ovlFullBtn}
-                        >
-                          <Text style={styles.ovlFullText}>Dup</Text>
-                        </Pressable>
-                        <Pressable
-                          testID={`remove-ovl-chip-${ov.overlay_id}`}
-                          accessibilityLabel={`Delete ${ov.text}`}
-                          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                          onPress={() => handleRemoveOverlay(ov.overlay_id)}
-                          style={styles.ovlChipDeleteBtn}
-                        >
-                          <StudioIcon name="trash" size={11} color={theme.dangerText} />
-                        </Pressable>
-                      </View>
-                    );
-                  })}
-                </View>
+          <View style={styles.subTabBody}>
+            <View style={styles.overlayInputRow}>
+              <TextInput
+                testID="overlay-text-input"
+                style={styles.overlayInput}
+                value={customOverlayInput}
+                onChangeText={setCustomOverlayInput}
+                placeholder="Enter text overlay..."
+                placeholderTextColor={theme.textMuted}
+              />
+              <Pressable
+                testID="add-overlay-btn"
+                onPress={() => handleAddTextOverlay(customOverlayInput)}
+                style={styles.addOverlayBtn}
+              >
+                <Text style={styles.addOverlayText}>+ Add</Text>
+              </Pressable>
+              {selectedOverlayId && customOverlayInput.trim().length > 0 && (
+                <Pressable
+                  testID="update-overlay-btn"
+                  onPress={() => {
+                    handleUpdateOverlayTiming(selectedOverlayId, { text: customOverlayInput.trim() });
+                    setCustomOverlayInput('');
+                  }}
+                  style={[styles.addOverlayBtn, styles.saveOverlayBtn]}
+                >
+                  <Text style={styles.addOverlayText}>Save</Text>
+                </Pressable>
               )}
             </View>
-          )}
 
-          {textSubTab === 'style' && (() => {
-            const activeOv = overlays.find(o => o.overlay_id === selectedOverlayId);
-            const curOpacity = activeOv?.opacity ?? 1.0;
-            const curSpacing = activeOv?.letter_spacing ?? 0;
-            const curAlign = activeOv?.align ?? 'center';
-            const curTilt = activeOv?.rotation_deg ?? overlayRotationDeg;
-            const curShadow = activeOv?.shadow ?? overlayShadow;
-            return (
-              <View style={styles.subTabBody}>
-                <Text style={styles.label}>Creator Style Templates ({TEXT_STYLE_COMBOS.length})</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
-                  {TEXT_STYLE_COMBOS.map(combo => {
-                    const active =
-                      overlayFontStyle === combo.fontStyle &&
-                      overlayBgStyle === combo.bgStyle &&
-                      overlayColor === combo.color;
-                    return (
-                      <Pressable
-                        key={combo.id}
-                        testID={`text-combo-${combo.id}`}
-                        onPress={() => {
-                          setOverlayFontStyle(combo.fontStyle);
-                          setOverlayBgStyle(combo.bgStyle);
-                          setOverlayColor(combo.color);
-                          setOverlayShadow(combo.shadow ?? true);
-                          applyStyleToSelectedOverlay({
-                            font_style: combo.fontStyle,
-                            bg_style: combo.bgStyle,
-                            style: combo.bgStyle,
-                            color_hex: combo.color,
-                            letter_spacing: combo.letterSpacing,
-                            shadow: combo.shadow ?? true,
-                            stroke_color: combo.strokeColor,
-                            pill_radius: combo.pillRadius,
-                          });
-                        }}
-                        style={[styles.textSpecimenCard, active && styles.textSpecimenCardActive]}
-                      >
-                        <View
-                          style={[
-                            styles.textSpecimenBox,
-                            {
-                              backgroundColor: combo.previewBg,
-                              borderColor: combo.strokeColor || combo.color,
-                              borderRadius: combo.pillRadius ? Math.min(12, combo.pillRadius) : 6,
-                            },
-                          ]}
-                        >
-                          <Text
-                            numberOfLines={1}
-                            style={{
-                              color: combo.color,
-                              fontSize: 11,
-                              fontWeight: combo.fontStyle === 'serif_classic' ? '700' : '900',
-                              fontStyle: combo.fontStyle === 'handwritten' ? 'italic' : 'normal',
-                              fontFamily: combo.fontStyle === 'mono_code' ? 'monospace' : combo.fontStyle === 'serif_classic' ? 'serif' : undefined,
-                              letterSpacing: Math.min(1.2, combo.letterSpacing),
-                            }}
-                          >
-                            {combo.sample}
-                          </Text>
-                        </View>
-                        <Text numberOfLines={1} style={[styles.textSpecimenName, active && styles.miniPillTextActive]}>
-                          {combo.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-
-                <Text style={styles.label}>Font Family Preview ({OVERLAY_FONT_OPTIONS.length})</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
-                  {OVERLAY_FONT_OPTIONS.map(fn => {
-                    const active = overlayFontStyle === fn.id;
-                    return (
-                      <Pressable
-                        key={fn.id}
-                        testID={`text-font-${fn.id}`}
-                        onPress={() => {
-                          setOverlayFontStyle(fn.id);
-                          applyStyleToSelectedOverlay({ font_style: fn.id });
-                        }}
-                        style={[styles.aaFontCard, active && styles.aaFontCardActive]}
-                      >
-                        <Text
-                          style={[
-                            styles.aaGlyph,
-                            {
-                              fontWeight: fn.id === 'airy_light' ? '400' : fn.id === 'serif_classic' ? '700' : '900',
-                              fontStyle: fn.id === 'handwritten' ? 'italic' : 'normal',
-                              fontFamily: fn.id === 'mono_code' ? 'monospace' : fn.id === 'serif_classic' ? 'serif' : undefined,
-                              letterSpacing: fn.id === 'neon_tech' ? 1.5 : 0,
-                            },
-                          ]}
-                        >
-                          {fn.id === 'condensed_impact' ? 'AA' : 'Aa'}
-                        </Text>
-                        <Text numberOfLines={1} style={[styles.aaFontName, active && styles.miniPillTextActive]}>
-                          {fn.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-
-                <Text style={styles.label}>Color, Size, Align &amp; Shadow</Text>
-                <View style={styles.inspectorRow}>
-                  {OVERLAY_COLOR_SWATCHES.map(hex => (
-                    <Pressable
-                      key={hex}
-                      onPress={() => {
-                        setOverlayColor(hex);
-                        applyStyleToSelectedOverlay({ color_hex: hex });
-                      }}
-                      style={[
-                        styles.colorSwatchBtn,
-                        { backgroundColor: hex },
-                        overlayColor === hex && styles.colorSwatchActive,
-                      ]}
-                    />
-                  ))}
-                  {OVERLAY_SIZE_OPTIONS.map(sz => (
-                    <Pressable
-                      key={sz.id}
-                      onPress={() => {
-                        setOverlayFontSize(sz.size);
-                        applyStyleToSelectedOverlay({ font_size: sz.size });
-                      }}
-                      style={[styles.miniPill, overlayFontSize === sz.size && styles.miniPillActive]}
-                    >
-                      <Text style={[styles.miniPillText, overlayFontSize === sz.size && styles.miniPillTextActive]}>
-                        {sz.label}
-                      </Text>
-                    </Pressable>
-                  ))}
-                  {(['left', 'center', 'right'] as const).map(al => (
-                    <Pressable
-                      key={al}
-                      testID={`text-align-${al}`}
-                      onPress={() => applyStyleToSelectedOverlay({ align: al })}
-                      style={[styles.miniPill, curAlign === al && styles.miniPillActive]}
-                    >
-                      <Text style={[styles.miniPillText, curAlign === al && styles.miniPillTextActive]}>
-                        {al.charAt(0).toUpperCase() + al.slice(1)}
-                      </Text>
-                    </Pressable>
-                  ))}
-                  <Pressable
-                    testID="text-shadow-toggle"
-                    onPress={() => {
-                      const nextS = !curShadow;
-                      setOverlayShadow(nextS);
-                      applyStyleToSelectedOverlay({ shadow: nextS });
-                    }}
-                    style={[styles.miniPill, curShadow && styles.miniPillActive]}
-                  >
-                    <Text style={[styles.miniPillText, curShadow && styles.miniPillTextActive]}>
-                      Shadow
-                    </Text>
-                  </Pressable>
-                </View>
-
-                <StudioProgressSlider
-                  sliderTestID="text-opacity-slider"
-                  decTestID="text-opacity-dec"
-                  incTestID="text-opacity-inc"
-                  label="Opacity"
-                  valueText={`${Math.round(curOpacity * 100)}%`}
-                  fraction={(curOpacity - 0.2) / 0.8}
-                  defaultFraction={1.0}
-                  styles={styles}
-                  onChangeFraction={f =>
-                    applyStyleToSelectedOverlay({
-                      opacity: Number(Math.max(0.2, Math.min(1.0, 0.2 + f * 0.8)).toFixed(2)),
-                    })
-                  }
-                  onDec={() =>
-                    applyStyleToSelectedOverlay({
-                      opacity: Number(Math.max(0.2, curOpacity - 0.15).toFixed(2)),
-                    })
-                  }
-                  onInc={() =>
-                    applyStyleToSelectedOverlay({
-                      opacity: Number(Math.min(1.0, curOpacity + 0.15).toFixed(2)),
-                    })
-                  }
-                />
-                <StudioProgressSlider
-                  sliderTestID="text-spacing-slider"
-                  decTestID="text-spacing-dec"
-                  incTestID="text-spacing-inc"
-                  label="Spacing"
-                  valueText={`${curSpacing.toFixed(1)}`}
-                  fraction={curSpacing / 4.0}
-                  defaultFraction={0}
-                  styles={styles}
-                  onChangeFraction={f =>
-                    applyStyleToSelectedOverlay({
-                      letter_spacing: Number(Math.max(0, Math.min(4.0, f * 4.0)).toFixed(1)),
-                    })
-                  }
-                  onDec={() =>
-                    applyStyleToSelectedOverlay({
-                      letter_spacing: Number(Math.max(0, curSpacing - 0.5).toFixed(1)),
-                    })
-                  }
-                  onInc={() =>
-                    applyStyleToSelectedOverlay({
-                      letter_spacing: Number(Math.min(4.0, curSpacing + 0.5).toFixed(1)),
-                    })
-                  }
-                />
-                <StudioProgressSlider
-                  sliderTestID="text-tilt-slider"
-                  decTestID="text-tilt-dec"
-                  incTestID="text-tilt-inc"
-                  label="Text Tilt"
-                  valueText={`${curTilt > 0 ? `+${curTilt}` : curTilt}°`}
-                  fraction={(curTilt + 15) / 30}
-                  defaultFraction={0.5}
-                  styles={styles}
-                  onChangeFraction={f => {
-                    const deg = Math.round(Math.max(-15, Math.min(15, -15 + f * 30)));
-                    setOverlayRotationDeg(deg);
-                    applyStyleToSelectedOverlay({ rotation_deg: deg });
-                  }}
-                  onDec={() => {
-                    const deg = Math.max(-15, curTilt - 3);
-                    setOverlayRotationDeg(deg);
-                    applyStyleToSelectedOverlay({ rotation_deg: deg });
-                  }}
-                  onInc={() => {
-                    const deg = Math.min(15, curTilt + 3);
-                    setOverlayRotationDeg(deg);
-                    applyStyleToSelectedOverlay({ rotation_deg: deg });
-                  }}
-                />
-
-                <Text style={styles.label}>Box Shape &amp; Placement</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
-                  {OVERLAY_BG_OPTIONS.map(bg => {
-                    const activeBg = overlayBgStyle === bg.id;
-                    const sampleBg =
-                      bg.id === 'pill_dark'
-                        ? '#090d16'
-                        : bg.id === 'glass'
-                          ? 'rgba(255,255,255,0.14)'
-                          : bg.id === 'highlight_pop'
-                            ? '#facc15'
-                            : bg.id === 'solid_neon'
-                              ? '#ec4899'
-                              : bg.id === 'block_3d'
-                                ? '#7c3aed'
-                                : bg.id === 'comic_pop'
-                                  ? '#dc2626'
-                                  : bg.id === 'gold_luxury'
-                                    ? '#1c1917'
-                                    : 'transparent';
-                    const sampleColor =
-                      bg.id === 'highlight_pop'
-                        ? '#090d16'
-                        : bg.id === 'gold_luxury'
-                          ? '#fde68a'
-                          : bg.id === 'neon_glow'
-                            ? '#22d3ee'
-                            : '#f8fafc';
-                    return (
-                      <Pressable
-                        key={bg.id}
-                        testID={`text-bg-${bg.id}`}
-                        onPress={() => {
-                          setOverlayBgStyle(bg.id);
-                          applyStyleToSelectedOverlay({ bg_style: bg.id, style: bg.id });
-                        }}
-                        style={[styles.bgVisualCard, activeBg && styles.visualTransitionCardActive]}
-                      >
-                        <View
-                          style={[
-                            styles.bgVisualPreview,
-                            {
-                              backgroundColor: sampleBg,
-                              borderColor:
-                                bg.id === 'neon_glow' || bg.id === 'outline_stroke'
-                                  ? '#22d3ee'
-                                  : bg.id === 'gold_luxury'
-                                    ? '#fde68a'
-                                    : 'rgba(255,255,255,0.28)',
-                              borderRadius: bg.id === 'pill_dark' || bg.id === 'glass' ? 99 : 6,
-                            },
-                          ]}
-                        >
-                          <Text style={[styles.bgVisualAa, { color: sampleColor }]}>Ab</Text>
-                        </View>
-                        <Text numberOfLines={1} style={[styles.aaFontName, activeBg && styles.miniPillTextActive]}>
-                          {bg.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-                <View style={styles.inspectorRow}>
-                  {[
-                    { label: 'Top', y: 14 },
-                    { label: 'Center', y: 48 },
-                    { label: 'Lower', y: 72 },
-                  ].map(pos => (
-                    <Pressable
-                      key={pos.label}
-                      onPress={() => {
-                        setOverlayPosY(pos.y);
-                        applyStyleToSelectedOverlay({ y_pct: pos.y });
-                      }}
-                      style={[styles.miniPill, overlayPosY === pos.y && styles.miniPillActive]}
-                    >
-                      <Text style={[styles.miniPillText, overlayPosY === pos.y && styles.miniPillTextActive]}>
-                        {pos.label}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-              </View>
-            );
-          })()}
-
-          {textSubTab === 'animate' && (() => {
-            const activeOv = overlays.find(o => o.overlay_id === selectedOverlayId) ?? overlays[0];
-            const curAnim = activeOv?.animation ?? 'none';
-            return (
-              <View style={styles.subTabBody}>
-                <Text style={styles.label}>
-                  Motion{activeOv ? ` · ${activeOv.text}` : ''}
-                </Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
-                  {TEXT_ANIM_OPTIONS.map(an => {
-                    const active = curAnim === an.id;
-                    return (
-                      <Pressable
-                        key={an.id}
-                        testID={`text-anim-${an.id}`}
-                        onPress={() => {
-                          if (activeOv) {
-                            handleUpdateOverlayTiming(activeOv.overlay_id, { animation: an.id });
-                          }
-                        }}
-                        style={[styles.effectCard, active && styles.effectCardActive]}
-                      >
-                        <TextMotionGraphic
-                          motionId={an.id}
-                          accent={active ? theme.primary : '#f8fafc'}
-                        />
-                        <Text numberOfLines={1} style={[styles.effectTitle, active && styles.miniPillTextActive]}>
-                          {an.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-                {activeOv && (
-                  <View style={styles.inspectorRow}>
-                    <Pressable
-                      testID="text-anim-full-btn"
-                      onPress={() =>
-                        handleUpdateOverlayTiming(activeOv.overlay_id, {
-                          start_sec: 0,
-                          end_sec: Number(computedTotalDuration.toFixed(2)),
-                        })
-                      }
-                      style={styles.miniPill}
-                    >
-                      <Text style={styles.miniPillText}>Full Video</Text>
-                    </Pressable>
-                    <Pressable
-                      onPress={() => handleDuplicateOverlay(activeOv)}
-                      style={styles.miniPill}
-                    >
-                      <Text style={styles.miniPillText}>Duplicate Text</Text>
-                    </Pressable>
-                  </View>
-                )}
-              </View>
-            );
-          })()}
-
-          {textSubTab === 'captions' && (
-            <View style={styles.subTabBody}>
+            {overlays.length > 0 && (
               <View style={styles.inspectorRow}>
-                <Pressable
-                  testID="captions-visibility-btn"
-                  onPress={() =>
-                    commitBlueprint({
-                      ...blueprint,
-                      captions: { ...blueprint.captions, enabled: !(blueprint.captions.enabled ?? true) },
-                    })
-                  }
-                  style={[styles.actionPill, (blueprint.captions.enabled ?? true) && styles.actionPillActive]}
-                >
-                  <StudioIcon
-                    name={(blueprint.captions.enabled ?? true) ? 'eye' : 'eyeOff'}
-                    size={13}
-                    color={(blueprint.captions.enabled ?? true) ? theme.onPrimary : theme.primary}
-                  />
-                  <Text
-                    style={[
-                      styles.actionPillText,
-                      (blueprint.captions.enabled ?? true) && styles.actionPillTextActive,
-                    ]}
-                  >
-                    {(blueprint.captions.enabled ?? true) ? 'Captions ON' : 'Captions OFF'}
-                  </Text>
-                </Pressable>
-                {[
-                  { label: 'Top', pos: 'top' as const, y: 22 },
-                  { label: 'Mid', pos: 'mid' as const, y: 48 },
-                  { label: 'Bottom', pos: 'bottom' as const, y: 74 },
-                ].map(pos => {
-                  const activePos = Math.abs(blueprint.captions.position_y_pct - pos.y) < 8;
+                {overlays.map(ov => {
+                  const sel = selectedOverlayId === ov.overlay_id;
                   return (
-                    <Pressable
-                      key={pos.label}
-                      testID={`captions-pos-${pos.label.toLowerCase()}`}
-                      onPress={() =>
-                        commitBlueprint({
-                          ...blueprint,
-                          captions: { ...blueprint.captions, position_y_pct: pos.y },
-                        })
-                      }
-                      style={[styles.captionPhoneBtn, activePos && styles.miniPillActive]}
-                    >
-                      <CaptionPositionPhone pos={pos.pos} active={activePos} accent={theme.primary} />
-                      <Text style={[styles.miniPillText, activePos && styles.miniPillTextActive]}>
-                        {pos.label}
-                      </Text>
-                    </Pressable>
+                    <View key={ov.overlay_id} style={[styles.ovlChipBtn, sel && styles.ovlChipBtnActive]}>
+                      <Pressable
+                        onPress={() => {
+                          setSelectedOverlayId(ov.overlay_id);
+                          setCustomOverlayInput(ov.text);
+                          seekTo(ov.start_sec);
+                        }}
+                      >
+                        <Text style={styles.ovlChipText}>{ov.text}</Text>
+                      </Pressable>
+                      <Pressable
+                        testID={`ovl-full-dur-${ov.overlay_id}`}
+                        accessibilityLabel={`Stretch ${ov.text} to video end`}
+                        onPress={() =>
+                          handleUpdateOverlayTiming(ov.overlay_id, {
+                            start_sec: 0,
+                            end_sec: computedTotalDuration,
+                          })
+                        }
+                        style={styles.ovlFullBtn}
+                      >
+                        <Text style={styles.ovlFullText}>Full</Text>
+                      </Pressable>
+                      <Pressable
+                        testID={`dup-ovl-chip-${ov.overlay_id}`}
+                        accessibilityLabel={`Duplicate ${ov.text}`}
+                        onPress={() => handleDuplicateOverlay(ov)}
+                        style={styles.ovlFullBtn}
+                      >
+                        <Text style={styles.ovlFullText}>Dup</Text>
+                      </Pressable>
+                      <Pressable
+                        testID={`remove-ovl-chip-${ov.overlay_id}`}
+                        accessibilityLabel={`Delete ${ov.text}`}
+                        hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                        onPress={() => handleRemoveOverlay(ov.overlay_id)}
+                        style={styles.ovlChipDeleteBtn}
+                      >
+                        <StudioIcon name="trash" size={11} color={theme.dangerText} />
+                      </Pressable>
+                    </View>
                   );
                 })}
               </View>
-
-              <View style={styles.inspectorRow}>
-                <Text style={styles.label}>Highlight:</Text>
-                {['#fde047', '#38bdf8', '#f472b6', '#34d399', '#ffffff'].map(hex => (
-                  <Pressable
-                    key={hex}
-                    onPress={() => setCaptionHighlightHex(hex)}
-                    style={[
-                      styles.colorSwatchBtn,
-                      { backgroundColor: hex },
-                      captionHighlightHex === hex && styles.colorSwatchActive,
-                    ]}
-                  />
-                ))}
-              </View>
-
-              <View style={styles.styleGrid}>
-                {CAPTION_STYLES.map(st => {
-                  const active = blueprint.captions.template_id === st.id;
-                  return (
-                    <Pressable
-                      key={st.id}
-                      testID={`caption-style-${st.id}`}
-                      onPress={() =>
-                        commitBlueprint({
-                          ...blueprint,
-                          captions: { ...blueprint.captions, template_id: st.id },
-                        })
-                      }
-                      style={[styles.styleChip, active && styles.styleChipActive, { gap: 5 }]}
-                    >
-                      <CaptionStyleVisualCard styleId={st.id} accentHex={captionHighlightHex} />
-                      <View style={styles.rowBetween}>
-                        <Text style={styles.styleChipTitle}>{st.label}</Text>
-                      </View>
-                    </Pressable>
-                  );
-                })}
-              </View>
-
-              <View style={styles.chipWrap}>
-                {blueprint.captions.words.map(w => (
-                  <Pressable
-                    key={w.word_id}
-                    onPress={() => handleToggleWord(w.word_id)}
-                    style={[styles.wordChip, w.deleted && styles.wordChipDeleted]}
-                  >
-                    <Text
-                      style={[
-                        styles.wordText,
-                        w.emphasis && styles.wordEmphasis,
-                        w.deleted && styles.wordDeleted,
-                      ]}
-                    >
-                      {w.text}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            </View>
-          )}
+            )}
+          </View>
         </View>
       )}
 
       {/* TOOL 7: 3-TAB STICKERS STUDIO (EMOJIS | STICKERS | GIF) */}
+      <TextStudioModal
+        visible={textStudioModalOpen}
+        initialTab={textSubTab === 'add' ? 'style' : textSubTab}
+        onChangeTab={tab => setTextSubTab(tab)}
+        onClose={() => {
+          setTextStudioModalOpen(false);
+          setTextSubTab('add');
+        }}
+        theme={theme}
+        sliderStyles={styles}
+        planId={planId}
+        onRequestUpgrade={onRequestUpgrade}
+        activeOv={overlays.find(o => o.overlay_id === selectedOverlayId) ?? overlays[0]}
+        totalDuration={computedTotalDuration}
+        overlayFontStyle={overlayFontStyle}
+        overlayFontSize={overlayFontSize}
+        overlayColor={overlayColor}
+        overlayBgStyle={overlayBgStyle}
+        overlayPosY={overlayPosY}
+        overlayRotationDeg={overlayRotationDeg}
+        overlayShadow={overlayShadow}
+        onSelectFontStyle={setOverlayFontStyle}
+        onSelectFontSize={setOverlayFontSize}
+        onSelectColor={setOverlayColor}
+        onSelectBgStyle={setOverlayBgStyle}
+        onSelectPosY={setOverlayPosY}
+        onSelectRotationDeg={setOverlayRotationDeg}
+        onSelectShadow={setOverlayShadow}
+        onApplyPatch={applyStyleToSelectedOverlay}
+        onUpdateOverlay={handleUpdateOverlayTiming}
+        onDuplicateOverlay={handleDuplicateOverlay}
+        captions={blueprint.captions}
+        captionHighlightHex={captionHighlightHex}
+        onChangeHighlightHex={setCaptionHighlightHex}
+        onPatchCaptions={patch =>
+          commitBlueprint({
+            ...blueprint,
+            captions: { ...blueprint.captions, ...patch },
+          })
+        }
+        onToggleWord={handleToggleWord}
+        onRestoreAllWords={() =>
+          commitBlueprint({
+            ...blueprint,
+            captions: {
+              ...blueprint.captions,
+              words: blueprint.captions.words.map(w => ({ ...w, deleted: false })),
+            },
+          })
+        }
+        renderColorBoard={({ testID, selectedHex, onPickColor, onClose }) => (
+          <ColorSpectrumBoard
+            testID={testID}
+            huge
+            selectedHex={selectedHex}
+            borderColor={theme.border}
+            onPickColor={onPickColor}
+            onClose={onClose}
+          />
+        )}
+      />
       <StickersScreenModal
         visible={activeTool === 'stickers'}
         theme={theme}
@@ -10461,9 +10474,9 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       </ScrollView>
       )}
 
-      {/* ZONE 5: FIXED BOTTOM EDITING FEATURE PANEL (hidden in dedicated Text screen) */}
-      {!fullscreenPreview && activeTool !== 'text' && (
-      <View style={styles.toolRailWrap}>
+      {/* ZONE 5: FIXED BOTTOM EDITING FEATURE PANEL (shown in default view; hidden while a tab screen is open) */}
+      {!fullscreenPreview && activeTool === null && (
+      <View testID="bottom-tab-bar" style={styles.toolRailWrap}>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -12062,6 +12075,7 @@ const createStyles = (t: ThemePalette) =>
     workspacePaneSnug: { flexGrow: 0, flexShrink: 1, maxHeight: 265 },
     workspacePaneSnugFull: { flexGrow: 0, flexShrink: 1, maxHeight: 272 },
     workspacePaneSnugTimeline: { flexGrow: 0, flexShrink: 1, maxHeight: 215 },
+    workspacePaneTextStudio: { flexGrow: 0, flexShrink: 1, maxHeight: 380 },
     aiStripPane: { flexGrow: 0, maxHeight: 46 },
     workspaceBody: { paddingBottom: 2, gap: 4 },
     sheetHandleWrap: {
@@ -12693,21 +12707,68 @@ const createStyles = (t: ThemePalette) =>
     thumbCardLabel: { color: t.textPrimary, fontSize: 10, fontWeight: '800' },
     thumbCardLabelActive: { color: t.primary },
     thumbCardSub: { color: t.textMuted, fontSize: 9 },
-    // Standard Text Studio Tabs
-    textSubTabTrack: {
+    textLauncherRow: {
       flexDirection: 'row',
-      backgroundColor: t.surfaceSubtle,
+      gap: 6,
+    },
+    textLauncherCard: {
+      flex: 1,
+      paddingVertical: 8,
+      paddingHorizontal: 6,
       borderRadius: RADII.md,
-      padding: 3,
-      gap: 4,
+      backgroundColor: t.surfaceSubtle,
       borderWidth: 1,
       borderColor: t.border,
+      alignItems: 'center',
+      gap: 3,
     },
-    textSubTabBtn: { flex: 1, paddingVertical: 7, borderRadius: RADII.sm, alignItems: 'center' },
+    textLauncherIconWrap: {
+      width: 26,
+      height: 26,
+      borderRadius: 13,
+      backgroundColor: t.primarySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    textLauncherTitle: {
+      color: t.textPrimary,
+      fontSize: 11,
+      fontWeight: '800',
+    },
+    textLauncherSub: {
+      color: t.textMuted,
+      fontSize: 9,
+      fontWeight: '600',
+    },
+    // Standard Text Studio Tabs
+    textSubTabTrack: {
+      backgroundColor: t.surfaceSubtle,
+      borderRadius: RADII.md,
+      borderWidth: 1,
+      borderColor: t.border,
+      flexGrow: 0,
+    },
+    textSubTabTrackContent: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      padding: 4,
+      gap: 6,
+    },
+    textSubTabBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      paddingHorizontal: 13,
+      paddingVertical: 7,
+      borderRadius: RADII.sm,
+    },
     textSubTabBtnActive: { backgroundColor: t.primary },
     textSubTabText: { color: t.textMuted, fontSize: 11, fontWeight: '800' },
     textSubTabTextActive: { color: t.onPrimary },
-    subTabBody: { gap: 9 },
+    textVerticalScrollCompact: { maxHeight: 195 },
+    textVerticalScrollExpanded: { maxHeight: 295 },
+    textVerticalScrollBody: { paddingBottom: 18, gap: 12 },
+    subTabBody: { gap: 12 },
     aaFontCard: {
       width: 68,
       paddingVertical: 10,

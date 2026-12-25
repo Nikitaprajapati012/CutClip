@@ -32,6 +32,8 @@ jest.mock('react-native-svg', () => {
     Polygon: MockSvg,
     Polyline: MockSvg,
     Line: MockSvg,
+    Text: MockSvg,
+    TSpan: MockSvg,
   };
 });
 

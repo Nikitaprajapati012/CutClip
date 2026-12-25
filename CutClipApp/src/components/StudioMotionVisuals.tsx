@@ -291,7 +291,7 @@ export function TransitionDiagramGraphic({
   );
 }
 
-/** Visual kinetic diagram for Text Motion options. */
+/** Visual kinetic diagram for Text Motion options (In / Out / Loop). */
 export function TextMotionGraphic({
   motionId,
   accent = '#38bdf8',
@@ -299,54 +299,147 @@ export function TextMotionGraphic({
   motionId: string;
   accent?: string;
 }): React.JSX.Element {
-  if (motionId === 'typewriter') {
-    return (
-      <Svg width={28} height={22} viewBox="0 0 28 22" fill="none">
-        <Rect x="3" y="6" width="17" height="10" rx="2.5" stroke="rgba(255,255,255,0.35)" strokeWidth="1.4" />
-        <Line x1="7" y1="11" x2="16" y2="11" stroke={accent} strokeWidth="2.2" strokeLinecap="round" />
-        <Line x1="22" y1="5" x2="22" y2="17" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" />
-      </Svg>
-    );
+  switch (motionId) {
+    case 'none':
+      return (
+        <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
+          <Circle cx="16" cy="12" r="7.5" stroke="rgba(255,255,255,0.35)" strokeWidth="1.6" strokeDasharray="3 2.5" />
+          <Line x1="11" y1="17" x2="21" y2="7" stroke="rgba(255,255,255,0.45)" strokeWidth="1.6" strokeLinecap="round" />
+        </Svg>
+      );
+    case 'typewriter':
+      return (
+        <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
+          <Rect x="3" y="6" width="19" height="12" rx="3" stroke="rgba(255,255,255,0.32)" strokeWidth="1.4" />
+          <Line x1="7" y1="12" x2="17" y2="12" stroke={accent} strokeWidth="2.4" strokeLinecap="round" />
+          <Line x1="25" y1="5" x2="25" y2="19" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" />
+        </Svg>
+      );
+    case 'fade':
+    case 'fade_out':
+    case 'dissolve_out':
+      return (
+        <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
+          <Circle cx="11" cy="12" r="5" fill={accent} opacity={motionId === 'fade' ? 0.3 : 0.95} />
+          <Circle cx="16" cy="12" r="5" fill={accent} opacity={0.6} />
+          <Circle cx="21" cy="12" r="5" fill={accent} opacity={motionId === 'fade' ? 0.95 : 0.25} />
+        </Svg>
+      );
+    case 'pop':
+    case 'pop_out':
+    case 'elastic_zoom':
+    case 'zoom_out':
+      return (
+        <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
+          <Rect x="8" y="6" width="16" height="12" rx="3.5" stroke={accent} strokeWidth="1.8" />
+          <Path d="M4 5L7.5 8.5M28 5L24.5 8.5M4 19L7.5 15.5M28 19L24.5 15.5" stroke="#ffffff" strokeWidth="1.7" strokeLinecap="round" />
+        </Svg>
+      );
+    case 'kinetic_drop':
+      return (
+        <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
+          <Path d="M16 4V16M11.5 12L16 16.5L20.5 12" stroke={accent} strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
+          <Line x1="7" y1="20" x2="25" y2="20" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" />
+        </Svg>
+      );
+    case 'slide_up':
+    case 'slide_up_out':
+      return (
+        <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
+          <Path d="M16 19V5M11 9.5L16 4.5L21 9.5" stroke={accent} strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
+          <Line x1="8" y1="20" x2="24" y2="20" stroke="rgba(255,255,255,0.4)" strokeWidth="1.5" strokeLinecap="round" />
+        </Svg>
+      );
+    case 'slide_down':
+    case 'slide_down_out':
+      return (
+        <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
+          <Path d="M16 5V19M11 14.5L16 19.5L21 14.5" stroke={accent} strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
+          <Line x1="8" y1="4" x2="24" y2="4" stroke="rgba(255,255,255,0.4)" strokeWidth="1.5" strokeLinecap="round" />
+        </Svg>
+      );
+    case 'slide_left':
+      return (
+        <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
+          <Path d="M25 12H7M12 7.5L7 12L12 16.5" stroke={accent} strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
+        </Svg>
+      );
+    case 'slide_right':
+    case 'wipe_out':
+      return (
+        <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
+          <Path d="M7 12H25M20 7.5L25 12L20 16.5" stroke={accent} strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
+        </Svg>
+      );
+    case 'blur_in':
+    case 'shimmer':
+      return (
+        <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
+          <Rect x="4" y="6" width="24" height="12" rx="6" fill={`${accent}26`} stroke={accent} strokeWidth="1.4" />
+          <Path d="M11 12L15 8L19 12L15 16Z" fill="#ffffff" />
+          <Circle cx="22" cy="9" r="1.5" fill={accent} />
+        </Svg>
+      );
+    case 'roll_in':
+    case 'flip_out':
+      return (
+        <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
+          <Path d="M9 14C9 9.5 12.2 6.5 16.5 6.5C20.5 6.5 23.5 9.2 23.5 13" stroke={accent} strokeWidth="2.2" strokeLinecap="round" />
+          <Path d="M20.5 11.5L23.5 14L26 11" stroke="#ffffff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        </Svg>
+      );
+    case 'bounce':
+    case 'bounce_loop':
+    case 'rubber_band':
+      return (
+        <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
+          <Path d="M4 17C8 7 12 7 15 17C17.5 11 21 11 24 17L28 13" stroke={accent} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        </Svg>
+      );
+    case 'glitch_flicker':
+      return (
+        <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
+          <Rect x="4" y="5" width="16" height="3.2" rx="1.6" fill="#22d3ee" />
+          <Rect x="11" y="10.5" width="17" height="3.2" rx="1.6" fill="#f472b6" />
+          <Rect x="6" y="16" width="18" height="3.2" rx="1.6" fill="#ffffff" />
+        </Svg>
+      );
+    case 'tracking':
+      return (
+        <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
+          <Path d="M10 12H4M4 12L6.8 9.2M4 12L6.8 14.8" stroke={accent} strokeWidth="2" strokeLinecap="round" />
+          <Path d="M22 12H28M28 12L25.2 9.2M28 12L25.2 14.8" stroke={accent} strokeWidth="2" strokeLinecap="round" />
+          <Circle cx="16" cy="12" r="2.5" fill="#ffffff" />
+        </Svg>
+      );
+    case 'pulse':
+    case 'heartbeat':
+      return (
+        <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
+          <Path d="M3 13H9L12.5 6L16.5 18L20 10L23 13H29" stroke={accent} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        </Svg>
+      );
+    case 'neon_flash':
+      return (
+        <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
+          <Path d="M17.5 4L10 13.5H16L14.5 20L22 10.5H16L17.5 4Z" fill={accent} stroke="#ffffff" strokeWidth="1.2" strokeLinejoin="round" />
+        </Svg>
+      );
+    case 'tilt_swing':
+    case 'vibrate':
+      return (
+        <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
+          <Path d="M7 15L11 8L16 16L21 8L25 15" stroke={accent} strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+        </Svg>
+      );
+    case 'wave_float':
+    default:
+      return (
+        <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
+          <Path d="M3 13C7 5.5 11.5 5.5 16 13C20.5 20.5 25 20.5 29 13" stroke={accent} strokeWidth="2.3" strokeLinecap="round" />
+        </Svg>
+      );
   }
-  if (motionId === 'slide_up' || motionId === 'bounce' || motionId === 'elastic_zoom') {
-    return (
-      <Svg width={28} height={22} viewBox="0 0 28 22" fill="none">
-        <Path d="M14 18V5M9.5 9.5L14 5L18.5 9.5" stroke={accent} strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
-        <Line x1="7" y1="19" x2="21" y2="19" stroke="rgba(255,255,255,0.4)" strokeWidth="1.5" strokeLinecap="round" />
-      </Svg>
-    );
-  }
-  if (motionId === 'glitch_flicker') {
-    return (
-      <Svg width={28} height={22} viewBox="0 0 28 22" fill="none">
-        <Rect x="4" y="5" width="15" height="3" rx="1.5" fill="#22d3ee" />
-        <Rect x="9" y="10" width="15" height="3" rx="1.5" fill="#f472b6" />
-        <Rect x="5" y="15" width="16" height="3" rx="1.5" fill="#ffffff" />
-      </Svg>
-    );
-  }
-  if (motionId === 'tracking') {
-    return (
-      <Svg width={28} height={22} viewBox="0 0 28 22" fill="none">
-        <Path d="M9 11H4M4 11L6.5 8.5M4 11L6.5 13.5" stroke={accent} strokeWidth="2" strokeLinecap="round" />
-        <Path d="M19 11H24M24 11L21.5 8.5M24 11L21.5 13.5" stroke={accent} strokeWidth="2" strokeLinecap="round" />
-        <Circle cx="14" cy="11" r="2.2" fill="#ffffff" />
-      </Svg>
-    );
-  }
-  if (motionId === 'wave_float' || motionId === 'pulse') {
-    return (
-      <Svg width={28} height={22} viewBox="0 0 28 22" fill="none">
-        <Path d="M3 12C6.5 5 10.5 5 14 12C17.5 19 21.5 19 25 12" stroke={accent} strokeWidth="2.3" strokeLinecap="round" />
-      </Svg>
-    );
-  }
-  return (
-    <Svg width={28} height={22} viewBox="0 0 28 22" fill="none">
-      <Circle cx="14" cy="11" r="7" stroke={accent} strokeWidth="2" strokeDasharray={motionId === 'none' ? '3 2' : undefined} />
-      {motionId !== 'none' && <Circle cx="14" cy="11" r="2.6" fill="#ffffff" />}
-    </Svg>
-  );
 }
 
 /** Mini 2-word live caption visual preview card. */
@@ -357,43 +450,135 @@ export function CaptionStyleVisualCard({
   styleId: string;
   accentHex?: string;
 }): React.JSX.Element {
-  const isBoxed = styleId === 'high_contrast_fb' || styleId === 'karaoke_pill';
-  const isNeon = styleId === 'neon_glow';
+  const isPill = styleId === 'karaoke_pill';
+  const isBoxSweep = styleId === 'box_highlight' || styleId === 'high_contrast_fb';
+  const isNeon = styleId === 'neon_glow' || styleId === 'glow_karaoke';
   const isSerif = styleId === 'cream_serif';
-  const isCinema = styleId === 'cinema_sub' || styleId === 'corporate_clean';
+  const isCinema = styleId === 'cinema_sub';
+  const isMono = styleId === 'mono_type';
+  const isTape = styleId === 'tape_callout';
+  const isGlass = styleId === 'glass_sub';
+  const isOutline = styleId === 'outline_bold';
+  const isWordPop = styleId === 'word_pop';
+  const isSlash = styleId === 'impact_slash';
+  const isUnderline = styleId === 'underline_sweep';
+  const isReelsGrad = styleId === 'reels_gradient';
+  const isCorporate = styleId === 'corporate_clean';
+
+  const stageBg = isNeon
+    ? '#070b18'
+    : isSerif
+      ? '#1c1917'
+      : isCinema
+        ? '#05070d'
+        : isGlass
+          ? '#1e293b'
+          : isTape
+            ? '#facc15'
+            : isMono
+              ? '#051a14'
+              : '#0b1120';
+
+  const borderCol = isNeon
+    ? '#22d3ee'
+    : isSerif
+      ? '#fde68a'
+      : isGlass
+        ? 'rgba(255,255,255,0.38)'
+        : isTape
+          ? '#020617'
+          : isMono
+            ? '#34d399'
+            : 'rgba(255,255,255,0.14)';
 
   return (
     <View
       style={[
         visStyles.capStageMini,
-        isBoxed && { backgroundColor: '#020617', borderColor: accentHex },
-        isNeon && { backgroundColor: '#090d16', borderColor: '#22d3ee' },
-        isSerif && { backgroundColor: '#1c1917', borderColor: '#fde68a' },
+        {
+          backgroundColor: stageBg,
+          borderColor: borderCol,
+          borderRadius: isGlass ? 12 : 8,
+          transform: isTape ? [{ rotate: '-2deg' }] : undefined,
+        },
       ]}
     >
-      <Text style={visStyles.capMiniRow}>
+      {isCorporate && (
+        <View
+          style={{
+            position: 'absolute',
+            left: 8,
+            top: 9,
+            bottom: 9,
+            width: 2.5,
+            borderRadius: 2,
+            backgroundColor: accentHex,
+          }}
+        />
+      )}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
         <Text
           style={[
             visStyles.capMiniBase,
-            isSerif && { fontFamily: 'serif', fontStyle: 'italic' },
-            isCinema && { fontWeight: '500', letterSpacing: 1.1 },
-          ]}
-        >
-          WATCH{' '}
-        </Text>
-        <Text
-          style={[
-            visStyles.capMiniHighlight,
             {
-              color: isBoxed ? '#020617' : isNeon ? '#22d3ee' : accentHex,
-              backgroundColor: isBoxed ? accentHex : 'transparent',
+              color: isTape ? '#090d16' : isMono ? '#a7f3d0' : '#f8fafc',
+              fontSize: isCinema ? 9 : 10,
             },
-            isSerif && { fontFamily: 'serif', fontWeight: '700' },
+            isSerif && { fontFamily: 'serif', fontStyle: 'italic' },
+            isCinema && { fontWeight: '500', letterSpacing: 1.4 },
+            isMono && { fontFamily: 'monospace' },
+            isOutline && {
+              textShadowColor: '#020617',
+              textShadowRadius: 2,
+              textShadowOffset: { width: 1, height: 1 },
+            },
           ]}
         >
-          {isBoxed ? ' THIS ' : 'THIS'}
+          {isSlash ? 'NEW /' : isCinema ? 'FILM' : 'WATCH'}
         </Text>
-      </Text>
+        <View
+          style={[
+            (isPill || isBoxSweep) && {
+              backgroundColor: accentHex,
+              paddingHorizontal: 4,
+              paddingVertical: 1,
+              borderRadius: isPill ? 99 : 3,
+            },
+            isUnderline && {
+              borderBottomWidth: 2,
+              borderBottomColor: accentHex,
+              paddingBottom: 1,
+            },
+          ]}
+        >
+          <Text
+            style={[
+              visStyles.capMiniHighlight,
+              {
+                color: isPill || isBoxSweep
+                  ? '#090d16'
+                  : isTape
+                    ? '#dc2626'
+                    : isReelsGrad
+                      ? '#fb7185'
+                      : isNeon
+                        ? '#22d3ee'
+                        : accentHex,
+                fontSize: isWordPop ? 12 : isCinema ? 9 : 10,
+              },
+              isSerif && { fontFamily: 'serif', fontWeight: '800' },
+              isMono && { fontFamily: 'monospace' },
+              isNeon && {
+                textShadowColor: '#22d3ee',
+                textShadowRadius: 6,
+                textShadowOffset: { width: 0, height: 0 },
+              },
+            ]}
+          >
+            {isSlash ? 'DROP' : isCinema ? 'SCENE' : 'THIS'}
+          </Text>
+        </View>
+      </View>
     </View>
   );
 }

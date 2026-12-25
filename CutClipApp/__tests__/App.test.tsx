@@ -236,6 +236,15 @@ test('App renders create hub with 3 bottom tabs, separate SettingsScreen with UI
   }
 });
 
+async function closeActiveToolIfOpen(tree: ReactTestRenderer.ReactTestRenderer) {
+  const doneBtns = tree.root.findAllByProps({ testID: 'panel-done-btn' });
+  if (doneBtns.length > 0) {
+    await ReactTestRenderer.act(() => {
+      doneBtns[0].props.onPress();
+    });
+  }
+}
+
 test('TimelineEditorView supports split, motion, and filter tools', async () => {
   const bpWithSeg: CompositionBlueprint = {
     ...SAMPLE_BLUEPRINT,
@@ -295,9 +304,19 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   expect(tree.root.findByProps({ testID: 'parallel-time-ruler' })).toBeTruthy();
 
   // Open Edit drawer while Parallel Video / Text / Music streams stay synced above (icon-first Clip Edit, zero label clutter)
+  expect(tree.root.findByProps({ testID: 'bottom-tab-bar' })).toBeTruthy();
+  await closeActiveToolIfOpen(tree);
   const trimTab = tree.root.findByProps({ testID: 'editor-tool-trim' });
   await ReactTestRenderer.act(() => {
     trimTab.props.onPress();
+  });
+  expect(tree.root.findAllByProps({ testID: 'bottom-tab-bar' })).toHaveLength(0);
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'panel-back-btn' }).props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'bottom-tab-bar' })).toBeTruthy();
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'editor-tool-trim' }).props.onPress();
   });
   expect(tree.root.findByProps({ testID: 'parallel-timeline-studio' })).toBeTruthy();
   expect(tree.root.findByProps({ testID: 'parallel-timeline-scroll' }).props.scrollEnabled).toBe(true);
@@ -347,6 +366,7 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   expect(latestBp.timeline_segments.length).toBe(4);
 
   // Speed uses interactive progress bar slider & unified ✓ / ✓✓ apply scope
+  await closeActiveToolIfOpen(tree);
   const speedTab = tree.root.findByProps({ testID: 'editor-tool-speed' });
   await ReactTestRenderer.act(() => {
     speedTab.props.onPress();
@@ -378,6 +398,7 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   expect(latestBp.timeline_segments.every(s => s.speed === 0.25)).toBe(true);
 
   // CutFit Canvas & Background tool
+  await closeActiveToolIfOpen(tree);
   const canvasTab = tree.root.findByProps({ testID: 'editor-tool-canvas' });
   await ReactTestRenderer.act(() => {
     canvasTab.props.onPress();
@@ -418,6 +439,7 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   });
   expect(latestBp.canvas.frame_style).toBe('polaroid');
 
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-background' }).props.onPress();
   });
@@ -452,6 +474,12 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   expect(latestBp.timeline_segments.some(s => (s.clip_background?.background_padding ?? 0) > 0)).toBe(true);
 
   // Tapping Video View plays/pauses cleanly even right after applying features (e.g. Background, Mask, Crop)
+  await closeActiveToolIfOpen(tree);
+  const seg1Container = tree.root.findByProps({ testID: 'video-clip-seg_001' });
+  const seg1SelectBtn = seg1Container.findAll(n => typeof n.props?.onPress === 'function')[0];
+  await ReactTestRenderer.act(() => {
+    seg1SelectBtn.props.onPress();
+  });
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-mask' }).props.onPress();
   });
@@ -469,6 +497,7 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   expect(tree.root.findByProps({ testID: 'mock-video-player' }).props.paused).toBe(pausedBefore);
 
   // Animate expanded 32 FX & live effect + visual transition card
+  await closeActiveToolIfOpen(tree);
   const animateTab = tree.root.findByProps({ testID: 'editor-tool-animate' });
   await ReactTestRenderer.act(() => {
     animateTab.props.onPress();
@@ -485,6 +514,7 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   expect(latestBp.timeline_segments.some(s => s.transition_in === 'glitch_wipe')).toBe(true);
 
   // Text tool + Parallel draggable/resizable bar + Clean delete (no Appear/Dismiss panel at end, no text examples)
+  await closeActiveToolIfOpen(tree);
   const textTab = tree.root.findByProps({ testID: 'editor-tool-text' });
   await ReactTestRenderer.act(() => {
     textTab.props.onPress();
@@ -559,10 +589,16 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
     styleSubTab.props.onPress();
   });
   const styleJson = JSON.stringify(tree.toJSON());
-  expect(styleJson).toContain('Font Family Preview');
-  expect(styleJson).toContain('Neon Glow');
-  expect(styleJson).toContain('Comic Pop');
-  expect(styleJson).toContain('Gold Luxe');
+  expect(styleJson).toContain('Styles');
+  expect(styleJson).toContain('Fill');
+  expect(styleJson).toContain('Border');
+  expect(styleJson).toContain('Glow & 3D');
+  expect(styleJson).toContain('Shadow');
+  expect(styleJson).toContain('Label');
+  expect(styleJson).toContain('Font');
+  expect(styleJson).toContain('Settings');
+  expect(styleJson).toContain('Brutalist');
+  expect(styleJson).toContain('Studio Glass');
 
   const captionsSubTab = tree.root.findByProps({ testID: 'text-subtab-captions' });
   await ReactTestRenderer.act(() => {
@@ -573,16 +609,19 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
     capVisBtn.props.onPress();
   });
   expect(latestBp.captions.enabled).toBe(false);
-  const capTopBtn = tree.root.findByProps({ testID: 'captions-pos-top' });
   await ReactTestRenderer.act(() => {
-    capTopBtn.props.onPress();
+    tree.root.findByProps({ testID: 'captions-sec-style' }).props.onPress();
   });
-  expect(latestBp.captions.position_y_pct).toBe(22);
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'captions-uppercase-toggle' }).props.onPress();
+  });
+  expect(latestBp.captions.uppercase).toBe(true);
 
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'panel-done-btn' }).props.onPress();
   });
   // Interactive visual Crop frame in video view + Zoom progress bar slider (no label clutter)
+  await closeActiveToolIfOpen(tree);
   const transformTab = tree.root.findByProps({ testID: 'editor-tool-transform' });
   await ReactTestRenderer.act(() => {
     transformTab.props.onPress();
@@ -602,6 +641,7 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   expect(tree.root.findAllByProps({ testID: 'rotate-cw-btn' })).toHaveLength(0);
 
   // 3-Tab Stickers Studio (Emojis | Stickers | GIF) + Live Search
+  await closeActiveToolIfOpen(tree);
   const stickersTab = tree.root.findByProps({ testID: 'editor-tool-stickers' });
   await ReactTestRenderer.act(() => {
     stickersTab.props.onPress();
@@ -679,13 +719,14 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
 
   // Merged Filters & Effects + Per-Clip vs Apply All
   expect(tree.root.findAllByProps({ testID: 'editor-tool-effects' })).toHaveLength(0);
+  await closeActiveToolIfOpen(tree);
   const filterTab = tree.root.findByProps({ testID: 'editor-tool-filter' });
   await ReactTestRenderer.act(() => {
     filterTab.props.onPress();
   });
   expect(tree.root.findByProps({ testID: 'filter-strength-slider' })).toBeTruthy();
   const filterJson = JSON.stringify(tree.toJSON());
-  expect(filterJson).toContain('Filters &');
+  expect(filterJson).toContain('Filters');
   const scopeOneBtn = tree.root.findByProps({ testID: 'apply-scope-one-btn' });
   await ReactTestRenderer.act(() => {
     scopeOneBtn.props.onPress();
@@ -719,6 +760,7 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   expect(tree.root.findByProps({ testID: 'stage-fx-cinema_bars' })).toBeTruthy();
 
   // Expanded 24-track Music & SFX panel + Volume progress sliders + Resizable/Draggable Music Stream timing + Beat Visualizer
+  await closeActiveToolIfOpen(tree);
   const audioTab = tree.root.findByProps({ testID: 'editor-tool-audio' });
   await ReactTestRenderer.act(() => {
     audioTab.props.onPress();
@@ -755,6 +797,7 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   expect(latestBp.audio_mix.vocal_chain.voice_fx).toBe('chipmunk');
 
   // Pro Color Adjust tool (Brightness, Contrast, Saturation, Warmth, Vignette, Highlights, Matte Fade)
+  await closeActiveToolIfOpen(tree);
   const adjustTab = tree.root.findByProps({ testID: 'editor-tool-adjust' });
   await ReactTestRenderer.act(() => {
     adjustTab.props.onPress();
@@ -772,6 +815,7 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   expect(tree.root.findByProps({ testID: 'stage-fx-matte' })).toBeTruthy();
 
   // Frame Mask & Clip Opacity tool (including diamond/heart mask + feather + aperture + invert)
+  await closeActiveToolIfOpen(tree);
   const maskTab = tree.root.findByProps({ testID: 'editor-tool-mask' });
   await ReactTestRenderer.act(() => {
     maskTab.props.onPress();
@@ -794,6 +838,7 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   expect(latestBp.timeline_segments.some(s => (s.mask_scale ?? 1) < 1)).toBe(true);
 
   // Enhanced PIP Cutout Studio (presets, diamond/pill shape, flip H, border width, parallel track, duplicate, opacity, rotate)
+  await closeActiveToolIfOpen(tree);
   const pipTab = tree.root.findByProps({ testID: 'editor-tool-pip' });
   await ReactTestRenderer.act(() => {
     pipTab.props.onPress();
@@ -923,6 +968,7 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   expect((latestBp.pip_overlays ?? []).length).toBe(0);
 
   // Dedicated Rotate & Straighten tool + Apply All
+  await closeActiveToolIfOpen(tree);
   const rotateTab = tree.root.findByProps({ testID: 'editor-tool-rotate' });
   await ReactTestRenderer.act(() => {
     rotateTab.props.onPress();
@@ -947,6 +993,7 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   expect(latestBp.timeline_segments.every(s => (s.fine_rotate_deg ?? 0) > 0)).toBe(true);
 
   // Clip Fade & Slip Window inside Edit tool
+  await closeActiveToolIfOpen(tree);
   const trimReopenTab = tree.root.findByProps({ testID: 'editor-tool-trim' });
   await ReactTestRenderer.act(() => {
     trimReopenTab.props.onPress();
@@ -963,9 +1010,9 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   });
   expect(latestBp.timeline_segments[0].source_start_sec).toBeGreaterThanOrEqual(prevStart0);
 
-  // Toggle active tool off to keep Parallel Multi-Stream Timeline cleanly visible
+  // Close active tool via Done to return to default Parallel Multi-Stream Timeline + bottom tab bar
   await ReactTestRenderer.act(() => {
-    trimReopenTab.props.onPress();
+    tree.root.findByProps({ testID: 'panel-done-btn' }).props.onPress();
   });
   expect(tree.root.findByProps({ testID: 'parallel-timeline-studio' })).toBeTruthy();
 
@@ -1242,6 +1289,7 @@ test('TimelineEditorView uses collapsible timeline & scroll expand/collapse feat
   });
 
   // 1. Clicking Canvas auto-collapses the multi-track timeline (spacious Canvas panel)
+  await closeActiveToolIfOpen(tree);
   const canvasBtn = tree.root.findByProps({ testID: 'editor-tool-canvas' });
   await ReactTestRenderer.act(() => {
     canvasBtn.props.onPress();
@@ -1258,6 +1306,7 @@ test('TimelineEditorView uses collapsible timeline & scroll expand/collapse feat
   expect(tree.root.findByProps({ testID: 'parallel-timeline-studio' })).toBeTruthy();
 
   // 2. Switching to Text keeps compact timeline + supports scroll-down expand & scroll-up collapse
+  await closeActiveToolIfOpen(tree);
   const textBtn = tree.root.findByProps({ testID: 'editor-tool-text' });
   await ReactTestRenderer.act(() => {
     textBtn.props.onPress();
@@ -1438,6 +1487,7 @@ test('Speed tool, source-to-timeline progress mapping, high-speed stepped mode, 
   });
 
   // 1. Open Speed tool and raise seg_spd_1 speed to 2x (4.0s source -> 2.0s timeline)
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-speed' }).props.onPress();
   });
@@ -1541,6 +1591,7 @@ test('CutFit Audio Studio Screen supports multi-track waveform, music search, SF
   });
 
   // 1. Open Audio tool -> shows multi-track waveform + Audio Studio action tiles
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-audio' }).props.onPress();
   });
@@ -1669,6 +1720,7 @@ test('Live & local audio import, Extract Audio, and Ready-Made Video Templates f
   expect(tree.root.findByProps({ testID: 'live-bg-music-player' })).toBeTruthy();
 
   // 2. Open Audio -> Music -> Import Local Audio
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-audio' }).props.onPress();
   });
@@ -2038,6 +2090,7 @@ test('Enhanced Mask, PIP, Text, Stickers, Audio, Speed, Adjust, and Rotate tabs 
   });
 
   // 1. Mask tab: Linear / Filmstrip, Angle slider, Feather presets & stage resize handle
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-mask' }).props.onPress();
   });
@@ -2056,6 +2109,7 @@ test('Enhanced Mask, PIP, Text, Stickers, Audio, Speed, Adjust, and Rotate tabs 
   expect(tree.root.findByProps({ testID: 'stage-mask-resize-handle' })).toBeTruthy();
 
   // 2. PIP tab: Import Media button, Snap Align, Shadow toggle & Motion FX
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-pip' }).props.onPress();
   });
@@ -2076,11 +2130,15 @@ test('Enhanced Mask, PIP, Text, Stickers, Audio, Speed, Adjust, and Rotate tabs 
   expect(latestBp.pip_overlays?.[0].frozen).toBe(true);
 
   // 3. Text tab: Quick Hook, Style Combos, Spacing/Opacity & Motion sub-tab
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-text' }).props.onPress();
   });
   await ReactTestRenderer.act(() => {
-    tree.root.findByProps({ testID: 'text-quick-hook-step01' }).props.onPress();
+    tree.root.findByProps({ testID: 'overlay-text-input' }).props.onChangeText('STEP 01');
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'add-overlay-btn' }).props.onPress();
   });
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'text-subtab-style' }).props.onPress();
@@ -2089,7 +2147,13 @@ test('Enhanced Mask, PIP, Text, Stickers, Audio, Speed, Adjust, and Rotate tabs 
     tree.root.findByProps({ testID: 'text-combo-editorial_serif' }).props.onPress();
   });
   await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'text-subtab-settings' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'text-align-left' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'text-opacity-preset-55' }).props.onPress();
   });
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'text-subtab-animate' }).props.onPress();
@@ -2106,6 +2170,7 @@ test('Enhanced Mask, PIP, Text, Stickers, Audio, Speed, Adjust, and Rotate tabs 
     tree.root.findByProps({ testID: 'panel-done-btn' }).props.onPress();
   });
   // 4. Stickers tab: Recent strip, Latest badges, Flip H, Duplicate & Opacity
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-stickers' }).props.onPress();
   });
@@ -2127,6 +2192,7 @@ test('Enhanced Mask, PIP, Text, Stickers, Audio, Speed, Adjust, and Rotate tabs 
   expect(stk?.opacity).toBeLessThan(1.0);
 
   // 5. Audio Quick Strip, Speed numeric pills, Adjust Look Preset & Rotate Tilt
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-audio' }).props.onPress();
   });
@@ -2135,6 +2201,7 @@ test('Enhanced Mask, PIP, Text, Stickers, Audio, Speed, Adjust, and Rotate tabs 
   });
   expect(latestBp.audio_mix.bg_music.duck_enabled).toBe(false);
 
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-speed' }).props.onPress();
   });
@@ -2144,6 +2211,7 @@ test('Enhanced Mask, PIP, Text, Stickers, Audio, Speed, Adjust, and Rotate tabs 
   });
   expect(latestBp.timeline_segments[0].speed).toBeGreaterThan(1);
 
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-adjust' }).props.onPress();
   });
@@ -2152,6 +2220,7 @@ test('Enhanced Mask, PIP, Text, Stickers, Audio, Speed, Adjust, and Rotate tabs 
   });
   expect(latestBp.profile.warmth).toBe(0.2);
 
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-rotate' }).props.onPress();
   });
@@ -2184,6 +2253,7 @@ test('Upgraded Stickers keyword search, Creative Text Styles/Tilt/Typewriter, an
   });
 
   // 1. Stickers: Emoji subgroup filters + semantic keyword search ('happy', 'money') + glass/editorial sub-variant
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-stickers' }).props.onPress();
   });
@@ -2222,11 +2292,15 @@ test('Upgraded Stickers keyword search, Creative Text Styles/Tilt/Typewriter, an
   expect(latestBp.stickers?.[1].sub_variant).toBe('glass');
 
   // 2. Text: Visual style combos (hollow_outline / block_punch), Tilt, Shadow & Typewriter Motion
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-text' }).props.onPress();
   });
   await ReactTestRenderer.act(() => {
-    tree.root.findByProps({ testID: 'text-quick-hook-grwm' }).props.onPress();
+    tree.root.findByProps({ testID: 'overlay-text-input' }).props.onChangeText('GRWM ✦');
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'add-overlay-btn' }).props.onPress();
   });
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'text-subtab-style' }).props.onPress();
@@ -2235,10 +2309,28 @@ test('Upgraded Stickers keyword search, Creative Text Styles/Tilt/Typewriter, an
     tree.root.findByProps({ testID: 'text-combo-hollow_outline' }).props.onPress();
   });
   await ReactTestRenderer.act(() => {
-    tree.root.findByProps({ testID: 'text-tilt-inc' }).props.onPress();
+    tree.root.findByProps({ testID: 'style-cat-effects' }).props.onPress();
   });
   await ReactTestRenderer.act(() => {
-    tree.root.findByProps({ testID: 'text-shadow-toggle' }).props.onPress();
+    tree.root.findByProps({ testID: 'text-glitch-strong' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'style-cat-shadow' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'text-shadow-preset-drop' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'style-cat-border' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'text-border-width-inc' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'text-subtab-settings' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'text-tilt-inc' }).props.onPress();
   });
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'text-subtab-animate' }).props.onPress();
@@ -2246,10 +2338,27 @@ test('Upgraded Stickers keyword search, Creative Text Styles/Tilt/Typewriter, an
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'text-anim-typewriter' }).props.onPress();
   });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'motion-dir-out' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'text-anim-fade_out' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'motion-dir-loop' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'text-anim-pulse' }).props.onPress();
+  });
   const styledOv = latestBp.overlays?.find(o => o.text === 'GRWM ✦');
-  expect(styledOv?.bg_style).toBe('outline_stroke');
+  expect(styledOv?.bg_style).toBe('none');
+  expect(styledOv?.stroke_width).toBe(3);
+  expect(styledOv?.glitch_offset).toBe(3);
+  expect(styledOv?.shadow).toBe(true);
   expect(styledOv?.rotation_deg).toBe(3);
   expect(styledOv?.animation).toBe('typewriter');
+  expect(styledOv?.animation_out).toBe('fade_out');
+  expect(styledOv?.animation_loop).toBe('pulse');
   const stageJson = JSON.stringify(tree.toJSON());
   expect(stageJson).toContain('GRWM ✦ ▏');
 
@@ -2257,6 +2366,7 @@ test('Upgraded Stickers keyword search, Creative Text Styles/Tilt/Typewriter, an
     tree.root.findByProps({ testID: 'panel-done-btn' }).props.onPress();
   });
   // 3. Categorized Visual FX Studio: Light category -> Prism Leak (light_leak) + FX Strength slider
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-filter' }).props.onPress();
   });
@@ -2341,6 +2451,7 @@ test('Smooth & Pro upgrades: 4x timeline zoom, frame step, split curtain, Auto M
   });
 
   // 3. Adjust 1-Tap AI Auto Master & Crop Camera Motion Keyframes (Push In)
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-adjust' }).props.onPress();
   });
@@ -2351,6 +2462,7 @@ test('Smooth & Pro upgrades: 4x timeline zoom, frame step, split curtain, Auto M
   expect(latestBp.profile.saturation).toBe(1.14);
   expect(latestBp.audio_mix.vocal_chain.eq_preset).toBe('studio_warmth_presence');
 
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-transform' }).props.onPress();
   });
@@ -2584,6 +2696,7 @@ test('Creator Interactive Stickers & Vector Animated GIFs work in picker and sta
   await ReactTestRenderer.act(() => {
     edTree = ReactTestRenderer.create(<Harness />);
   });
+  await closeActiveToolIfOpen(edTree);
   await ReactTestRenderer.act(() => {
     edTree.root.findByProps({ testID: 'editor-tool-stickers' }).props.onPress();
   });
@@ -2677,6 +2790,7 @@ test('Plan bifurcation gates Templates, Animations, Transitions, and AI Noise Ca
       />,
     );
   });
+  await closeActiveToolIfOpen(edTree);
   await ReactTestRenderer.act(() => {
     edTree.root.findByProps({ testID: 'editor-tool-animate' }).props.onPress();
   });
@@ -2959,6 +3073,7 @@ test('Sticker Studio supports 2027 collections, custom DIY maker, vectors tint, 
     );
   });
 
+  await closeActiveToolIfOpen(edTree);
   await ReactTestRenderer.act(() => {
     edTree.root.findByProps({ testID: 'editor-tool-stickers' }).props.onPress();
   });
@@ -3039,6 +3154,7 @@ test('Upgraded Visual Speed Ramps, Auto Clarity Filters, Visual VFX, Kinetic Ani
   });
 
   // 1. Speed Progress Bar only (no speed preset tiles / ramp tiles)
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-speed' }).props.onPress();
   });
@@ -3052,6 +3168,7 @@ test('Upgraded Visual Speed Ramps, Auto Clarity Filters, Visual VFX, Kinetic Ani
   expect(latestBp.timeline_segments[0]?.speed).toBe(0.75);
 
   // 2. Auto Clarity HD & Halo Bloom FX
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-filter' }).props.onPress();
   });
@@ -3082,6 +3199,7 @@ test('Upgraded Visual Speed Ramps, Auto Clarity Filters, Visual VFX, Kinetic Ani
   expect(latestBp.timeline_segments[0]?.clip_video_fx).toBe('halo_bloom');
 
   // 3. Expanded Animate whip_zoom & Visual Motion
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-animate' }).props.onPress();
   });
@@ -3091,6 +3209,7 @@ test('Upgraded Visual Speed Ramps, Auto Clarity Filters, Visual VFX, Kinetic Ani
   expect(latestBp.timeline_segments[0]?.animation_in).toBe('whip_zoom');
 
   // 4. Text Kinetic Tracking & Karaoke Caption Styles
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-text' }).props.onPress();
   });
@@ -3181,6 +3300,7 @@ test('Speed slider appears before Speed cards, Background Studio works cleanly, 
   });
 
   // 1. Speed tab: only speed progress bar & scale ruler rendered (no speed tiles)
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-speed' }).props.onPress();
   });
@@ -3191,6 +3311,7 @@ test('Speed slider appears before Speed cards, Background Studio works cleanly, 
   expect(speedJson.indexOf('speed-ramp-')).toBe(-1);
 
   // 1b. Adjust RGB Color Curves & Edit Blank Pause Clip
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-adjust' }).props.onPress();
   });
@@ -3204,6 +3325,7 @@ test('Speed slider appears before Speed cards, Background Studio works cleanly, 
   expect(latestBp.profile.color_curve?.channel).toBe('r');
   expect(latestBp.profile.color_curve?.shadows).toBe(0.3);
 
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-trim' }).props.onPress();
   });
@@ -3215,6 +3337,7 @@ test('Speed slider appears before Speed cards, Background Studio works cleanly, 
   expect(latestBp.timeline_segments.some(s => s.is_blank)).toBe(true);
 
   // 2. Background Studio tool in bottom dock updates bg swatch, enhanced blur backdrop, & pattern
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-background' }).props.onPress();
   });
@@ -3236,14 +3359,13 @@ test('Speed slider appears before Speed cards, Background Studio works cleanly, 
   expect(latestBp.timeline_segments.some(s => (s.clip_background?.background_padding ?? 0) > 0)).toBe(true);
 
   // 3. Close tool to show multi-clip timeline, select second clip, apply zoom_pop animation at clip start
-  await ReactTestRenderer.act(() => {
-    tree.root.findByProps({ testID: 'editor-tool-background' }).props.onPress();
-  });
+  await closeActiveToolIfOpen(tree);
   const clip2Container = tree.root.findByProps({ testID: 'video-clip-seg_a2' });
   const clip2SelectBtn = clip2Container.findAll(n => typeof n.props?.onPress === 'function')[0];
   await ReactTestRenderer.act(() => {
     clip2SelectBtn.props.onPress();
   });
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-animate' }).props.onPress();
   });
@@ -3253,6 +3375,7 @@ test('Speed slider appears before Speed cards, Background Studio works cleanly, 
   expect(latestBp.timeline_segments.find(s => s.segment_id === 'seg_a2')?.animation_in).toBe('zoom_pop');
 
   // 4. Audio Studio screen: 4 bottom options (Music, Music Effect, Record Audio, AI Speech) + AI Speech clip + Undo & Done
+  await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-audio' }).props.onPress();
   });
