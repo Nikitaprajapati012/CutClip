@@ -288,7 +288,7 @@ export function applyReadyTemplateToBlueprint(
       sfx_cue: sfxCueId,
       clip_filter: tpl.filterId,
       clip_video_fx: tpl.videoFx,
-      crop_mode: seg.crop_mode ?? 'fill',
+      crop_mode: seg.crop_mode ?? 'fit',
       zoom_keyframes:
         outDur >= 2.0
           ? [

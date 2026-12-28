@@ -22,8 +22,9 @@ interface TextSettingsTabProps {
 
 const OPACITY_PRESETS: Array<{ label: string; value: number }> = [
   { label: '100%', value: 1.0 },
-  { label: '80%', value: 0.8 },
-  { label: '55%', value: 0.55 },
+  { label: '85%', value: 0.85 },
+  { label: '70%', value: 0.7 },
+  { label: '50%', value: 0.5 },
   { label: '30%', value: 0.3 },
 ];
 
@@ -51,6 +52,8 @@ export function TextSettingsTab({
   const curTilt = activeOv?.rotation_deg ?? overlayRotationDeg;
   const curPosY = activeOv?.y_pct ?? overlayPosY;
   const curPosX = activeOv?.x_pct ?? 50;
+  const curBlend = activeOv?.blend_mode ?? 'normal';
+  const curDurSec = activeOv ? Math.max(0.5, Number((activeOv.end_sec - activeOv.start_sec).toFixed(1))) : 4.0;
 
   const handleResetSettings = () => {
     onSelectFontSize(15);
@@ -194,21 +197,21 @@ export function TextSettingsTab({
         sliderTestID="text-size-slider"
         label="Size"
         valueText={`${Math.round(curFontSize)}px`}
-        fraction={(curFontSize - 11) / 31}
-        defaultFraction={4 / 31}
+        fraction={(curFontSize - 8) / 64}
+        defaultFraction={8 / 64}
         styles={sliderStyles}
         onChangeFraction={f => {
-          const s = Math.round(11 + f * 31);
+          const s = Math.round(8 + f * 64);
           onSelectFontSize(s);
           onApplyPatch({ font_size: s });
         }}
         onDec={() => {
-          const s = Math.max(11, curFontSize - 2);
+          const s = Math.max(8, curFontSize - 2);
           onSelectFontSize(s);
           onApplyPatch({ font_size: s });
         }}
         onInc={() => {
-          const s = Math.min(42, curFontSize + 2);
+          const s = Math.min(72, curFontSize + 2);
           onSelectFontSize(s);
           onApplyPatch({ font_size: s });
         }}
@@ -286,6 +289,34 @@ export function TextSettingsTab({
         }}
       />
 
+      {/* Blend Mode & Timing */}
+      <Text style={styles.sectionTitle}>Blend Mode &amp; Duration</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.actionsRow}>
+        {(
+          [
+            { id: 'normal', label: 'Normal' },
+            { id: 'screen', label: 'Screen' },
+            { id: 'overlay', label: 'Overlay' },
+            { id: 'soft', label: 'Soft' },
+            { id: 'vivid', label: 'Vivid' },
+          ] as const
+        ).map(bm => {
+          const active = curBlend === bm.id;
+          return (
+            <Pressable
+              key={bm.id}
+              testID={`text-blend-${bm.id}`}
+              onPress={() => onApplyPatch({ blend_mode: bm.id })}
+              style={[styles.actionChip, active && styles.actionChipActive]}
+            >
+              <Text style={[styles.actionChipText, active && styles.actionChipTextActive]}>
+                {bm.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
       {/* Quick Transform & Timing Actions */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.actionsRow}>
         <Pressable
@@ -297,25 +328,48 @@ export function TextSettingsTab({
             Center H
           </Text>
         </Pressable>
-        <Pressable
-          testID="text-settings-zero-tilt"
-          onPress={() => {
-            onSelectRotationDeg(0);
-            onApplyPatch({ rotation_deg: 0 });
-          }}
-          style={[styles.actionChip, curTilt === 0 && styles.actionChipActive]}
-        >
-          <Text style={[styles.actionChipText, curTilt === 0 && styles.actionChipTextActive]}>
-            0° Straight
-          </Text>
-        </Pressable>
+        {[-30, -15, 0, 15, 30].map(deg => (
+          <Pressable
+            key={`ang_${deg}`}
+            testID={`text-settings-angle-${deg}`}
+            onPress={() => {
+              onSelectRotationDeg(deg);
+              onApplyPatch({ rotation_deg: deg });
+            }}
+            style={[styles.actionChip, curTilt === deg && styles.actionChipActive]}
+          >
+            <Text style={[styles.actionChipText, curTilt === deg && styles.actionChipTextActive]}>
+              {deg > 0 ? `+${deg}°` : `${deg}°`}
+            </Text>
+          </Pressable>
+        ))}
+        {activeOv &&
+          [1, 2, 3, 4, 6, 8].map(sec => {
+            const active = Math.abs(curDurSec - sec) < 0.25;
+            return (
+              <Pressable
+                key={`dur_${sec}`}
+                testID={`text-settings-dur-${sec}`}
+                onPress={() =>
+                  onApplyPatch({
+                    end_sec: Number(Math.min(totalDuration, activeOv.start_sec + sec).toFixed(2)),
+                  })
+                }
+                style={[styles.actionChip, active && styles.actionChipActive]}
+              >
+                <Text style={[styles.actionChipText, active && styles.actionChipTextActive]}>
+                  {sec}s
+                </Text>
+              </Pressable>
+            );
+          })}
         {activeOv && (
           <Pressable
             testID="text-settings-full-dur"
             onPress={() => onApplyPatch({ start_sec: 0, end_sec: totalDuration })}
             style={styles.actionChip}
           >
-            <Text style={styles.actionChipText}>Full Duration</Text>
+            <Text style={styles.actionChipText}>Full Video</Text>
           </Pressable>
         )}
       </ScrollView>

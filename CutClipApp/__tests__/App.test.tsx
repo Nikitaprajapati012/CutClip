@@ -287,17 +287,28 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
     tree = ReactTestRenderer.create(<EditorHarness />);
   });
 
-  // CutFit Parallel Multi-Stream Timeline renders Video, Text, and Music together (no separate Tracks drawer/button)
+  // Main Video Timeline (activeTool === null) shows ONLY the Video clip timeline (hiding Text, Sticker, PIP, Music)
   expect(tree.root.findByProps({ testID: 'parallel-timeline-studio' })).toBeTruthy();
   expect(tree.root.findByProps({ testID: 'parallel-timeline-scroll' }).props.scrollEnabled).toBe(true);
   expect(tree.root.findByProps({ testID: 'horizontal-video-stream' })).toBeTruthy();
-  expect(tree.root.findByProps({ testID: 'overlay-timeline-track' })).toBeTruthy();
-  expect(tree.root.findByProps({ testID: 'music-timeline-track' })).toBeTruthy();
+  expect(tree.root.findAllByProps({ testID: 'overlay-timeline-track' })).toHaveLength(0);
+  expect(tree.root.findAllByProps({ testID: 'sticker-timeline-track' })).toHaveLength(0);
+  expect(tree.root.findAllByProps({ testID: 'music-timeline-track' })).toHaveLength(0);
   expect(tree.root.findByProps({ testID: 'clip-resize-left-seg_001' })).toBeTruthy();
   expect(tree.root.findByProps({ testID: 'clip-resize-right-seg_001' })).toBeTruthy();
+  expect(tree.root.findAllByProps({ testID: 'toggle-tracks-btn' })).toHaveLength(0);
+
+  // Selecting Music/Audio tab shows the Video clip timeline + Music stream
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'editor-tool-audio' }).props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'horizontal-video-stream' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'music-timeline-track' })).toBeTruthy();
   expect(tree.root.findByProps({ testID: 'music-resize-left' })).toBeTruthy();
   expect(tree.root.findByProps({ testID: 'music-resize-right' })).toBeTruthy();
-  expect(tree.root.findAllByProps({ testID: 'toggle-tracks-btn' })).toHaveLength(0);
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'close-audio-screen-btn' }).props.onPress();
+  });
 
   // Progress bar panel below video view removed; scrub via parallel time ruler & tap video for play/pause
   expect(tree.root.findAllByProps({ testID: 'stage-scrubber-bar' })).toHaveLength(0);
@@ -2153,7 +2164,7 @@ test('Enhanced Mask, PIP, Text, Stickers, Audio, Speed, Adjust, and Rotate tabs 
     tree.root.findByProps({ testID: 'text-align-left' }).props.onPress();
   });
   await ReactTestRenderer.act(() => {
-    tree.root.findByProps({ testID: 'text-opacity-preset-55' }).props.onPress();
+    tree.root.findByProps({ testID: 'text-opacity-preset-50' }).props.onPress();
   });
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'text-subtab-animate' }).props.onPress();
@@ -3403,5 +3414,261 @@ test('Speed slider appears before Speed cards, Background Studio works cleanly, 
 
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'close-audio-screen-btn' }).props.onPress();
+  });
+});
+
+test('Sticker Tab Screen supports icon tabs and all 6 categories (Import Photo, GIF, Sticker, Text, Emoji, Sound)', async () => {
+  let latestBp: CompositionBlueprint = {
+    ...SAMPLE_BLUEPRINT,
+    stickers: [],
+    sfx_events: [],
+    timeline_segments: [
+      {
+        segment_id: 'seg_stk_1',
+        clip_id: 'clip_stk_1',
+        is_hook: false,
+        source_start_sec: 0,
+        source_end_sec: 5,
+        timeline_start_sec: 0,
+        timeline_end_sec: 5,
+        speed: 1,
+        crop_mode: 'fit',
+        crop_focal_point: { x: 0.5, y: 0.5 },
+        zoom_keyframes: [],
+        transition_in: 'hard_cut',
+        sfx_cue: null,
+        excluded_by_user: false,
+      },
+    ],
+  };
+
+  const Harness = () => {
+    const [bp, setBp] = useState(latestBp);
+    return (
+      <TimelineEditorView
+        theme={DARK_PALETTE}
+        planId="pro_studio"
+        blueprint={bp}
+        proxyVideoUrl="http://127.0.0.1:8000/proxy.mp4"
+        onUpdateBlueprint={next => {
+          latestBp = next;
+          setBp(next);
+        }}
+        onNextSocial={() => {}}
+      />
+    );
+  };
+
+  let tree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    tree = ReactTestRenderer.create(<Harness />);
+  });
+  await closeActiveToolIfOpen(tree);
+
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'editor-tool-stickers' }).props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'stickers-studio-screen-modal' })).toBeTruthy();
+
+  // All 6 requested category tabs are present
+  expect(tree.root.findByProps({ testID: 'sticker-tab-import' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'sticker-tab-gif' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'sticker-tab-stickers' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'sticker-tab-text' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'sticker-tab-emojis' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'sticker-tab-sound' })).toBeTruthy();
+
+  // 1. Import Photo as Sticker tab
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'sticker-tab-import' }).props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'import-photo-sticker-panel' })).toBeTruthy();
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'photo-shape-circle' }).props.onPress();
+    tree.root.findByProps({ testID: 'photo-border-cyan' }).props.onPress();
+  });
+  await ReactTestRenderer.act(async () => {
+    await tree.root.findByProps({ testID: 'import-photo-sticker-btn' }).props.onPress();
+  });
+  const addPhotoBtn = tree.root.findAllByProps({ testID: 'add-photo-sticker-btn' });
+  if (addPhotoBtn.length > 0) {
+    await ReactTestRenderer.act(() => {
+      addPhotoBtn[0].props.onPress();
+    });
+    expect(latestBp.stickers?.some(s => s.variant === 'photo' && s.photo_shape === 'circle')).toBe(true);
+  }
+
+  // 2. Text Sticker tab
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'sticker-tab-text' }).props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'text-stickers-panel' })).toBeTruthy();
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'text-sticker-input' }).props.onChangeText('EPIC REVEAL');
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'add-text-sticker-btn' }).props.onPress();
+  });
+  expect(latestBp.stickers?.some(s => s.variant === 'text' && s.label === 'EPIC REVEAL')).toBe(true);
+
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'sticker-txt_wait_for_it' }).props.onPress();
+  });
+  expect(latestBp.stickers?.some(s => s.label === 'WAIT FOR IT...')).toBe(true);
+
+  // 3. Emoji tab with motion
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'sticker-tab-emojis' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'emoji-motion-bounce' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'sticker-em_fire' }).props.onPress();
+  });
+  expect(latestBp.stickers?.some(s => s.variant === 'emoji' && s.animation === 'bounce')).toBe(true);
+
+  // 4. Stickers with Sound tab (adds sticker + synced SFX event)
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'sticker-tab-sound' }).props.onPress();
+  });
+  expect(tree.root.findByProps({ testID: 'sound-stickers-panel' })).toBeTruthy();
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'sticker-snd_bell_sub' }).props.onPress();
+  });
+  expect(latestBp.stickers?.some(s => s.variant === 'sound' && s.sfx_id === 'ding')).toBe(true);
+  expect(latestBp.sfx_events?.some(e => e.sfx_id === 'ding')).toBe(true);
+
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'close-stickers-screen-btn' }).props.onPress();
+  });
+});
+
+test('Timeline renders separate TEXT and STICKER rows with one item per line', async () => {
+  const bpWithTextAndStickers: CompositionBlueprint = {
+    ...SAMPLE_BLUEPRINT,
+    timeline_segments: [
+      {
+        segment_id: 'seg_tl_1',
+        clip_id: 'clip_tl_1',
+        is_hook: false,
+        source_start_sec: 0,
+        source_end_sec: 6,
+        timeline_start_sec: 0,
+        timeline_end_sec: 6,
+        speed: 1,
+        crop_mode: 'fit',
+        crop_focal_point: { x: 0.5, y: 0.5 },
+        zoom_keyframes: [],
+        transition_in: 'hard_cut',
+        sfx_cue: null,
+        excluded_by_user: false,
+      },
+    ],
+    overlays: [
+      {
+        overlay_id: 'ov_line_1',
+        text: 'FIRST HOOK',
+        style: 'pill',
+        color_hex: '#ffffff',
+        start_sec: 0,
+        end_sec: 2.5,
+        x_pct: 50,
+        y_pct: 20,
+        scale: 1,
+      },
+      {
+        overlay_id: 'ov_line_2',
+        text: 'SECOND LINE',
+        style: 'neon',
+        color_hex: '#38bdf8',
+        start_sec: 1.0,
+        end_sec: 4.0,
+        x_pct: 50,
+        y_pct: 70,
+        scale: 1,
+      },
+    ],
+    stickers: [
+      {
+        sticker_id: 'stk_row_1',
+        emoji: '🔥',
+        label: 'FIRE',
+        variant: 'emoji',
+        start_sec: 0.5,
+        end_sec: 3.0,
+        x_pct: 50,
+        y_pct: 40,
+        scale: 1,
+        animation: 'pop',
+      },
+      {
+        sticker_id: 'stk_row_2',
+        emoji: '🔔',
+        label: 'SUBSCRIBE',
+        variant: 'sound',
+        sfx_id: 'ding',
+        sfx_label: 'Ding',
+        start_sec: 2.0,
+        end_sec: 5.0,
+        x_pct: 50,
+        y_pct: 60,
+        scale: 1,
+        animation: 'swing',
+      },
+    ],
+  };
+
+  let tree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    tree = ReactTestRenderer.create(
+      <TimelineEditorView
+        theme={DARK_PALETTE}
+        planId="pro_studio"
+        blueprint={bpWithTextAndStickers}
+        proxyVideoUrl="http://127.0.0.1:8000/proxy.mp4"
+        onUpdateBlueprint={() => {}}
+        onNextSocial={() => {}}
+      />,
+    );
+  });
+  await closeActiveToolIfOpen(tree);
+
+  // On main video timeline (no tab selected), only Video stream is shown
+  expect(tree.root.findByProps({ testID: 'horizontal-video-stream' })).toBeTruthy();
+  expect(tree.root.findAllByProps({ testID: 'overlay-timeline-track' })).toHaveLength(0);
+  expect(tree.root.findAllByProps({ testID: 'sticker-timeline-track' })).toHaveLength(0);
+  expect(tree.root.findAllByProps({ testID: 'music-timeline-track' })).toHaveLength(0);
+
+  // Selecting Text tab shows Video + TEXT row (one text per line) and hides Sticker/Music
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'editor-tool-text' }).props.onPress();
+  });
+  const textTrack = tree.root.findByProps({ testID: 'overlay-timeline-track' });
+  expect(tree.root.findByProps({ testID: 'timeline-label-text' })).toBeTruthy();
+  expect(tree.root.findAllByProps({ testID: 'sticker-timeline-track' })).toHaveLength(0);
+  expect(textTrack.findByProps({ testID: 'timeline-ovl-ov_line_1' })).toBeTruthy();
+  expect(textTrack.findByProps({ testID: 'timeline-ovl-ov_line_2' })).toBeTruthy();
+  expect(textTrack.findAllByProps({ testID: 'timeline-stk-stk_row_1' }).length).toBe(0);
+
+  // Selecting Stickers tab shows Video + STICKER row (one sticker per line) and hides Text/Music
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'panel-back-btn' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'editor-tool-stickers' }).props.onPress();
+  });
+  // Video stage, video+sticker timeline, and sticker options all render together inline
+  expect(tree.root.findByProps({ testID: 'video-stage-pressable' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'horizontal-video-stream' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'stickers-studio-screen-modal' })).toBeTruthy();
+  const stickerTrack = tree.root.findByProps({ testID: 'sticker-timeline-track' });
+  expect(tree.root.findByProps({ testID: 'timeline-label-sticker' })).toBeTruthy();
+  expect(tree.root.findAllByProps({ testID: 'overlay-timeline-track' })).toHaveLength(0);
+  expect(stickerTrack.findByProps({ testID: 'timeline-stk-stk_row_1' })).toBeTruthy();
+  expect(stickerTrack.findByProps({ testID: 'timeline-stk-stk_row_2' })).toBeTruthy();
+  expect(stickerTrack.findAllByProps({ testID: 'timeline-ovl-ov_line_1' }).length).toBe(0);
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'close-stickers-screen-btn' }).props.onPress();
   });
 });

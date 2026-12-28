@@ -329,6 +329,9 @@ export function TextMotionGraphic({
     case 'pop_out':
     case 'elastic_zoom':
     case 'zoom_out':
+    case 'expand_in':
+    case 'shrink_out':
+    case 'zoom_pulse':
       return (
         <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
           <Rect x="8" y="6" width="16" height="12" rx="3.5" stroke={accent} strokeWidth="1.8" />
@@ -336,6 +339,7 @@ export function TextMotionGraphic({
         </Svg>
       );
     case 'kinetic_drop':
+    case 'drop_bounce':
       return (
         <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
           <Path d="M16 4V16M11.5 12L16 16.5L20.5 12" stroke={accent} strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
@@ -382,6 +386,8 @@ export function TextMotionGraphic({
       );
     case 'roll_in':
     case 'flip_out':
+    case 'swing_in':
+    case 'swing_out':
       return (
         <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
           <Path d="M9 14C9 9.5 12.2 6.5 16.5 6.5C20.5 6.5 23.5 9.2 23.5 13" stroke={accent} strokeWidth="2.2" strokeLinecap="round" />
@@ -391,12 +397,15 @@ export function TextMotionGraphic({
     case 'bounce':
     case 'bounce_loop':
     case 'rubber_band':
+    case 'slide_bounce_out':
       return (
         <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
           <Path d="M4 17C8 7 12 7 15 17C17.5 11 21 11 24 17L28 13" stroke={accent} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
         </Svg>
       );
     case 'glitch_flicker':
+    case 'glitch_in':
+    case 'glitch_out':
       return (
         <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
           <Rect x="4" y="5" width="16" height="3.2" rx="1.6" fill="#22d3ee" />
@@ -420,6 +429,7 @@ export function TextMotionGraphic({
         </Svg>
       );
     case 'neon_flash':
+    case 'flicker':
       return (
         <Svg width={32} height={24} viewBox="0 0 32 24" fill="none">
           <Path d="M17.5 4L10 13.5H16L14.5 20L22 10.5H16L17.5 4Z" fill={accent} stroke="#ffffff" strokeWidth="1.2" strokeLinejoin="round" />

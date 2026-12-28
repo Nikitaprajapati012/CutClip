@@ -48,13 +48,13 @@ export function TextMotionTab({
   const activeAnimId = dirTab === 'in' ? curIn : dirTab === 'out' ? curOut : curLoop;
 
   const handleSelectAnim = (id: string) => {
-    if (!activeOv) return;
+    const targetId = activeOv?.overlay_id ?? '__new__';
     if (dirTab === 'in') {
-      onUpdateOverlay(activeOv.overlay_id, { animation: id });
+      onUpdateOverlay(targetId, { animation: id });
     } else if (dirTab === 'out') {
-      onUpdateOverlay(activeOv.overlay_id, { animation_out: id });
+      onUpdateOverlay(targetId, { animation_out: id });
     } else {
-      onUpdateOverlay(activeOv.overlay_id, { animation_loop: id });
+      onUpdateOverlay(targetId, { animation_loop: id });
     }
   };
 
@@ -116,7 +116,32 @@ export function TextMotionTab({
         })}
       </View>
 
-      {/* Animation Speed / Duration Slider */}
+      {/* Animation Speed Presets + Duration Slider */}
+      <View style={styles.actionsRow}>
+        {[
+          { label: '0.3s Fast', val: 0.3 },
+          { label: '0.5s Snappy', val: 0.5 },
+          { label: '0.8s Smooth', val: 0.8 },
+          { label: '1.2s Slow', val: 1.2 },
+        ].map(sp => {
+          const active = Math.abs(curDur - sp.val) < 0.05;
+          return (
+            <Pressable
+              key={sp.val}
+              testID={`text-motion-speed-${sp.val}`}
+              onPress={() => {
+                onUpdateOverlay(activeOv?.overlay_id ?? '__new__', { animation_duration_sec: sp.val });
+              }}
+              style={[styles.actionChip, active && styles.actionChipActive]}
+            >
+              <Text style={[styles.actionChipText, active && styles.actionChipTextActive]}>
+                {sp.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
       <StudioProgressSlider
         sliderTestID="text-motion-dur-slider"
         decTestID="text-motion-dur-dec"
@@ -282,10 +307,17 @@ function createStyles(t: ThemePalette) {
       borderWidth: 1,
       borderColor: t.border,
     },
+    actionChipActive: {
+      backgroundColor: t.primarySoft,
+      borderColor: t.primary,
+    },
     actionChipText: {
       color: t.textSecondary,
       fontSize: 10,
       fontWeight: '700',
+    },
+    actionChipTextActive: {
+      color: t.primary,
     },
   });
 }

@@ -55,7 +55,8 @@ export function TextCaptionsTab({
   const fontSize = captions.font_size ?? 14;
   const uppercase = captions.uppercase ?? false;
   const wordsPerLine = captions.words_per_line ?? 6;
-  const align = captions.align ?? 'center';
+  const boxStyle = captions.box_style ?? 'none';
+  const strokeStyle = captions.stroke_style ?? 'none';
   const deletedCount = captions.words.filter(w => w.deleted).length;
 
   const filteredTemplates = useMemo(() => {
@@ -127,7 +128,7 @@ export function TextCaptionsTab({
                 <Pressable
                   key={st.id}
                   testID={`caption-style-${st.id}`}
-                  onPress={() => onPatchCaptions({ template_id: st.id })}
+                  onPress={() => onPatchCaptions({ template_id: st.id, enabled: true })}
                   style={[styles.tplCard, active && styles.tplCardActive]}
                 >
                   <CaptionStyleVisualCard styleId={st.id} accentHex={activeHighlight} />
@@ -230,16 +231,80 @@ export function TextCaptionsTab({
             </Pressable>
           </View>
 
+          <View style={styles.inlineControlsRow}>
+            <View style={styles.segmentedGroup}>
+              {[
+                { id: 'none', label: 'No Box' },
+                { id: 'dark', label: 'Dark' },
+                { id: 'glass', label: 'Glass' },
+                { id: 'accent', label: 'Pop' },
+              ].map(bx => (
+                <Pressable
+                  key={bx.id}
+                  testID={`captions-box-${bx.id}`}
+                  onPress={() => onPatchCaptions({ box_style: bx.id as 'none' | 'dark' | 'glass' | 'accent' })}
+                  style={[styles.segPill, boxStyle === bx.id && styles.segPillActive]}
+                >
+                  <Text style={[styles.segPillText, boxStyle === bx.id && styles.segPillTextActive]}>
+                    {bx.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <View style={styles.segmentedGroup}>
+              {[
+                { id: 'none', label: 'No Edge' },
+                { id: 'thin', label: 'Edge' },
+                { id: 'bold', label: 'Bold' },
+              ].map(st => (
+                <Pressable
+                  key={st.id}
+                  testID={`captions-stroke-${st.id}`}
+                  onPress={() => onPatchCaptions({ stroke_style: st.id as 'none' | 'thin' | 'bold' })}
+                  style={[styles.segPill, strokeStyle === st.id && styles.segPillActive]}
+                >
+                  <Text style={[styles.segPillText, strokeStyle === st.id && styles.segPillTextActive]}>
+                    {st.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+
+          <View style={styles.inlineControlsRow}>
+            <View style={styles.segmentedGroup}>
+              {[
+                { label: 'Top', y: 22 },
+                { label: 'Mid', y: 48 },
+                { label: 'Bottom', y: 74 },
+              ].map(pos => {
+                const activePos = Math.abs(captions.position_y_pct - pos.y) < 8;
+                return (
+                  <Pressable
+                    key={pos.label}
+                    testID={`captions-pos-${pos.label.toLowerCase()}`}
+                    onPress={() => onPatchCaptions({ position_y_pct: pos.y })}
+                    style={[styles.segPill, activePos && styles.segPillActive]}
+                  >
+                    <Text style={[styles.segPillText, activePos && styles.segPillTextActive]}>
+                      {pos.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
           <StudioProgressSlider
             sliderTestID="captions-size-slider"
             label="Size"
             valueText={`${Math.round(fontSize)}px`}
-            fraction={(fontSize - 11) / 17}
-            defaultFraction={3 / 17}
+            fraction={(fontSize - 11) / 21}
+            defaultFraction={3 / 21}
             styles={sliderStyles}
-            onChangeFraction={f => onPatchCaptions({ font_size: Math.round(11 + f * 17) })}
+            onChangeFraction={f => onPatchCaptions({ font_size: Math.round(11 + f * 21) })}
             onDec={() => onPatchCaptions({ font_size: Math.max(11, fontSize - 1) })}
-            onInc={() => onPatchCaptions({ font_size: Math.min(28, fontSize + 1) })}
+            onInc={() => onPatchCaptions({ font_size: Math.min(32, fontSize + 1) })}
           />
         </View>
       )}

@@ -135,9 +135,16 @@ export interface StickerOverlay {
   sticker_id: string;
   emoji: string;
   label: string;
-  variant?: 'cta' | 'badge' | 'neon' | 'comic' | 'emoji' | 'gif';
+  variant?: 'cta' | 'badge' | 'neon' | 'comic' | 'emoji' | 'gif' | 'photo' | 'text' | 'sound';
   sub_variant?: string;
   svg_url?: string;
+  image_uri?: string;
+  photo_shape?: 'rect' | 'circle' | 'pill' | 'polaroid';
+  border_hex?: string;
+  border_width?: number;
+  sfx_id?: string;
+  sfx_label?: string;
+  sfx_volume?: number;
   bg_hex?: string;
   accent_hex?: string;
   opacity?: number;
@@ -229,6 +236,7 @@ export interface TextOverlayItem {
   pill_radius?: number;
   line_height_mult?: number;
   text_case?: 'none' | 'uppercase' | 'lowercase';
+  blend_mode?: 'normal' | 'screen' | 'overlay' | 'soft' | 'vivid';
   style_preset_id?: string;
   align?: 'left' | 'center' | 'right';
   animation?: string;
@@ -365,6 +373,8 @@ export interface CompositionBlueprint {
     uppercase?: boolean;
     words_per_line?: number;
     align?: 'left' | 'center' | 'right';
+    box_style?: 'none' | 'dark' | 'glass' | 'accent';
+    stroke_style?: 'none' | 'thin' | 'bold';
     words: CaptionWord[];
   };
   audio_mix: {

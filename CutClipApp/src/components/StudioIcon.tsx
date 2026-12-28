@@ -61,7 +61,9 @@ export type StudioIconName =
   | 'freeze'
   | 'duplicate'
   | 'reverse'
-  | 'mic';
+  | 'mic'
+  | 'image'
+  | 'smile';
 
 interface Props {
   name: StudioIconName;
@@ -430,6 +432,21 @@ export function StudioIcon({ name, size = 18, color = '#f8fafc' }: Props): React
         <>
           <Rect x="3" y="3" width="18" height="18" rx="3" {...strokeProps} />
           <Circle cx="12" cy="12" r="4.5" {...strokeProps} />
+        </>
+      )}
+      {name === 'image' && (
+        <>
+          <Rect x="3" y="4" width="18" height="16" rx="2.5" {...strokeProps} />
+          <Circle cx="8.5" cy="9.5" r="1.5" fill={color} />
+          <Path d="M21 15l-4.5-4.5L6 20" {...strokeProps} />
+        </>
+      )}
+      {name === 'smile' && (
+        <>
+          <Circle cx="12" cy="12" r="9.5" {...strokeProps} />
+          <Circle cx="9" cy="10" r="1" fill={color} />
+          <Circle cx="15" cy="10" r="1" fill={color} />
+          <Path d="M8.5 14.5a4 4 0 0 0 7 0" {...strokeProps} />
         </>
       )}
     </Svg>

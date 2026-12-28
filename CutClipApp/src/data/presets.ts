@@ -154,26 +154,37 @@ export const CAPTION_STYLES: Array<{
   { id: 'outline_bold', label: 'Sticker Edge', desc: 'Double Outline', accent: '#ffffff', category: 'Dynamic' },
   { id: 'impact_slash', label: 'Kinetic Slash', desc: 'High Energy', accent: '#f43f5e', category: 'Dynamic' },
   { id: 'comic_bubble', label: 'Comic Pop', desc: '3D Comic Edge', accent: '#facc15', category: 'Dynamic' },
+  { id: 'beast_punch', label: 'Creator Heavy', desc: 'Ultra Impact', accent: '#facc15', category: 'Dynamic' },
+  { id: 'tiktok_bold', label: 'TikTok Bold', desc: 'Crisp Shadow', accent: '#ffffff', category: 'Dynamic' },
+  { id: 'retro_arcade', label: 'Retro Arcade', desc: '3D Pixel Pop', accent: '#38bdf8', category: 'Dynamic' },
   // Karaoke
   { id: 'karaoke_pill', label: 'Karaoke Pill', desc: 'Active Word Pill', accent: '#34d399', category: 'Karaoke' },
   { id: 'box_highlight', label: 'Marker Sweep', desc: 'Color Sweep', accent: '#facc15', category: 'Karaoke' },
   { id: 'glow_karaoke', label: 'Glow Sync', desc: 'Neon Highlight', accent: '#38bdf8', category: 'Karaoke' },
   { id: 'underline_sweep', label: 'Laser Line', desc: 'Underline Sync', accent: '#a855f7', category: 'Karaoke' },
   { id: 'grad_sweep', label: 'Grad Sweep', desc: 'Gradient Active', accent: '#fb7185', category: 'Karaoke' },
+  { id: 'dual_tone', label: 'Dual Tone', desc: 'Split Contrast', accent: '#22d3ee', category: 'Karaoke' },
   // Social
   { id: 'high_contrast_fb', label: 'Boxed Social', desc: 'Silent-First', accent: '#fde047', category: 'Social' },
   { id: 'neon_glow', label: 'Cyber Neon', desc: 'Cyber Glow', accent: '#22d3ee', category: 'Social' },
   { id: 'reels_gradient', label: 'Reels Grad', desc: 'Sunset Accent', accent: '#fb7185', category: 'Social' },
   { id: 'tape_callout', label: 'Tape Tag', desc: 'Tilted Strip', accent: '#facc15', category: 'Social' },
+  { id: 'podcast_bold', label: 'Podcast Split', desc: 'Clean Contrast', accent: '#38bdf8', category: 'Social' },
+  { id: 'youtube_card', label: 'YT Card', desc: 'Red Accent Bar', accent: '#ef4444', category: 'Social' },
+  { id: 'news_ticker', label: 'Breaking Bar', desc: 'Live Strip', accent: '#f97316', category: 'Social' },
   // Minimal
   { id: 'aesthetic_minimal', label: 'Minimal', desc: 'Clean Sans', accent: '#f8fafc', category: 'Minimal' },
   { id: 'corporate_clean', label: 'Studio Lower', desc: 'Accent Rule', accent: '#38bdf8', category: 'Minimal' },
   { id: 'glass_sub', label: 'Apple Glass', desc: 'Frosted Pill', accent: '#e2e8f0', category: 'Minimal' },
   { id: 'vlog_clean', label: 'Vlog Sub', desc: 'Soft Shadow', accent: '#fde047', category: 'Minimal' },
+  { id: 'minimal_pill', label: 'Soft Pill', desc: 'Muted Badge', accent: '#a5b4fc', category: 'Minimal' },
+  { id: 'whisper_soft', label: 'Whisper', desc: 'Airy Light', accent: '#cbd5e1', category: 'Minimal' },
+  { id: 'clean_slate', label: 'Slate Bar', desc: 'Subtle Strip', accent: '#94a3b8', category: 'Minimal' },
   // Editorial
   { id: 'cream_serif', label: 'Vogue Serif', desc: 'Soft Italic', accent: '#fde68a', category: 'Editorial' },
   { id: 'cinema_sub', label: 'Cinema 2.35', desc: 'Wide Letter', accent: '#e2e8f0', category: 'Editorial' },
   { id: 'mono_type', label: 'Timecode', desc: 'Mono HUD', accent: '#34d399', category: 'Editorial' },
+  { id: 'highlight_box', label: 'Journal Box', desc: 'Warm Paper', accent: '#fef08a', category: 'Editorial' },
 ];
 
 export type FilterCategory = 'Enhance' | 'Cinema' | 'Portrait' | 'Vibrant' | 'Moody' | 'Retro' | 'B&W';
@@ -1064,6 +1075,7 @@ export const MUSIC_GENRES: string[] = SONG_LIBRARY.map(s => s.genre);
 export type StickerTab = 'emojis' | 'stickers' | 'gif';
 export type EmojiSubGroup = 'All' | 'Faces' | 'Hands' | 'Vibes' | 'Creator' | 'Travel';
 export type StickerCategory =
+  | 'Graphics'
   | 'Emojis'
   | 'IG Stories'
   | 'Seasonal'
@@ -1088,7 +1100,8 @@ export type StickerRenderStyle =
   | 'ig_poll'
   | 'ig_time'
   | 'polaroid'
-  | 'festive';
+  | 'festive'
+  | 'graphic';
 
 export type GifVectorStyle =
   | 'vinyl_spin'
@@ -1102,7 +1115,17 @@ export type GifVectorStyle =
   | 'glitch_scan'
   | 'bell_shake'
   | 'crown_glow'
-  | 'swipe_hand';
+  | 'swipe_hand'
+  | 'bolt_flash'
+  | 'star_chrome'
+  | 'diamond_gem'
+  | 'trophy_gold'
+  | 'speech_bubble'
+  | 'play_badge'
+  | 'verified_tick'
+  | 'sun_burst'
+  | 'crescent_moon'
+  | 'target_ring';
 
 export interface StudioStickerPreset {
   id: string;
@@ -1115,16 +1138,38 @@ export interface StudioStickerPreset {
   emojiGroup?: Exclude<EmojiSubGroup, 'All'>;
   subStyle?: StickerRenderStyle;
   gifStyle?: GifVectorStyle;
-  variant: 'cta' | 'badge' | 'neon' | 'comic' | 'emoji' | 'gif';
+  variant: 'cta' | 'badge' | 'neon' | 'comic' | 'emoji' | 'gif' | 'photo' | 'text' | 'sound';
   loopMotion?: 'pulse' | 'bounce' | 'float' | 'flash' | 'swing';
   bgHex: string;
   accentHex: string;
   keywords?: string[];
+  sfxId?: string;
+  sfxLabel?: string;
+  sfxCat?: 'Pop & UI' | 'Transitions' | 'Impacts';
+  sfxDurationSec?: number;
 }
 
 export const EMOJI_SUBGROUPS: EmojiSubGroup[] = ['All', 'Faces', 'Hands', 'Vibes', 'Creator', 'Travel'];
 
 export const STICKER_PACK: StudioStickerPreset[] = [
+  // Illustrated SVG Graphic Stickers (Visual-First, Zero Text Clutter)
+  { id: 'gfx_neon_heart', emoji: '♥', label: 'Heart', badgeText: '♥', category: 'Graphics', subStyle: 'graphic', gifStyle: 'heart_aura', variant: 'neon', bgHex: '#2e0618', accentHex: '#fb7185', keywords: ['heart', 'love', 'like', 'graphic'] },
+  { id: 'gfx_sparkle_burst', emoji: '✦', label: 'Sparkle', badgeText: '✦', category: 'Graphics', subStyle: 'graphic', gifStyle: 'sparkle_burst', variant: 'neon', bgHex: '#1e1b4b', accentHex: '#fde047', keywords: ['sparkle', 'magic', 'star', 'shine'] },
+  { id: 'gfx_chrome_star', emoji: '★', label: 'Star', badgeText: '★', category: 'Graphics', subStyle: 'graphic', gifStyle: 'star_chrome', variant: 'neon', bgHex: '#0f172a', accentHex: '#facc15', keywords: ['star', 'favorite', 'gold', 'rating'] },
+  { id: 'gfx_crown_gold', emoji: '👑', label: 'Crown', badgeText: '👑', category: 'Graphics', subStyle: 'graphic', gifStyle: 'crown_glow', variant: 'neon', bgHex: '#271a04', accentHex: '#fbbf24', keywords: ['crown', 'king', 'queen', 'vip'] },
+  { id: 'gfx_bolt_flash', emoji: '⚡', label: 'Bolt', badgeText: '⚡', category: 'Graphics', subStyle: 'graphic', gifStyle: 'bolt_flash', variant: 'neon', bgHex: '#1e1b4b', accentHex: '#38bdf8', keywords: ['bolt', 'lightning', 'energy', 'fast'] },
+  { id: 'gfx_fire_flame', emoji: '🔥', label: 'Flame', badgeText: '🔥', category: 'Graphics', subStyle: 'graphic', gifStyle: 'fire_flame', variant: 'neon', bgHex: '#431407', accentHex: '#fb923c', keywords: ['fire', 'flame', 'hot', 'lit'] },
+  { id: 'gfx_neon_arrow', emoji: '↗', label: 'Arrow', badgeText: '↗', category: 'Graphics', subStyle: 'graphic', gifStyle: 'neon_arrow', variant: 'neon', bgHex: '#082f49', accentHex: '#22d3ee', keywords: ['arrow', 'pointer', 'direction'] },
+  { id: 'gfx_diamond_gem', emoji: '💎', label: 'Gem', badgeText: '💎', category: 'Graphics', subStyle: 'graphic', gifStyle: 'diamond_gem', variant: 'neon', bgHex: '#0f172a', accentHex: '#38bdf8', keywords: ['diamond', 'gem', 'luxury'] },
+  { id: 'gfx_trophy_gold', emoji: '🏆', label: 'Trophy', badgeText: '🏆', category: 'Graphics', subStyle: 'graphic', gifStyle: 'trophy_gold', variant: 'neon', bgHex: '#271a04', accentHex: '#facc15', keywords: ['trophy', 'win', 'award'] },
+  { id: 'gfx_speech_bubble', emoji: '💬', label: 'Bubble', badgeText: '💬', category: 'Graphics', subStyle: 'graphic', gifStyle: 'speech_bubble', variant: 'badge', bgHex: '#1e293b', accentHex: '#f8fafc', keywords: ['chat', 'speech', 'bubble', 'talk'] },
+  { id: 'gfx_play_badge', emoji: '▶', label: 'Play', badgeText: '▶', category: 'Graphics', subStyle: 'graphic', gifStyle: 'play_badge', variant: 'neon', bgHex: '#450a0a', accentHex: '#ef4444', keywords: ['play', 'video', 'youtube'] },
+  { id: 'gfx_verified_tick', emoji: '✓', label: 'Verified', badgeText: '✓', category: 'Graphics', subStyle: 'graphic', gifStyle: 'verified_tick', variant: 'badge', bgHex: '#064e3b', accentHex: '#34d399', keywords: ['check', 'verified', 'done'] },
+  { id: 'gfx_sun_burst', emoji: '☀️', label: 'Sun', badgeText: '☀️', category: 'Graphics', subStyle: 'graphic', gifStyle: 'sun_burst', variant: 'neon', bgHex: '#431407', accentHex: '#facc15', keywords: ['sun', 'summer', 'bright'] },
+  { id: 'gfx_crescent_moon', emoji: '🌙', label: 'Moon', badgeText: '🌙', category: 'Graphics', subStyle: 'graphic', gifStyle: 'crescent_moon', variant: 'neon', bgHex: '#0f172a', accentHex: '#c084fc', keywords: ['moon', 'night', 'dream'] },
+  { id: 'gfx_target_ring', emoji: '◎', label: 'Target', badgeText: '◎', category: 'Graphics', subStyle: 'graphic', gifStyle: 'target_ring', variant: 'neon', bgHex: '#090d16', accentHex: '#f43f5e', keywords: ['target', 'focus', 'aim'] },
+  { id: 'gfx_vinyl_spin', emoji: '♫', label: 'Vinyl', badgeText: '♫', category: 'Graphics', subStyle: 'graphic', gifStyle: 'vinyl_spin', variant: 'neon', bgHex: '#111827', accentHex: '#34d399', keywords: ['vinyl', 'music', 'disc'] },
+
   // Creator Story Interactive-Style Stickers (10)
   { id: 'ig_location_city', emoji: '📍', label: 'LOCATION PIN', badgeText: '📍 GOLDEN HOUR SPOT', subText: 'CREATOR PIN', category: 'IG Stories', subStyle: 'ig_location', variant: 'badge', bgHex: '#ffffff', accentHex: '#7c3aed', keywords: ['reels', 'location', 'pin', 'place', 'travel'] },
   { id: 'ig_location_mumbai', emoji: '📍', label: 'CITY PIN', badgeText: '📍 MUMBAI · IN', subText: 'STORY LOCATION', category: 'IG Stories', subStyle: 'ig_location', variant: 'badge', bgHex: '#f8fafc', accentHex: '#e11d48', keywords: ['mumbai', 'india', 'city', 'location', 'reels'] },
@@ -1326,6 +1371,36 @@ export const STICKER_PACK: StudioStickerPreset[] = [
   { id: 'gif_spectrum', emoji: '〰', label: 'AUDIO WAVE', badgeText: 'SPECTRUM', subText: 'BASS PULSE', category: 'GIF', subGroup: 'Aesthetic FX', gifStyle: 'vinyl_spin', variant: 'gif', loopMotion: 'pulse', bgHex: '#0f172a', accentHex: '#2dd4bf', keywords: ['audio', 'wave', 'sound', 'spectrum'] },
 ];
 
+export const TEXT_STICKER_PRESETS: StudioStickerPreset[] = [
+  { id: 'txt_wait_for_it', emoji: '👀', label: 'WAIT FOR IT', badgeText: 'WAIT FOR IT...', subText: 'HOOK CALLOUT', category: 'CTA', subStyle: 'neon', variant: 'text', bgHex: '#0f172a', accentHex: '#38bdf8', keywords: ['wait', 'hook', 'text', 'callout'] },
+  { id: 'txt_pov', emoji: '🎬', label: 'POV TAG', badgeText: 'POV:', subText: 'STORYTELLING', category: 'IG Stories', subStyle: 'glass', variant: 'text', bgHex: '#1e1b4b', accentHex: '#e0e7ff', keywords: ['pov', 'story', 'reels', 'text'] },
+  { id: 'txt_grwm', emoji: '✨', label: 'GRWM', badgeText: 'GRWM ✨', subText: 'MORNING ROUTINE', category: 'Aesthetic', subStyle: 'editorial', variant: 'text', bgHex: '#1c1917', accentHex: '#fde047', keywords: ['grwm', 'aesthetic', 'vlog', 'text'] },
+  { id: 'txt_part_02', emoji: '»', label: 'PART 02', badgeText: 'PART 02 »', subText: 'SERIES TAG', category: 'CTA', subStyle: 'cta', variant: 'text', bgHex: '#9d174d', accentHex: '#fdf2f8', keywords: ['part 2', 'series', 'text'] },
+  { id: 'txt_unboxing', emoji: '📦', label: 'UNBOXING', badgeText: 'UNBOXING', subText: 'FIRST LOOK', category: 'Social', subStyle: 'comic', variant: 'text', bgHex: '#18181b', accentHex: '#facc15', keywords: ['unboxing', 'haul', 'review', 'text'] },
+  { id: 'txt_before_after', emoji: '⚡', label: 'BEFORE/AFTER', badgeText: 'BEFORE → AFTER', subText: 'TRANSFORMATION', category: 'CTA', subStyle: 'neon', variant: 'text', bgHex: '#090d16', accentHex: '#34d399', keywords: ['before', 'after', 'glowup', 'text'] },
+  { id: 'txt_top_3', emoji: '🏆', label: 'TOP 3 TIPS', badgeText: 'TOP 3 TIPS', subText: 'MUST SAVE', category: 'CTA', subStyle: 'cta', variant: 'text', bgHex: '#1e3a8a', accentHex: '#ffffff', keywords: ['top 3', 'tips', 'list', 'text'] },
+  { id: 'txt_shot_4k', emoji: '🎥', label: 'SHOT ON 4K', badgeText: 'SHOT ON 4K · 60FPS', subText: 'CINEMA GRADE', category: 'Studio', subStyle: 'studio', variant: 'text', bgHex: '#020617', accentHex: '#34d399', keywords: ['4k', 'camera', 'cinema', 'text'] },
+  { id: 'txt_bts', emoji: '🎞️', label: 'BTS', badgeText: 'BEHIND THE SCENES', subText: 'RAW CUT', category: 'Studio', subStyle: 'polaroid', variant: 'text', bgHex: '#f8fafc', accentHex: '#18181b', keywords: ['bts', 'behind the scenes', 'film', 'text'] },
+  { id: 'txt_tutorial', emoji: '💡', label: 'TUTORIAL', badgeText: 'STEP BY STEP', subText: 'HOW TO', category: 'Social', subStyle: 'glass', variant: 'text', bgHex: '#0f172a', accentHex: '#a78bfa', keywords: ['tutorial', 'how to', 'guide', 'text'] },
+  { id: 'txt_new_drop', emoji: '🔥', label: 'NEW DROP', badgeText: 'NEW VIDEO OUT NOW', subText: 'WATCH FULL', category: 'CTA', subStyle: 'neon', variant: 'text', bgHex: '#450a0a', accentHex: '#fb923c', keywords: ['new', 'drop', 'video', 'text'] },
+  { id: 'txt_no_filter', emoji: '🌿', label: 'NO FILTER', badgeText: 'NO FILTER · RAW', subText: 'TRUE COLOR', category: 'Aesthetic', subStyle: 'glass', variant: 'text', bgHex: '#064e3b', accentHex: '#a7f3d0', keywords: ['no filter', 'raw', 'natural', 'text'] },
+];
+
+export const SOUND_STICKER_PACK: StudioStickerPreset[] = [
+  { id: 'snd_bell_sub', emoji: '🔔', label: 'Subscribe Ding', badgeText: 'SUBSCRIBE 🔔', subText: 'Bell Ding · 0.6s', category: 'CTA', subStyle: 'graphic', gifStyle: 'bell_shake', variant: 'sound', loopMotion: 'swing', bgHex: '#7f1d1d', accentHex: '#fef08a', sfxId: 'ding', sfxLabel: 'Ding', sfxCat: 'Pop & UI', sfxDurationSec: 0.6, keywords: ['bell', 'subscribe', 'ding', 'sound'] },
+  { id: 'snd_pop_heart', emoji: '🫧', label: 'Heart Pop', badgeText: 'LOVE POP', subText: 'Bubble Pop · 0.4s', category: 'GIF', subStyle: 'graphic', gifStyle: 'heart_aura', variant: 'sound', loopMotion: 'pulse', bgHex: '#831843', accentHex: '#f9a8d4', sfxId: 'pop', sfxLabel: 'Pop', sfxCat: 'Pop & UI', sfxDurationSec: 0.35, keywords: ['heart', 'pop', 'bubble', 'sound'] },
+  { id: 'snd_shutter_rec', emoji: '📸', label: 'Snap Shutter', badgeText: 'CAPTURE · 4K', subText: 'Shutter · 0.3s', category: 'Studio', subStyle: 'graphic', gifStyle: 'rec_reticle', variant: 'sound', loopMotion: 'flash', bgHex: '#090d16', accentHex: '#38bdf8', sfxId: 'shutter', sfxLabel: 'Shutter', sfxCat: 'Pop & UI', sfxDurationSec: 0.3, keywords: ['camera', 'shutter', 'snap', 'photo', 'sound'] },
+  { id: 'snd_magic_sparkle', emoji: '✨', label: 'Magic Chime', badgeText: 'SPARKLE FX', subText: 'Chime · 0.9s', category: 'Aesthetic', subStyle: 'graphic', gifStyle: 'sparkle_burst', variant: 'sound', loopMotion: 'flash', bgHex: '#1e1b4b', accentHex: '#fde047', sfxId: 'magic_chime', sfxLabel: 'Sparkle', sfxCat: 'Pop & UI', sfxDurationSec: 0.9, keywords: ['sparkle', 'magic', 'chime', 'sound'] },
+  { id: 'snd_whoosh_arrow', emoji: '💨', label: 'Swipe Whoosh', badgeText: 'SWIPE NEXT', subText: 'Whoosh · 0.7s', category: 'CTA', subStyle: 'graphic', gifStyle: 'neon_arrow', variant: 'sound', loopMotion: 'float', bgHex: '#082f49', accentHex: '#22d3ee', sfxId: 'whoosh', sfxLabel: 'Whoosh', sfxCat: 'Transitions', sfxDurationSec: 0.7, keywords: ['whoosh', 'swipe', 'arrow', 'transition', 'sound'] },
+  { id: 'snd_glitch_zap', emoji: '⚡', label: 'Glitch Zap', badgeText: 'GLITCH CUT', subText: 'Electric Zap · 0.5s', category: 'GIF', subStyle: 'graphic', gifStyle: 'glitch_scan', variant: 'sound', loopMotion: 'flash', bgHex: '#164e63', accentHex: '#22d3ee', sfxId: 'glitch_zap', sfxLabel: 'Glitch', sfxCat: 'Transitions', sfxDurationSec: 0.5, keywords: ['glitch', 'zap', 'electric', 'sound'] },
+  { id: 'snd_bass_flame', emoji: '🥁', label: 'Bass Drop', badgeText: 'BEAT DROP', subText: 'Bass Drop · 1.4s', category: 'GIF', subStyle: 'graphic', gifStyle: 'eq_bars', variant: 'sound', loopMotion: 'bounce', bgHex: '#312e81', accentHex: '#a78bfa', sfxId: 'bass_drop', sfxLabel: 'Bass Drop', sfxCat: 'Impacts', sfxDurationSec: 1.4, keywords: ['bass', 'drop', 'beat', 'music', 'sound'] },
+  { id: 'snd_cinema_hit', emoji: '💥', label: 'Cinema Impact', badgeText: 'BOOM HIT', subText: 'Cinema Hit · 1.2s', category: 'Comic FX', subStyle: 'graphic', gifStyle: 'fire_flame', variant: 'sound', loopMotion: 'bounce', bgHex: '#431407', accentHex: '#fb923c', sfxId: 'impact_hit', sfxLabel: 'Cinema Hit', sfxCat: 'Impacts', sfxDurationSec: 1.2, keywords: ['boom', 'impact', 'hit', 'flame', 'sound'] },
+  { id: 'snd_confetti_cheer', emoji: '👏', label: 'Party Cheers', badgeText: 'CELEBRATE', subText: 'Applause · 2.1s', category: 'Social', subStyle: 'graphic', gifStyle: 'confetti_pop', variant: 'sound', loopMotion: 'bounce', bgHex: '#064e3b', accentHex: '#6ee7b7', sfxId: 'applause', sfxLabel: 'Cheers', sfxCat: 'Impacts', sfxDurationSec: 2.1, keywords: ['applause', 'cheers', 'confetti', 'party', 'sound'] },
+  { id: 'snd_ping_chat', emoji: '📲', label: 'Ping Alert', badgeText: 'NEW COMMENT', subText: 'Ping · 0.45s', category: 'Social', subStyle: 'graphic', gifStyle: 'speech_bubble', variant: 'sound', loopMotion: 'pulse', bgHex: '#1e293b', accentHex: '#38bdf8', sfxId: 'notify_ping', sfxLabel: 'Ping Alert', sfxCat: 'Pop & UI', sfxDurationSec: 0.45, keywords: ['ping', 'alert', 'chat', 'notify', 'sound'] },
+  { id: 'snd_vinyl_stop', emoji: '💿', label: 'Vinyl Stop', badgeText: 'RECORD STOP', subText: 'Vinyl Stop · 0.85s', category: 'GIF', subStyle: 'graphic', gifStyle: 'vinyl_spin', variant: 'sound', loopMotion: 'swing', bgHex: '#111827', accentHex: '#34d399', sfxId: 'vinyl_spin', sfxLabel: 'Vinyl Stop', sfxCat: 'Transitions', sfxDurationSec: 0.85, keywords: ['vinyl', 'stop', 'scratch', 'music', 'sound'] },
+  { id: 'snd_type_verified', emoji: '⌨️', label: 'Type Click', badgeText: 'VERIFIED ✓', subText: 'Type Click · 0.4s', category: 'Social', subStyle: 'graphic', gifStyle: 'verified_tick', variant: 'sound', loopMotion: 'pulse', bgHex: '#064e3b', accentHex: '#34d399', sfxId: 'keyboard_clk', sfxLabel: 'Type Click', sfxCat: 'Pop & UI', sfxDurationSec: 0.4, keywords: ['type', 'click', 'keyboard', 'verified', 'sound'] },
+];
+
 export const AI_CHARACTER_TEMPLATES: Array<{
   id: string;
   avatar: string;
@@ -1474,7 +1549,7 @@ export const OVERLAY_PRESETS: Array<{ label: string; color: string }> = [
 ];
 
 export const OVERLAY_FONT_OPTIONS: Array<{ id: string; label: string }> = [
-  { id: 'bold_sans', label: 'Bold' },
+  { id: 'bold_sans', label: 'Bold Sans' },
   { id: 'editorial_clean', label: 'Editorial' },
   { id: 'serif_classic', label: 'Serif' },
   { id: 'handwritten', label: 'Script' },
@@ -1482,13 +1557,22 @@ export const OVERLAY_FONT_OPTIONS: Array<{ id: string; label: string }> = [
   { id: 'neon_tech', label: 'Tech Wide' },
   { id: 'condensed_impact', label: 'Display' },
   { id: 'airy_light', label: 'Airy' },
+  { id: 'condensed_tall', label: 'Tall Caps' },
+  { id: 'rounded_soft', label: 'Soft Sans' },
+  { id: 'vintage_serif', label: 'Vintage' },
+  { id: 'typewriter_mono', label: 'Typewriter' },
+  { id: 'headline_heavy', label: 'Headline' },
+  { id: 'luxury_thin', label: 'Luxury' },
+  { id: 'comic_bold', label: 'Comic Bold' },
+  { id: 'minimal_mono', label: 'Clean Mono' },
 ];
 
 export const OVERLAY_SIZE_OPTIONS: Array<{ id: string; size: number; label: string }> = [
   { id: 'sm', size: 12, label: 'S' },
-  { id: 'md', size: 15, label: 'M' },
-  { id: 'lg', size: 19, label: 'L' },
-  { id: 'xl', size: 23, label: 'XL' },
+  { id: 'md', size: 16, label: 'M' },
+  { id: 'lg', size: 22, label: 'L' },
+  { id: 'xl', size: 30, label: 'XL' },
+  { id: 'xxl', size: 40, label: 'XXL' },
 ];
 
 export const OVERLAY_BG_OPTIONS: Array<{ id: string; label: string }> = [
@@ -1562,6 +1646,14 @@ export const TEXT_GRADIENT_PRESETS: TextGradientPreset[] = [
   { id: 'royal_indigo', label: 'Royal', colors: ['#60a5fa', '#c084fc'] },
   { id: 'lime_surge', label: 'Lime', colors: ['#bef264', '#10b981'] },
   { id: 'berry_pop', label: 'Berry', colors: ['#f43f5e', '#ec4899'] },
+  { id: 'neon_teal', label: 'Teal', colors: ['#2dd4bf', '#3b82f6'] },
+  { id: 'obsidian_gold', label: 'Bronze', colors: ['#fde68a', '#92400e'] },
+  { id: 'cotton_candy', label: 'Candy', colors: ['#f9a8d4', '#93c5fd'] },
+  { id: 'electric_lime', label: 'Volt', colors: ['#d9f99d', '#22d3ee'] },
+  { id: 'mango_punch', label: 'Mango', colors: ['#fde047', '#f97316'] },
+  { id: 'midnight_blue', label: 'Midnight', colors: ['#38bdf8', '#1d4ed8'] },
+  { id: 'rose_gold', label: 'Rose Gold', colors: ['#fda4af', '#fbbf24'] },
+  { id: 'platinum_ice', label: 'Platinum', colors: ['#f8fafc', '#64748b'] },
 ];
 
 export interface TextLabelShapeOption {
@@ -2203,6 +2295,239 @@ export const TEXT_STYLE_COMBOS: TextStyleCombo[] = [
     outerStrokeWidth: 4.5,
     textCase: 'uppercase',
   },
+  {
+    id: 'podcast_bold_pro',
+    label: 'Podcast Pro',
+    category: 'Trending',
+    sample: 'PODCAST',
+    fontStyle: 'bold_sans',
+    bgStyle: 'pill_dark',
+    color: '#facc15',
+    letterSpacing: 0.7,
+    previewBg: '#0f172a',
+    labelColor: '#020617',
+    labelOpacity: 0.9,
+    labelBorderColor: '#facc15',
+    labelBorderWidth: 1.5,
+    pillRadius: 10,
+    textCase: 'uppercase',
+  },
+  {
+    id: 'mr_beast_pop',
+    label: 'Viral Impact',
+    category: 'Trending',
+    sample: 'WIN $1K',
+    fontStyle: 'condensed_impact',
+    bgStyle: 'none',
+    color: '#ffffff',
+    letterSpacing: 0.8,
+    previewBg: '#1e293b',
+    strokeColor: '#020617',
+    strokeWidth: 3.5,
+    shadow: true,
+    shadowColor: '#000000',
+    shadowBlur: 4,
+    shadowOpacity: 0.9,
+    shadowOffsetX: 2,
+    shadowOffsetY: 3,
+    textCase: 'uppercase',
+  },
+  {
+    id: 'atelier_minimal',
+    label: 'Atelier',
+    category: 'Editorial',
+    sample: 'ATELIER',
+    fontStyle: 'vintage_serif',
+    bgStyle: 'none',
+    color: '#fef3c7',
+    letterSpacing: 2.4,
+    previewBg: '#1c1917',
+    shadow: true,
+    shadowColor: '#000000',
+    shadowBlur: 6,
+    shadowOpacity: 0.65,
+    shadowOffsetX: 0,
+    shadowOffsetY: 2,
+    textCase: 'uppercase',
+  },
+  {
+    id: 'cyber_grid_hud',
+    label: 'HUD Frame',
+    category: 'Neon',
+    sample: 'REC 01',
+    fontStyle: 'mono_code',
+    bgStyle: 'cyber_frame',
+    color: '#38bdf8',
+    letterSpacing: 1.4,
+    previewBg: '#08162a',
+    labelColor: '#08162a',
+    labelOpacity: 0.9,
+    labelBorderColor: '#38bdf8',
+    labelBorderWidth: 1.5,
+    glowColor: '#38bdf8',
+    glowIntensity: 8,
+    pillRadius: 4,
+    textCase: 'uppercase',
+  },
+  {
+    id: 'tokyo_neon_pink',
+    label: 'Tokyo Neon',
+    category: 'Neon',
+    sample: 'TOKYO',
+    fontStyle: 'condensed_impact',
+    bgStyle: 'none',
+    color: '#ffffff',
+    letterSpacing: 1.6,
+    previewBg: '#1e0b36',
+    strokeColor: '#f43f5e',
+    strokeWidth: 2,
+    glowColor: '#f43f5e',
+    glowIntensity: 14,
+    textCase: 'uppercase',
+  },
+  {
+    id: 'gold_stamp_luxe',
+    label: 'Gold Stamp',
+    category: 'Editorial',
+    sample: 'EST. 26',
+    fontStyle: 'serif_classic',
+    bgStyle: 'pill_dark',
+    color: '#fde68a',
+    gradientColors: ['#fef08a', '#d97706'],
+    letterSpacing: 2.0,
+    previewBg: '#1c1917',
+    labelColor: '#0c0a09',
+    labelOpacity: 0.92,
+    labelBorderColor: '#d97706',
+    labelBorderWidth: 1.5,
+    pillRadius: 6,
+    textCase: 'uppercase',
+  },
+  {
+    id: 'coral_pop_3d',
+    label: 'Coral 3D',
+    category: '3D & Pop',
+    sample: 'WOW!',
+    fontStyle: 'condensed_impact',
+    bgStyle: 'none',
+    color: '#ffffff',
+    letterSpacing: 0.9,
+    previewBg: '#4c0519',
+    strokeColor: '#020617',
+    strokeWidth: 2,
+    extrudeDepth: 5,
+    extrudeColor: '#f43f5e',
+    textCase: 'uppercase',
+  },
+  {
+    id: 'mint_frosted_pill',
+    label: 'Mint Frost',
+    category: 'Minimal',
+    sample: 'Fresh',
+    fontStyle: 'rounded_soft',
+    bgStyle: 'glass',
+    color: '#a7f3d0',
+    letterSpacing: 0.6,
+    previewBg: '#064e3b',
+    labelColor: '#ffffff',
+    labelOpacity: 0.14,
+    labelBorderColor: '#6ee7b7',
+    labelBorderWidth: 1,
+    pillRadius: 99,
+  },
+  {
+    id: 'crimson_sticker',
+    label: 'Alert Tag',
+    category: 'WordArt',
+    sample: 'NEW!',
+    fontStyle: 'condensed_impact',
+    bgStyle: 'none',
+    color: '#ef4444',
+    letterSpacing: 1.0,
+    previewBg: '#090d16',
+    strokeColor: '#020617',
+    strokeWidth: 2.5,
+    outerStrokeColor: '#ffffff',
+    outerStrokeWidth: 5.5,
+    textCase: 'uppercase',
+  },
+  {
+    id: 'solar_flare_grad',
+    label: 'Solar Grad',
+    category: 'Gradient',
+    sample: 'SOLAR',
+    fontStyle: 'bold_sans',
+    bgStyle: 'none',
+    color: '#fde047',
+    gradientColors: ['#fde047', '#f97316'],
+    gradientAngle: 45,
+    letterSpacing: 1.2,
+    previewBg: '#271204',
+    strokeColor: '#090d16',
+    strokeWidth: 2,
+    textCase: 'uppercase',
+  },
+  {
+    id: 'midnight_glass_sub',
+    label: 'Midnight',
+    category: 'Minimal',
+    sample: 'CHAPTER 1',
+    fontStyle: 'airy_light',
+    bgStyle: 'pill_dark',
+    color: '#e2e8f0',
+    letterSpacing: 2.2,
+    previewBg: '#020617',
+    labelColor: '#0f172a',
+    labelOpacity: 0.78,
+    pillRadius: 8,
+    textCase: 'uppercase',
+  },
+  {
+    id: 'emerald_3d_pop',
+    label: 'Emerald 3D',
+    category: '3D & Pop',
+    sample: 'GO!',
+    fontStyle: 'condensed_impact',
+    bgStyle: 'none',
+    color: '#d9f99d',
+    letterSpacing: 1.0,
+    previewBg: '#022c22',
+    strokeColor: '#020617',
+    strokeWidth: 2,
+    extrudeDepth: 4,
+    extrudeColor: '#10b981',
+    textCase: 'uppercase',
+  },
+  {
+    id: 'candy_grad_pop',
+    label: 'Candy Pop',
+    category: 'Gradient',
+    sample: 'SWEET',
+    fontStyle: 'rounded_soft',
+    bgStyle: 'none',
+    color: '#f9a8d4',
+    gradientColors: ['#f9a8d4', '#93c5fd'],
+    letterSpacing: 0.8,
+    previewBg: '#1e1b4b',
+    strokeColor: '#1e1b4b',
+    strokeWidth: 2,
+    textCase: 'uppercase',
+  },
+  {
+    id: 'reel_hook_yellow',
+    label: 'Reel Hook',
+    category: 'Social',
+    sample: 'WATCH',
+    fontStyle: 'condensed_impact',
+    bgStyle: 'highlight_pop',
+    color: '#090d16',
+    letterSpacing: 0.6,
+    previewBg: '#0f172a',
+    labelColor: '#facc15',
+    labelOpacity: 1.0,
+    pillRadius: 6,
+    textCase: 'uppercase',
+  },
 ];
 
 export const TEXT_ANIM_IN_OPTIONS: Array<{ id: string; label: string }> = [
@@ -2211,15 +2536,23 @@ export const TEXT_ANIM_IN_OPTIONS: Array<{ id: string; label: string }> = [
   { id: 'pop', label: 'Pop In' },
   { id: 'elastic_zoom', label: 'Zoom Snap' },
   { id: 'kinetic_drop', label: 'Drop Slam' },
+  { id: 'drop_bounce', label: 'Drop Bounce' },
   { id: 'slide_up', label: 'Slide Up' },
   { id: 'slide_down', label: 'Slide Down' },
   { id: 'slide_left', label: 'Slide Left' },
   { id: 'slide_right', label: 'Slide Right' },
+  { id: 'expand_in', label: 'Expand' },
   { id: 'blur_in', label: 'Blur Focus' },
+  { id: 'glitch_in', label: 'Glitch In' },
   { id: 'typewriter', label: 'Typewriter' },
   { id: 'tracking', label: 'Reveal' },
   { id: 'roll_in', label: 'Flip Roll' },
+  { id: 'swing_in', label: 'Swing In' },
   { id: 'bounce', label: 'Spring' },
+  { id: 'rotate_in', label: 'Spin In' },
+  { id: 'elastic_drop', label: 'Elastic Drop' },
+  { id: 'flash_in', label: 'Flash In' },
+  { id: 'zoom_blur', label: 'Zoom Blur' },
 ];
 
 export const TEXT_ANIM_OUT_OPTIONS: Array<{ id: string; label: string }> = [
@@ -2227,25 +2560,35 @@ export const TEXT_ANIM_OUT_OPTIONS: Array<{ id: string; label: string }> = [
   { id: 'fade_out', label: 'Fade Out' },
   { id: 'pop_out', label: 'Pop Out' },
   { id: 'zoom_out', label: 'Zoom Out' },
+  { id: 'shrink_out', label: 'Shrink' },
   { id: 'slide_down_out', label: 'Slide Down' },
   { id: 'slide_up_out', label: 'Slide Up' },
+  { id: 'slide_left_out', label: 'Slide Left' },
+  { id: 'slide_right_out', label: 'Slide Right' },
+  { id: 'slide_bounce_out', label: 'Bounce Out' },
   { id: 'wipe_out', label: 'Wipe Out' },
   { id: 'flip_out', label: 'Flip Out' },
+  { id: 'swing_out', label: 'Swing Out' },
+  { id: 'glitch_out', label: 'Glitch Out' },
   { id: 'dissolve_out', label: 'Dissolve' },
 ];
 
 export const TEXT_ANIM_LOOP_OPTIONS: Array<{ id: string; label: string }> = [
   { id: 'none', label: 'None' },
   { id: 'pulse', label: 'Pulse' },
+  { id: 'zoom_pulse', label: 'Zoom Pulse' },
   { id: 'heartbeat', label: 'Heartbeat' },
   { id: 'wave_float', label: 'Float' },
   { id: 'bounce_loop', label: 'Bounce' },
   { id: 'rubber_band', label: 'Rubber' },
   { id: 'glitch_flicker', label: 'RGB Glitch' },
   { id: 'neon_flash', label: 'Neon Flash' },
+  { id: 'flicker', label: 'Flicker' },
   { id: 'shimmer', label: 'Shimmer' },
   { id: 'tilt_swing', label: 'Swing' },
   { id: 'vibrate', label: 'Jitter' },
+  { id: 'sparkle_loop', label: 'Sparkle' },
+  { id: 'pendulum', label: 'Pendulum' },
 ];
 
 export const TEXT_ANIM_OPTIONS: Array<{ id: string; label: string; badge: string }> = [

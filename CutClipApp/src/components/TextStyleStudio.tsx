@@ -78,15 +78,17 @@ function resolveFontProps(fontStyle: string) {
     fontWeight: (
       fontStyle === 'airy_light'
         ? '400'
-        : fontStyle === 'serif_classic' || fontStyle === 'editorial_clean'
+        : fontStyle === 'serif_classic' || fontStyle === 'editorial_clean' || fontStyle === 'vintage_serif'
           ? '700'
-          : '900'
-    ) as '400' | '700' | '900',
+          : fontStyle === 'rounded_soft'
+            ? '600'
+            : '900'
+    ) as '400' | '600' | '700' | '900',
     fontStyle: (fontStyle === 'handwritten' ? 'italic' : 'normal') as 'italic' | 'normal',
     fontFamily:
-      fontStyle === 'mono_code'
+      fontStyle === 'mono_code' || fontStyle === 'typewriter_mono'
         ? 'monospace'
-        : fontStyle === 'serif_classic'
+        : fontStyle === 'serif_classic' || fontStyle === 'vintage_serif'
           ? 'serif'
           : undefined,
   };

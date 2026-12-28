@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  Image,
   Modal,
   Platform,
   Pressable,
@@ -12,14 +13,17 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { StudioIcon } from './StudioIcon';
+import { launchImageLibrary } from 'react-native-image-picker';
+import { StudioIcon, type StudioIconName } from './StudioIcon';
 import { SafeLottieView, SafeSvgUri } from './SafeGuards';
 import { GifVectorArtwork, StickerPresetPreview } from './StickerArtwork';
 import { OFFLINE_LOTTIE_PACK } from '../data/offlineLottiePack';
 import { OFFLINE_VECTOR_STICKERS, type OfflineVectorSticker } from '../data/offlineVectors';
 import {
   EMOJI_SUBGROUPS,
+  SOUND_STICKER_PACK,
   STICKER_PACK,
+  TEXT_STICKER_PRESETS,
   type EmojiSubGroup,
   type StickerCategory,
   type StickerRenderStyle,
@@ -29,14 +33,43 @@ import { RADII, type ThemePalette } from '../theme/tokens';
 import type { StickerOverlay } from '../types/cutclip';
 import { hasPlanAccess, type PlanFeatureKey, type PlanTierId } from '../data/plans';
 
-export type StickerStudioTab = 'stickers' | 'gif' | 'oss' | 'emojis' | 'custom';
+export type StickerStudioTab =
+  | 'import'
+  | 'gif'
+  | 'stickers'
+  | 'text'
+  | 'emojis'
+  | 'sound'
+  | 'oss'
+  | 'custom';
+
+const SOUND_SUB_CATEGORIES = ['All', 'Pop & UI', 'Transitions', 'Impacts'] as const;
+
+const PHOTO_SHAPES: Array<{
+  id: 'rect' | 'circle' | 'pill' | 'polaroid';
+  label: string;
+}> = [
+  { id: 'rect', label: 'Rounded' },
+  { id: 'circle', label: 'Circle' },
+  { id: 'pill', label: 'Pill' },
+  { id: 'polaroid', label: 'Polaroid' },
+];
+
+const PHOTO_BORDERS: Array<{ id: string; hex: string | undefined; label: string }> = [
+  { id: 'none', hex: undefined, label: 'None' },
+  { id: 'white', hex: '#ffffff', label: 'White' },
+  { id: 'cyan', hex: '#38bdf8', label: 'Cyan' },
+  { id: 'gold', hex: '#facc15', label: 'Gold' },
+  { id: 'pink', hex: '#f472b6', label: 'Rose' },
+];
 
 const STICKER_BADGE_CATEGORIES: Array<'All' | Exclude<StickerCategory, 'Emojis' | 'GIF'>> = [
   'All',
+  'Graphics',
   'IG Stories',
-  'Seasonal',
-  'CTA',
   'Social',
+  'CTA',
+  'Seasonal',
   'Comic FX',
   'Studio',
   'Aesthetic',
@@ -163,6 +196,7 @@ function applyVectorTint(vec: OpenSourceVectorSticker, tint: (typeof VECTOR_TINT
 
 interface Props {
   visible: boolean;
+  inline?: boolean;
   theme: ThemePalette;
   planId: PlanTierId;
   currentTime: number;
@@ -178,6 +212,13 @@ interface Props {
   onSelectDuration: (d: number) => void;
   onAddSticker: (item: StudioStickerPreset) => void;
   onAddOpenVector: (vec: { id: string; title: string; svgUrl: string; accentHex: string }) => void;
+  onAddPhotoSticker?: (opts: {
+    uri: string;
+    label: string;
+    shape: 'rect' | 'circle' | 'pill' | 'polaroid';
+    borderHex?: string;
+    borderWidth?: number;
+  }) => void;
   onUpdateSticker: (id: string, patch: Partial<StickerOverlay>) => void;
   onDuplicateSticker: (stk: StickerOverlay) => void;
   onRemoveSticker: (id: string) => void;
@@ -186,6 +227,7 @@ interface Props {
 
 export const StickersScreenModal = React.memo(function StickersScreenModal({
   visible,
+  inline = false,
   theme,
   planId,
   currentTime,
@@ -201,6 +243,7 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
   onSelectDuration,
   onAddSticker,
   onAddOpenVector,
+  onAddPhotoSticker,
   onUpdateSticker,
   onDuplicateSticker,
   onRemoveSticker,
@@ -212,6 +255,17 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
   const [emojiGroup, setEmojiGroup] = useState<EmojiSubGroup>('All');
   const [badgeCat, setBadgeCat] = useState<'All' | Exclude<StickerCategory, 'Emojis' | 'GIF'>>('All');
   const [gifCat, setGifCat] = useState<(typeof GIF_SUB_CATEGORIES)[number]>('All');
+  const [soundCat, setSoundCat] = useState<(typeof SOUND_SUB_CATEGORIES)[number]>('All');
+  const [emojiMotion, setEmojiMotion] = useState<'pulse' | 'bounce' | 'float' | 'swing'>('bounce');
+  const [importedPhotoUri, setImportedPhotoUri] = useState<string | null>(null);
+  const [importedPhotoLabel, setImportedPhotoLabel] = useState<string>('PHOTO STICKER');
+  const [importedPhotoHistory, setImportedPhotoHistory] = useState<Array<{ uri: string; label: string }>>([]);
+  const [photoShape, setPhotoShape] = useState<'rect' | 'circle' | 'pill' | 'polaroid'>('rect');
+  const [photoBorderHex, setPhotoBorderHex] = useState<string | undefined>('#ffffff');
+  const [photoPickHint, setPhotoPickHint] = useState<string | null>(null);
+  const [textStickerInput, setTextStickerInput] = useState('WAIT FOR IT...');
+  const [textFinishIdx, setTextFinishIdx] = useState(1);
+  const [textAccentHex, setTextAccentHex] = useState('#38bdf8');
   const [vectorPackFilter, setVectorPackFilter] = useState<string>('');
   const [vectorTintIdx, setVectorTintIdx] = useState<number>(0);
   const [ossResults, setOssResults] = useState<OpenSourceVectorSticker[]>(CURATED_OSS_VECTORS);
@@ -230,7 +284,7 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
   const motionPreviewAnim = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
-    if (!visible || (subTab !== 'gif' && !searchQuery.trim()) || proc?.env?.JEST_WORKER_ID) {
+    if (!visible || (subTab !== 'gif' && subTab !== 'sound' && !searchQuery.trim()) || proc?.env?.JEST_WORKER_ID) {
       motionPreviewAnim.setValue(0);
       return;
     }
@@ -326,6 +380,72 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
       (isSearching || gifCat === 'All' || s.subGroup === gifCat) &&
       matchesQuery(s),
   );
+  const matchedTextStickers = TEXT_STICKER_PRESETS.filter(matchesQuery);
+  const matchedSoundStickers = SOUND_STICKER_PACK.filter(
+    s => (isSearching || soundCat === 'All' || s.sfxCat === soundCat) && matchesQuery(s),
+  );
+
+  const handlePickPhotoSticker = async () => {
+    setPhotoPickHint(null);
+    try {
+      const res = await launchImageLibrary({
+        mediaType: 'photo',
+        selectionLimit: 1,
+        includeBase64: false,
+      });
+      if (res.didCancel) return;
+      const asset = res.assets?.[0];
+      if (!asset?.uri) {
+        setPhotoPickHint('No photo selected. Try picking an image from your gallery.');
+        return;
+      }
+      const label = (asset.fileName || 'PHOTO STICKER').replace(/\.[^/.]+$/, '').slice(0, 18).toUpperCase();
+      setImportedPhotoUri(asset.uri);
+      setImportedPhotoLabel(label);
+      setImportedPhotoHistory(prev => [
+        { uri: asset.uri!, label },
+        ...prev.filter(p => p.uri !== asset.uri),
+      ].slice(0, 12));
+    } catch {
+      setPhotoPickHint('Could not open photo library.');
+    }
+  };
+
+  const handleCommitPhotoSticker = (uri: string, label: string) => {
+    if (onAddPhotoSticker) {
+      onAddPhotoSticker({
+        uri,
+        label,
+        shape: photoShape,
+        borderHex: photoBorderHex,
+        borderWidth: photoBorderHex ? 3 : 0,
+      });
+      return;
+    }
+    onAddSticker({
+      id: `photo_${Date.now()}`,
+      emoji: '🖼️',
+      label,
+      badgeText: label,
+      category: 'Aesthetic',
+      variant: 'photo',
+      bgHex: '#0f172a',
+      accentHex: photoBorderHex || '#ffffff',
+    });
+  };
+
+  const textFinish = CUSTOM_FINISHES[textFinishIdx] ?? CUSTOM_FINISHES[1];
+  const textPreviewPreset: StudioStickerPreset = {
+    id: `txt_custom_${textStickerInput.trim().toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 16) || 'tag'}`,
+    emoji: 'Aa',
+    label: (textStickerInput.trim() || 'TEXT STICKER').toUpperCase(),
+    badgeText: (textStickerInput.trim() || 'WAIT FOR IT...').toUpperCase(),
+    category: 'CTA',
+    subStyle: textFinish.id,
+    variant: 'text',
+    bgHex: textFinish.bgHex,
+    accentHex: textFinish.id === 'polaroid' ? '#18181b' : textAccentHex,
+  };
 
   const activeTint = VECTOR_TINT_SWATCHES[vectorTintIdx] ?? VECTOR_TINT_SWATCHES[0];
   const filteredVectors = ossResults.filter(v => !vectorPackFilter || v.prefix === vectorPackFilter);
@@ -367,30 +487,57 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
         { backgroundColor: g.bgHex, borderColor: `${g.accentHex}88` },
       ]}
     >
-      <View style={styles.motionTopRow}>
+      <Animated.View
+        style={[
+          styles.motionIconBadge,
+          {
+            backgroundColor: `${g.accentHex}22`,
+            borderColor: `${g.accentHex}66`,
+            transform: [{ scale: motionScale }, { translateY: motionFloatY }],
+          },
+        ]}
+      >
+        <GifVectorArtwork gifStyle={g.gifStyle} accent={g.accentHex} size={24} />
+      </Animated.View>
+      <Text numberOfLines={1} style={[styles.motionCardTitle, { color: g.accentHex }]}>
+        {g.badgeText}
+      </Text>
+    </Pressable>
+  );
+
+  const renderSoundCard = (snd: StudioStickerPreset) => (
+    <Pressable
+      key={snd.id}
+      testID={`sticker-${snd.id}`}
+      onPress={() => onAddSticker(snd)}
+      style={[
+        styles.soundCard,
+        { backgroundColor: snd.bgHex, borderColor: `${snd.accentHex}88` },
+      ]}
+    >
+      <View style={styles.soundCardTop}>
         <Animated.View
           style={[
             styles.motionIconBadge,
             {
-              backgroundColor: `${g.accentHex}22`,
-              borderColor: `${g.accentHex}66`,
+              backgroundColor: `${snd.accentHex}22`,
+              borderColor: `${snd.accentHex}66`,
               transform: [{ scale: motionScale }, { translateY: motionFloatY }],
             },
           ]}
         >
-          <GifVectorArtwork gifStyle={g.gifStyle} accent={g.accentHex} size={22} />
+          <GifVectorArtwork gifStyle={snd.gifStyle} accent={snd.accentHex} size={22} />
         </Animated.View>
-        <View style={[styles.motionPill, { backgroundColor: `${g.accentHex}24` }]}>
-          <Text style={[styles.motionPillText, { color: g.accentHex }]}>
-            {(g.loopMotion || 'loop').toUpperCase()}
-          </Text>
+        <View style={[styles.sfxBadgePill, { backgroundColor: `${snd.accentHex}28`, borderColor: `${snd.accentHex}66` }]}>
+          <StudioIcon name="sound" size={10} color={snd.accentHex} />
+          <Text style={[styles.sfxBadgeText, { color: snd.accentHex }]}>+SFX</Text>
         </View>
       </View>
-      <Text numberOfLines={1} style={[styles.motionCardTitle, { color: g.accentHex }]}>
-        {g.badgeText}
+      <Text numberOfLines={1} style={[styles.motionCardTitle, { color: snd.accentHex }]}>
+        {snd.label}
       </Text>
-      <Text numberOfLines={1} style={styles.motionCardSub}>
-        {g.subText || 'Motion Loop'}
+      <Text numberOfLines={1} style={styles.soundCardSub}>
+        {snd.subText || `${snd.sfxLabel} · ${snd.sfxDurationSec ?? 0.5}s`}
       </Text>
     </Pressable>
   );
@@ -409,56 +556,44 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
           </View>
           <View style={styles.creatorMetaRow}>
             <Text numberOfLines={1} style={styles.creatorCardLabel}>{st.label}</Text>
-            <View style={styles.creatorMetaRight}>
-              <Text style={styles.creatorCardCat}>{st.category}</Text>
-              <Pressable
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                onPress={() => toggleFavorite(st.id)}
-              >
-                <Text style={[styles.favStar, isFav && { color: theme.primary }]}>
-                  {isFav ? '★' : '☆'}
-                </Text>
-              </Pressable>
-            </View>
+            <Pressable
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              onPress={() => toggleFavorite(st.id)}
+            >
+              <Text style={[styles.favStar, isFav && { color: theme.primary }]}>
+                {isFav ? '★' : '☆'}
+              </Text>
+            </Pressable>
           </View>
         </Pressable>
       </View>
     );
   };
 
-  return (
-    <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={onClose}>
-      <View testID="stickers-studio-screen-modal" style={styles.screen}>
-        {/* Modern Studio Top Header */}
-        <View style={styles.topBar}>
-          <Pressable testID="close-stickers-screen-btn" onPress={onClose} style={styles.doneBtn}>
-            <StudioIcon name="check" size={14} color="#ffffff" />
-            <Text style={styles.doneBtnText}>Done</Text>
-          </Pressable>
-          <View style={styles.flexOne}>
-            <Text numberOfLines={1} style={styles.title}>Sticker Studio</Text>
-            <Text numberOfLines={1} style={styles.sub}>
-              Playhead {Number(currentTime || 0).toFixed(1)}s · Tap to place on timeline
-            </Text>
-          </View>
-          <Pressable
-            testID="toggle-sticker-inspector-btn"
-            onPress={() => setInspectorOpen(prev => !prev)}
-            style={[styles.tuneBtn, showInspectorDock && styles.tuneBtnActive]}
-          >
-            <StudioIcon
-              name="sliders"
-              size={13}
-              color={showInspectorDock ? theme.primary : theme.textSecondary}
-            />
-            <Text style={[styles.tuneBtnText, showInspectorDock && { color: theme.primary }]}>
-              {selectedSticker ? 'Adjust' : 'Place'}
-            </Text>
-          </Pressable>
-          <View style={styles.countBadge}>
-            <Text style={styles.countBadgeText}>{stickers.length}</Text>
-          </View>
+  const content = (
+    <View
+      testID="stickers-studio-screen-modal"
+      style={inline ? styles.inlineScreen : styles.screen}
+    >
+      {/* Modern Studio Top Header */}
+      <View style={[styles.topBar, inline && styles.topBarInline]}>
+        <Pressable testID="close-stickers-screen-btn" onPress={onClose} style={styles.doneBtn}>
+          <Text style={styles.doneBtnText}>Done</Text>
+        </Pressable>
+        <View style={styles.flexOne}>
+          <Text numberOfLines={1} style={styles.title}>Stickers</Text>
         </View>
+        <Pressable
+          testID="sticker-inspector-toggle-btn"
+          onPress={() => setInspectorOpen(prev => !prev)}
+          style={[styles.tuneBtn, showInspectorDock && styles.tuneBtnActive]}
+        >
+          <StudioIcon name="sliders" size={13} color={showInspectorDock ? theme.primary : theme.textSecondary} />
+          <Text style={[styles.tuneBtnText, showInspectorDock && { color: theme.primary }]}>
+            {stickers.length > 0 ? `${stickers.length} Active` : 'Tune'}
+          </Text>
+        </Pressable>
+      </View>
 
         {/* Sleek Search Bar */}
         <View style={styles.searchWrap}>
@@ -467,7 +602,7 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
             testID="sticker-search-input"
             value={searchQuery}
             onChangeText={setSearchQuery}
-            placeholder="Search stickers, animated GIFs, vectors & emojis..."
+            placeholder="Search stickers, GIFs, text, sound FX & emojis..."
             placeholderTextColor={theme.textMuted}
             style={styles.searchInput}
           />
@@ -491,7 +626,6 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
             style={styles.recentScroll}
             contentContainerStyle={styles.rowStrip}
           >
-            <Text style={styles.stripLeadLabel}>QUICK</Text>
             {quickStripIds.map(rid => {
               const preset = STICKER_PACK.find(s => s.id === rid);
               if (!preset) return null;
@@ -511,7 +645,7 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
           </ScrollView>
         )}
 
-        {/* Modern 5-Tab Navigation Bar */}
+        {/* Icon + Label Navigation Tabs */}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -520,12 +654,15 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
         >
           {(
             [
-              { id: 'stickers', label: 'Creator', count: STICKER_PACK.filter(s => s.category !== 'Emojis' && s.category !== 'GIF').length },
-              { id: 'gif', label: 'Motion', count: STICKER_PACK.filter(s => s.category === 'GIF').length },
-              { id: 'oss', label: 'Vectors', count: ossResults.length },
-              { id: 'emojis', label: 'Emojis', count: STICKER_PACK.filter(s => s.category === 'Emojis').length },
-              { id: 'custom', label: '+ Custom', count: null },
-            ] as Array<{ id: StickerStudioTab; label: string; count: number | null }>
+              { id: 'import', label: 'Import', icon: 'image' },
+              { id: 'gif', label: 'GIF', icon: 'animate' },
+              { id: 'stickers', label: 'Sticker', icon: 'sticker' },
+              { id: 'text', label: 'Text', icon: 'text' },
+              { id: 'emojis', label: 'Emoji', icon: 'smile' },
+              { id: 'sound', label: 'Sound', icon: 'sound' },
+              { id: 'oss', label: 'Vectors', icon: 'sparkles' },
+              { id: 'custom', label: 'Custom', icon: 'plus' },
+            ] as Array<{ id: StickerStudioTab; label: string; icon: StudioIconName }>
           ).map(tab => {
             const active = !isSearching && subTab === tab.id;
             const locked =
@@ -545,9 +682,13 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
                 }}
                 style={[styles.tabPill, active && styles.tabPillActive]}
               >
+                <StudioIcon
+                  name={tab.icon}
+                  size={14}
+                  color={active ? '#ffffff' : theme.textSecondary}
+                />
                 <Text numberOfLines={1} style={[styles.tabText, active && styles.tabTextActive]}>
                   {tab.label}
-                  {tab.count !== null ? ` (${tab.count})` : ''}
                   {locked ? ' 🔒' : ''}
                 </Text>
               </Pressable>
@@ -563,11 +704,15 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
         >
           {/* Unified Smart Search View across all packs */}
           {isSearching ? (
-            matchedStickers.length === 0 && matchedGifs.length === 0 && matchedEmojis.length === 0 ? (
+            matchedStickers.length === 0 &&
+            matchedGifs.length === 0 &&
+            matchedTextStickers.length === 0 &&
+            matchedSoundStickers.length === 0 &&
+            matchedEmojis.length === 0 ? (
               <View testID="sticker-search-empty" style={styles.emptyBox}>
                 <StudioIcon name="sparkles" size={24} color={theme.textMuted} />
                 <Text style={styles.emptyTitle}>No stickers match "{searchQuery.trim()}"</Text>
-                <Text style={styles.emptyText}>Try "fire", "4k", "music", "tokyo", or "arrow".</Text>
+                <Text style={styles.emptyText}>Try "fire", "4k", "music", "pov", or "ding".</Text>
                 <Pressable
                   testID="sticker-search-empty-clear-btn"
                   onPress={() => setSearchQuery('')}
@@ -592,6 +737,22 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
                       Motion Stickers ({matchedGifs.length})
                     </Text>
                     <View style={styles.creatorGrid}>{matchedGifs.map(renderMotionCard)}</View>
+                  </View>
+                )}
+                {matchedTextStickers.length > 0 && (
+                  <View style={styles.sectionBlock}>
+                    <Text style={styles.sectionHeading}>
+                      Text Stickers ({matchedTextStickers.length})
+                    </Text>
+                    <View style={styles.creatorGrid}>{matchedTextStickers.map(renderCreatorCard)}</View>
+                  </View>
+                )}
+                {matchedSoundStickers.length > 0 && (
+                  <View style={styles.sectionBlock}>
+                    <Text style={styles.sectionHeading}>
+                      Sound-Synced Stickers ({matchedSoundStickers.length})
+                    </Text>
+                    <View style={styles.creatorGrid}>{matchedSoundStickers.map(renderSoundCard)}</View>
                   </View>
                 )}
                 {(matchedEmojis.length > 0 || subTab === 'emojis') && (
@@ -633,40 +794,162 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
             )
           ) : (
             <>
-              {/* TAB 1: CREATOR STICKER DROPS */}
-              {subTab === 'stickers' && (
-                <>
-                  {/* Quick Trending Tags */}
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rowStrip}>
-                    {QUICK_SEARCH_TAGS.map(tag => (
-                      <Pressable
-                        key={tag}
-                        onPress={() => setSearchQuery(tag)}
-                        style={styles.hotTagPill}
+              {/* TAB 0: IMPORT PHOTO AS STICKER */}
+              {subTab === 'import' && (
+                <View testID="import-photo-sticker-panel" style={styles.customBuilderCard}>
+                  <View style={styles.ossHeaderRow}>
+                    <View>
+                      <Text style={styles.sectionHeading}>Import Photo as Sticker</Text>
+                      <Text style={styles.emptyText}>Cutout shapes & die-cut sticker borders</Text>
+                    </View>
+                    <Pressable
+                      testID="import-photo-sticker-btn"
+                      onPress={handlePickPhotoSticker}
+                      style={styles.doneBtn}
+                    >
+                      <StudioIcon name="image" size={14} color="#ffffff" />
+                      <Text style={styles.doneBtnText}>Pick Photo</Text>
+                    </Pressable>
+                  </View>
+
+                  {photoPickHint && (
+                    <Text style={styles.photoHintText}>{photoPickHint}</Text>
+                  )}
+
+                  {importedPhotoUri ? (
+                    <View style={styles.photoPreviewStage}>
+                      <View
+                        style={[
+                          styles.photoCutoutFrame,
+                          photoShape === 'circle' && styles.photoCutoutCircle,
+                          photoShape === 'pill' && styles.photoCutoutPill,
+                          photoShape === 'polaroid' && styles.photoCutoutPolaroid,
+                          photoBorderHex
+                            ? { borderColor: photoBorderHex, borderWidth: 3 }
+                            : { borderWidth: 0 },
+                        ]}
                       >
-                        <Text style={styles.hotTagText}>#{tag}</Text>
+                        <Image
+                          source={{ uri: importedPhotoUri }}
+                          style={[
+                            styles.photoCutoutImg,
+                            photoShape === 'circle' && styles.photoCutoutCircle,
+                            photoShape === 'pill' && styles.photoCutoutPill,
+                          ]}
+                          resizeMode="cover"
+                        />
+                        {photoShape === 'polaroid' && (
+                          <Text numberOfLines={1} style={styles.polaroidCaptionText}>
+                            {importedPhotoLabel}
+                          </Text>
+                        )}
+                      </View>
+                    </View>
+                  ) : (
+                    <Pressable
+                      onPress={handlePickPhotoSticker}
+                      style={styles.photoDropEmpty}
+                    >
+                      <StudioIcon name="image" size={28} color={theme.primary} />
+                      <Text style={styles.emptyTitle}>Tap to import any photo or PNG</Text>
+                      <Text style={styles.emptyText}>
+                        Turn selfies, logos, or cutouts into die-cut timeline stickers
+                      </Text>
+                    </Pressable>
+                  )}
+
+                  <Text style={styles.fieldLabel}>Cutout Shape</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rowStrip}>
+                    {PHOTO_SHAPES.map(sh => (
+                      <Pressable
+                        key={sh.id}
+                        testID={`photo-shape-${sh.id}`}
+                        onPress={() => setPhotoShape(sh.id)}
+                        style={[styles.miniPill, photoShape === sh.id && styles.miniPillActive]}
+                      >
+                        <Text style={[styles.miniPillText, photoShape === sh.id && styles.miniPillTextActive]}>
+                          {sh.label}
+                        </Text>
                       </Pressable>
                     ))}
                   </ScrollView>
 
-                  {/* Trending 2027 Drop Collections */}
-                  {badgeCat === 'All' && (
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.collectionsRow}>
-                      {TRENDING_COLLECTIONS.map(col => (
+                  <Text style={styles.fieldLabel}>Die-Cut Sticker Border</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rowStrip}>
+                    {PHOTO_BORDERS.map(bd => {
+                      const active = photoBorderHex === bd.hex;
+                      return (
                         <Pressable
-                          key={col.id}
-                          onPress={() => setBadgeCat(col.cat)}
-                          style={[styles.collectionCard, { borderColor: `${col.accent}55` }]}
+                          key={bd.id}
+                          testID={`photo-border-${bd.id}`}
+                          onPress={() => setPhotoBorderHex(bd.hex)}
+                          style={[styles.miniPill, active && styles.miniPillActive]}
                         >
-                          <View style={[styles.collectionBadge, { backgroundColor: `${col.accent}24` }]}>
-                            <Text style={[styles.collectionBadgeText, { color: col.accent }]}>{col.badge}</Text>
-                          </View>
-                          <Text numberOfLines={1} style={styles.collectionTitle}>{col.title}</Text>
-                          <Text numberOfLines={1} style={styles.collectionSub}>{col.subtitle}</Text>
+                          <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
+                            {bd.label}
+                          </Text>
                         </Pressable>
-                      ))}
-                    </ScrollView>
+                      );
+                    })}
+                  </ScrollView>
+
+                  {importedPhotoUri && (
+                    <Pressable
+                      testID="add-photo-sticker-btn"
+                      onPress={() => handleCommitPhotoSticker(importedPhotoUri, importedPhotoLabel)}
+                      style={styles.customAddBtn}
+                    >
+                      <StudioIcon name="plus" size={15} color="#ffffff" />
+                      <Text style={styles.customAddBtnText}>Add Photo Sticker to Timeline</Text>
+                    </Pressable>
                   )}
+
+                  {importedPhotoHistory.length > 0 && (
+                    <View style={styles.sectionBlock}>
+                      <Text style={styles.fieldLabel}>Recent Imported Photos</Text>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rowStrip}>
+                        {importedPhotoHistory.map(item => (
+                          <Pressable
+                            key={item.uri}
+                            onPress={() => {
+                              setImportedPhotoUri(item.uri);
+                              setImportedPhotoLabel(item.label);
+                              handleCommitPhotoSticker(item.uri, item.label);
+                            }}
+                            style={styles.recentPhotoThumbWrap}
+                          >
+                            <Image source={{ uri: item.uri }} style={styles.recentPhotoThumb} resizeMode="cover" />
+                          </Pressable>
+                        ))}
+                      </ScrollView>
+                    </View>
+                  )}
+                </View>
+              )}
+
+              {/* TAB 1: CREATOR STICKER DROPS */}
+              {subTab === 'stickers' && (
+                <>
+                  {/* Trending Collections Quick-Jump Strip */}
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.collectionsRow}>
+                    {TRENDING_COLLECTIONS.map(col => (
+                      <Pressable
+                        key={col.id}
+                        testID={`sticker-collection-${col.id}`}
+                        onPress={() => setBadgeCat(col.cat)}
+                        style={[
+                          styles.collectionCard,
+                          { borderColor: badgeCat === col.cat ? col.accent : theme.border },
+                        ]}
+                      >
+                        <View style={[styles.collectionBadge, { backgroundColor: `${col.accent}24` }]}>
+                          <Text style={[styles.collectionBadgeText, { color: col.accent }]}>{col.badge}</Text>
+                        </View>
+                        <Text numberOfLines={1} style={styles.collectionTitle}>{col.title}</Text>
+                        <Text numberOfLines={1} style={styles.collectionSub}>{col.subtitle}</Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
 
                   {/* Category Filter Pills */}
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rowStrip}>
@@ -678,7 +961,7 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
                         style={[styles.miniPill, badgeCat === cat && styles.miniPillActive]}
                       >
                         <Text style={[styles.miniPillText, badgeCat === cat && styles.miniPillTextActive]}>
-                          {cat === 'IG Stories' ? 'Creator Story' : cat}
+                          {cat === 'IG Stories' ? 'Story' : cat}
                         </Text>
                       </Pressable>
                     ))}
@@ -814,6 +1097,65 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
                 </>
               )}
 
+              {/* TAB 3B: TEXT STICKERS & CREATOR CALLOUTS */}
+              {subTab === 'text' && (
+                <View testID="text-stickers-panel" style={styles.sectionBlock}>
+                  <View style={styles.customBuilderCard}>
+                    <Text style={styles.sectionHeading}>Quick Text Sticker</Text>
+                    <View style={styles.customStageBox}>
+                      <StickerPresetPreview preset={textPreviewPreset} />
+                    </View>
+                    <TextInput
+                      testID="text-sticker-input"
+                      value={textStickerInput}
+                      onChangeText={setTextStickerInput}
+                      placeholder="Type callout, hook, or label..."
+                      placeholderTextColor={theme.textMuted}
+                      style={styles.customInput}
+                      maxLength={32}
+                    />
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rowStrip}>
+                      {CUSTOM_FINISHES.map((fin, idx) => (
+                        <Pressable
+                          key={fin.id}
+                          onPress={() => setTextFinishIdx(idx)}
+                          style={[styles.miniPill, textFinishIdx === idx && styles.miniPillActive]}
+                        >
+                          <Text style={[styles.miniPillText, textFinishIdx === idx && styles.miniPillTextActive]}>
+                            {fin.label}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </ScrollView>
+                    <View style={styles.tintRow}>
+                      <Text style={styles.tintLabel}>Color:</Text>
+                      {VECTOR_TINT_SWATCHES.map(sw => (
+                        <Pressable
+                          key={sw.id}
+                          onPress={() => setTextAccentHex(sw.hex)}
+                          style={[
+                            styles.swatchDot,
+                            { backgroundColor: sw.hex },
+                            textAccentHex === sw.hex && styles.swatchDotActive,
+                          ]}
+                        />
+                      ))}
+                    </View>
+                    <Pressable
+                      testID="add-text-sticker-btn"
+                      onPress={() => onAddSticker(textPreviewPreset)}
+                      style={styles.customAddBtn}
+                    >
+                      <StudioIcon name="plus" size={15} color="#ffffff" />
+                      <Text style={styles.customAddBtnText}>Add Text Sticker</Text>
+                    </Pressable>
+                  </View>
+
+                  <Text style={styles.sectionHeading}>Viral Callouts ({matchedTextStickers.length})</Text>
+                  <View style={styles.creatorGrid}>{matchedTextStickers.map(renderCreatorCard)}</View>
+                </View>
+              )}
+
               {/* TAB 4: REACTIONS & EMOJIS */}
               {subTab === 'emojis' && (
                 <>
@@ -831,12 +1173,27 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
                       </Pressable>
                     ))}
                   </ScrollView>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rowStrip}>
+                    <Text style={styles.tintLabel}>Motion:</Text>
+                    {(['pulse', 'bounce', 'float', 'swing'] as const).map(mot => (
+                      <Pressable
+                        key={mot}
+                        testID={`emoji-motion-${mot}`}
+                        onPress={() => setEmojiMotion(mot)}
+                        style={[styles.miniPill, emojiMotion === mot && styles.miniPillActive]}
+                      >
+                        <Text style={[styles.miniPillText, emojiMotion === mot && styles.miniPillTextActive]}>
+                          {mot}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
                   <View style={styles.emojiGrid}>
                     {matchedEmojis.map(em => (
                       <Pressable
                         key={em.id}
                         testID={`sticker-${em.id}`}
-                        onPress={() => onAddSticker(em)}
+                        onPress={() => onAddSticker({ ...em, loopMotion: emojiMotion })}
                         style={styles.emojiCell}
                       >
                         <Text style={styles.emojiChar}>{em.emoji}</Text>
@@ -844,6 +1201,30 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
                     ))}
                   </View>
                 </>
+              )}
+
+              {/* TAB 5: STICKERS WITH SOUND (SFX-SYNCED) */}
+              {subTab === 'sound' && (
+                <View testID="sound-stickers-panel" style={styles.sectionBlock}>
+                  <View style={styles.ossHeaderRow}>
+                    <Text style={styles.ossInfoText}>Sound-Synced Stickers · Auto SFX on Timeline</Text>
+                  </View>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rowStrip}>
+                    {SOUND_SUB_CATEGORIES.map(cat => (
+                      <Pressable
+                        key={cat}
+                        testID={`sound-cat-${cat.toLowerCase().replace(/[^a-z]/g, '')}`}
+                        onPress={() => setSoundCat(cat)}
+                        style={[styles.miniPill, soundCat === cat && styles.miniPillActive]}
+                      >
+                        <Text style={[styles.miniPillText, soundCat === cat && styles.miniPillTextActive]}>
+                          {cat}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                  <View style={styles.creatorGrid}>{matchedSoundStickers.map(renderSoundCard)}</View>
+                </View>
               )}
 
               {/* TAB 5: CUSTOM DIY STICKER STUDIO */}
@@ -945,7 +1326,8 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
                     style={styles.removeChip}
                   >
                     <Text style={styles.removeChipText}>
-                      {st.emoji || st.label} ({(Number(st.start_sec) || 0).toFixed(1)}s–{(Number(st.end_sec) || 0).toFixed(1)}s) ✕
+                      {st.emoji || st.label}
+                      {st.sfx_label ? ` 🔊 ${st.sfx_label}` : ''} ({(Number(st.start_sec) || 0).toFixed(1)}s–{(Number(st.end_sec) || 0).toFixed(1)}s) ✕
                     </Text>
                   </Pressable>
                 ))}
@@ -1080,6 +1462,14 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
           </View>
         )}
       </View>
+  );
+
+  if (inline) {
+    return content;
+  }
+  return (
+    <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={onClose}>
+      {content}
     </Modal>
   );
 });
@@ -1090,6 +1480,15 @@ function createStyles(t: ThemePalette) {
       flex: 1,
       backgroundColor: t.bg,
       paddingTop: Platform.OS === 'android' ? Math.max(24, (StatusBar.currentHeight ?? 28) + 8) : 52,
+    },
+    inlineScreen: {
+      backgroundColor: t.bg,
+      paddingTop: 4,
+      paddingBottom: 12,
+    },
+    topBarInline: {
+      paddingHorizontal: 10,
+      paddingBottom: 8,
     },
     flexOne: { flex: 1 },
     topBar: {
@@ -1182,13 +1581,15 @@ function createStyles(t: ThemePalette) {
       paddingHorizontal: 14,
     },
     tabPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
       backgroundColor: t.surfaceSubtle,
       borderWidth: 1,
       borderColor: t.border,
       borderRadius: RADII.pill,
       paddingVertical: 7,
       paddingHorizontal: 12,
-      alignItems: 'center',
     },
     tabPillActive: { backgroundColor: t.primary, borderColor: t.primary },
     tabText: { color: t.textSecondary, fontSize: 11, fontWeight: '800' },
@@ -1235,21 +1636,21 @@ function createStyles(t: ThemePalette) {
     bodyContent: { paddingHorizontal: 14, paddingBottom: 28, gap: 12 },
     sectionBlock: { gap: 8 },
     sectionHeading: { color: t.textPrimary, fontSize: 13, fontWeight: '900' },
-    creatorGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
+    creatorGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
     creatorCardOuter: {
-      width: '48.2%',
+      width: '31.5%',
       backgroundColor: t.surface,
       borderWidth: 1,
       borderColor: t.border,
       borderRadius: RADII.lg,
       overflow: 'hidden',
     },
-    creatorCardPress: { padding: 9, gap: 8 },
+    creatorCardPress: { padding: 11, gap: 8 },
     creatorPreviewStage: {
-      minHeight: 56,
+      minHeight: 68,
       backgroundColor: t.bg,
       borderRadius: RADII.md,
-      padding: 7,
+      padding: 8,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -1257,18 +1658,20 @@ function createStyles(t: ThemePalette) {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      gap: 4,
+      gap: 6,
     },
-    creatorCardLabel: { color: t.textPrimary, fontSize: 11, fontWeight: '900', flex: 1 },
+    creatorCardLabel: { color: t.textPrimary, fontSize: 11, fontWeight: '800', flex: 1 },
     creatorMetaRight: { flexDirection: 'row', alignItems: 'center', gap: 5 },
     creatorCardCat: { color: t.textMuted, fontSize: 9, fontWeight: '700' },
     favStar: { color: t.textMuted, fontSize: 13, fontWeight: '900' },
     motionCard: {
-      width: '48.2%',
+      width: '48%',
       borderRadius: RADII.lg,
       borderWidth: 1.3,
-      padding: 11,
-      gap: 6,
+      padding: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
     },
     motionTopRow: {
       flexDirection: 'row',
@@ -1441,5 +1844,83 @@ function createStyles(t: ThemePalette) {
     },
     inspectorTitle: { color: t.textPrimary, fontSize: 11.5, fontWeight: '900' },
     inspectorSecondRow: { maxHeight: 36 },
+    soundCard: {
+      width: '48%',
+      borderRadius: RADII.lg,
+      borderWidth: 1.3,
+      padding: 12,
+      gap: 6,
+    },
+    soundCardTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    sfxBadgePill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      borderWidth: 1,
+      borderRadius: RADII.pill,
+      paddingHorizontal: 7,
+      paddingVertical: 3,
+    },
+    sfxBadgeText: { fontSize: 9, fontWeight: '900', letterSpacing: 0.4 },
+    soundCardSub: { color: 'rgba(248,250,252,0.75)', fontSize: 9.5, fontWeight: '700' },
+    photoHintText: { color: t.dangerText, fontSize: 11, fontWeight: '700' },
+    photoDropEmpty: {
+      minHeight: 118,
+      borderRadius: RADII.lg,
+      borderWidth: 1.5,
+      borderStyle: 'dashed',
+      borderColor: t.border,
+      backgroundColor: t.bg,
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: 16,
+      gap: 6,
+    },
+    photoPreviewStage: {
+      minHeight: 128,
+      borderRadius: RADII.lg,
+      backgroundColor: t.bg,
+      borderWidth: 1,
+      borderColor: t.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: 14,
+    },
+    photoCutoutFrame: {
+      borderRadius: 14,
+      overflow: 'hidden',
+      backgroundColor: '#0f172a',
+      alignItems: 'center',
+    },
+    photoCutoutImg: { width: 88, height: 88, borderRadius: 11 },
+    photoCutoutCircle: { borderRadius: 999 },
+    photoCutoutPill: { width: 112, height: 74, borderRadius: 999 },
+    photoCutoutPolaroid: {
+      backgroundColor: '#f8fafc',
+      padding: 6,
+      paddingBottom: 10,
+      borderRadius: 8,
+    },
+    polaroidCaptionText: {
+      color: '#18181b',
+      fontSize: 9,
+      fontWeight: '900',
+      marginTop: 5,
+      maxWidth: 84,
+      letterSpacing: 0.6,
+    },
+    recentPhotoThumbWrap: {
+      width: 48,
+      height: 48,
+      borderRadius: 10,
+      overflow: 'hidden',
+      borderWidth: 1,
+      borderColor: t.border,
+    },
+    recentPhotoThumb: { width: '100%', height: '100%' },
   });
 }

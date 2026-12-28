@@ -195,7 +195,7 @@ export function TextStudioModal({
           setTypewriterCount(idx);
         }
       }, stepMs);
-    } else if (animIn === 'pop' || animIn === 'elastic_zoom') {
+    } else if (animIn === 'pop' || animIn === 'elastic_zoom' || animIn === 'expand_in') {
       animScale.setValue(0.35);
       animOpacity.setValue(0);
       Animated.parallel([
@@ -209,11 +209,11 @@ export function TextStudioModal({
         Animated.timing(animOpacity, { toValue: 1, duration: animDurMs, useNativeDriver: true }),
         Animated.timing(animScale, { toValue: 1, duration: animDurMs, useNativeDriver: true }),
       ]).start();
-    } else if (animIn === 'kinetic_drop') {
+    } else if (animIn === 'kinetic_drop' || animIn === 'drop_bounce') {
       animTY.setValue(-34);
       animScale.setValue(1.25);
       Animated.parallel([
-        Animated.spring(animTY, { toValue: 0, friction: 5, tension: 130, useNativeDriver: true }),
+        Animated.spring(animTY, { toValue: 0, friction: animIn === 'drop_bounce' ? 3.5 : 5, tension: 130, useNativeDriver: true }),
         Animated.spring(animScale, { toValue: 1, friction: 5, tension: 130, useNativeDriver: true }),
       ]).start();
     } else if (animIn === 'slide_up') {
@@ -244,8 +244,8 @@ export function TextStudioModal({
         Animated.timing(animTX, { toValue: 0, duration: animDurMs, useNativeDriver: true }),
         Animated.timing(animOpacity, { toValue: 1, duration: Math.min(260, animDurMs), useNativeDriver: true }),
       ]).start();
-    } else if (animIn === 'roll_in') {
-      animTX.setValue(-34);
+    } else if (animIn === 'roll_in' || animIn === 'swing_in') {
+      animTX.setValue(animIn === 'swing_in' ? 0 : -34);
       animRot.setValue(-18);
       animScale.setValue(0.72);
       Animated.parallel([
@@ -256,7 +256,7 @@ export function TextStudioModal({
     } else if (animIn === 'bounce') {
       animTY.setValue(-24);
       Animated.spring(animTY, { toValue: 0, friction: 3.5, tension: 150, useNativeDriver: true }).start();
-    } else if (animIn === 'tracking') {
+    } else if (animIn === 'tracking' || animIn === 'glitch_in') {
       animScaleX.setValue(0.8);
       animOpacity.setValue(0);
       Animated.parallel([
@@ -271,12 +271,12 @@ export function TextStudioModal({
         const exitAnims: Animated.CompositeAnimation[] = [];
         if (animOut === 'fade_out' || animOut === 'dissolve_out') {
           exitAnims.push(Animated.timing(animOpacity, { toValue: 0, duration: animDurMs, useNativeDriver: true }));
-        } else if (animOut === 'pop_out' || animOut === 'zoom_out') {
+        } else if (animOut === 'pop_out' || animOut === 'zoom_out' || animOut === 'shrink_out') {
           exitAnims.push(
             Animated.timing(animScale, { toValue: 0.25, duration: animDurMs, useNativeDriver: true }),
             Animated.timing(animOpacity, { toValue: 0, duration: animDurMs, useNativeDriver: true }),
           );
-        } else if (animOut === 'slide_down_out') {
+        } else if (animOut === 'slide_down_out' || animOut === 'slide_bounce_out') {
           exitAnims.push(
             Animated.timing(animTY, { toValue: 28, duration: animDurMs, useNativeDriver: true }),
             Animated.timing(animOpacity, { toValue: 0, duration: animDurMs, useNativeDriver: true }),
@@ -286,12 +286,12 @@ export function TextStudioModal({
             Animated.timing(animTY, { toValue: -28, duration: animDurMs, useNativeDriver: true }),
             Animated.timing(animOpacity, { toValue: 0, duration: animDurMs, useNativeDriver: true }),
           );
-        } else if (animOut === 'wipe_out') {
+        } else if (animOut === 'wipe_out' || animOut === 'glitch_out') {
           exitAnims.push(
             Animated.timing(animTX, { toValue: 48, duration: animDurMs, useNativeDriver: true }),
             Animated.timing(animOpacity, { toValue: 0, duration: animDurMs, useNativeDriver: true }),
           );
-        } else if (animOut === 'flip_out') {
+        } else if (animOut === 'flip_out' || animOut === 'swing_out') {
           exitAnims.push(
             Animated.timing(animRot, { toValue: 18, duration: animDurMs, useNativeDriver: true }),
             Animated.timing(animScale, { toValue: 0.5, duration: animDurMs, useNativeDriver: true }),
@@ -311,10 +311,10 @@ export function TextStudioModal({
     }
 
     // 3. LOOP ANIMATION
-    if (animLoop === 'pulse') {
+    if (animLoop === 'pulse' || animLoop === 'zoom_pulse') {
       activeLoop = Animated.loop(
         Animated.sequence([
-          Animated.timing(animScale, { toValue: 1.09, duration: 360, useNativeDriver: true }),
+          Animated.timing(animScale, { toValue: animLoop === 'zoom_pulse' ? 1.15 : 1.09, duration: 360, useNativeDriver: true }),
           Animated.timing(animScale, { toValue: 1.0, duration: 360, useNativeDriver: true }),
         ]),
       );
@@ -373,11 +373,11 @@ export function TextStudioModal({
           Animated.timing(animTX, { toValue: 0, duration: 120, useNativeDriver: true }),
         ]),
       );
-    } else if (animLoop === 'neon_flash' || animLoop === 'shimmer') {
+    } else if (animLoop === 'neon_flash' || animLoop === 'shimmer' || animLoop === 'flicker') {
       activeLoop = Animated.loop(
         Animated.sequence([
-          Animated.timing(animOpacity, { toValue: 0.45, duration: 350, useNativeDriver: true }),
-          Animated.timing(animOpacity, { toValue: 1.0, duration: 350, useNativeDriver: true }),
+          Animated.timing(animOpacity, { toValue: 0.45, duration: animLoop === 'flicker' ? 120 : 350, useNativeDriver: true }),
+          Animated.timing(animOpacity, { toValue: 1.0, duration: animLoop === 'flicker' ? 120 : 350, useNativeDriver: true }),
         ]),
       );
     }
@@ -552,15 +552,17 @@ export function TextStudioModal({
     fontWeight: (
       fontStyle === 'airy_light'
         ? '400'
-        : fontStyle === 'serif_classic' || fontStyle === 'editorial_clean'
+        : fontStyle === 'serif_classic' || fontStyle === 'editorial_clean' || fontStyle === 'vintage_serif'
           ? '700'
-          : '900'
-    ) as '400' | '700' | '900',
+          : fontStyle === 'rounded_soft'
+            ? '600'
+            : '900'
+    ) as '400' | '600' | '700' | '900',
     fontStyle: (fontStyle === 'handwritten' ? 'italic' : 'normal') as 'italic' | 'normal',
     fontFamily:
-      fontStyle === 'mono_code'
+      fontStyle === 'mono_code' || fontStyle === 'typewriter_mono'
         ? 'monospace'
-        : fontStyle === 'serif_classic'
+        : fontStyle === 'serif_classic' || fontStyle === 'vintage_serif'
           ? 'serif'
           : undefined,
   };
@@ -632,7 +634,7 @@ export function TextStudioModal({
               <StudioIcon name="refresh" size={14} color={theme.textSecondary} />
             </Pressable>
             <Pressable testID="text-studio-done-btn" onPress={onClose} style={styles.doneBtn}>
-              <Text style={styles.doneText}>✓ Done</Text>
+              <Text style={styles.doneText}>Done</Text>
             </Pressable>
           </View>
         </View>
@@ -991,7 +993,13 @@ export function TextStudioModal({
               sliderStyles={sliderStyles}
               activeOv={activeOv}
               totalDuration={totalDuration}
-              onUpdateOverlay={onUpdateOverlay}
+              onUpdateOverlay={(id, patch) => {
+                if (id === '__new__') {
+                  onApplyPatch(patch);
+                } else {
+                  onUpdateOverlay(id, patch);
+                }
+              }}
               onDuplicateOverlay={onDuplicateOverlay}
             />
           )}

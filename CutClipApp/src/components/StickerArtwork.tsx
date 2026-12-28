@@ -121,6 +121,79 @@ export function GifVectorArtwork({
           <Rect x="4" y="18.5" width="16" height="2.2" rx="1.1" fill="#ffffff" />
         </Svg>
       );
+    case 'bolt_flash':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path d="M13 2L4 14H12L11 22L20 10H12L13 2Z" fill={accent} stroke="#ffffff" strokeWidth="1.2" strokeLinejoin="round" />
+        </Svg>
+      );
+    case 'star_chrome':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path d="M12 2.5L14.9 8.6L21.5 9.5L16.7 14.1L17.9 20.7L12 17.5L6.1 20.7L7.3 14.1L2.5 9.5L9.1 8.6L12 2.5Z" fill={accent} stroke="#ffffff" strokeWidth="1.2" strokeLinejoin="round" />
+        </Svg>
+      );
+    case 'diamond_gem':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path d="M6 4H18L22 9.5L12 21L2 9.5L6 4Z" fill={accent} stroke="#ffffff" strokeWidth="1.3" strokeLinejoin="round" />
+          <Path d="M2 9.5H22M6 4L9 9.5L12 21L15 9.5L18 4" stroke="#ffffff" strokeWidth="1.1" strokeOpacity="0.65" />
+        </Svg>
+      );
+    case 'trophy_gold':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path d="M7 4H17V10C17 13 14.8 15 12 15C9.2 15 7 13 7 10V4Z" fill={accent} />
+          <Path d="M7 6H4C4 9.5 5.3 11 7 11M17 6H20C20 9.5 18.7 11 17 11" stroke="#ffffff" strokeWidth="1.6" strokeLinecap="round" />
+          <Rect x="10.5" y="15" width="3" height="3.5" fill={accent} />
+          <Rect x="7.5" y="18.5" width="9" height="2.2" rx="1.1" fill="#ffffff" />
+        </Svg>
+      );
+    case 'speech_bubble':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path d="M4 5H20V16H10L5.5 20V16H4V5Z" fill={accent} stroke="#ffffff" strokeWidth="1.3" strokeLinejoin="round" />
+          <Circle cx="9" cy="10.5" r="1.3" fill="#090d16" />
+          <Circle cx="12.5" cy="10.5" r="1.3" fill="#090d16" />
+          <Circle cx="16" cy="10.5" r="1.3" fill="#090d16" />
+        </Svg>
+      );
+    case 'play_badge':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Circle cx="12" cy="12" r="9.5" fill={accent} stroke="#ffffff" strokeWidth="1.4" />
+          <Path d="M10 8.2L16.5 12L10 15.8V8.2Z" fill="#090d16" />
+        </Svg>
+      );
+    case 'verified_tick':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Circle cx="12" cy="12" r="9.5" fill={accent} />
+          <Path d="M7.8 12.2L10.6 15L16.4 9" stroke="#ffffff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+        </Svg>
+      );
+    case 'sun_burst':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Circle cx="12" cy="12" r="5" fill={accent} />
+          <Path d="M12 2V5M12 19V22M2 12H5M19 12H22M4.9 4.9L7 7M17 17L19.1 19.1M19.1 4.9L17 7M7 17L4.9 19.1" stroke="#ffffff" strokeWidth="1.8" strokeLinecap="round" />
+        </Svg>
+      );
+    case 'crescent_moon':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path d="M19.5 14.5A8 8 0 0 1 9.5 4.5A8 8 0 1 0 19.5 14.5Z" fill={accent} stroke="#ffffff" strokeWidth="1.2" strokeLinejoin="round" />
+          <Circle cx="17.5" cy="6.5" r="1.4" fill="#fde047" />
+        </Svg>
+      );
+    case 'target_ring':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Circle cx="12" cy="12" r="9.5" stroke={accent} strokeWidth="2.2" />
+          <Circle cx="12" cy="12" r="5.5" stroke="#ffffff" strokeWidth="1.8" />
+          <Circle cx="12" cy="12" r="2.2" fill={accent} />
+        </Svg>
+      );
     case 'swipe_hand':
     default:
       return (
@@ -140,7 +213,15 @@ export function GifVectorArtwork({
 
 /** Rich miniature sticker graphic rendered inside Creator & Custom sticker picker cards. */
 export function StickerPresetPreview({ preset }: { preset: StudioStickerPreset }): React.JSX.Element {
-  const { subStyle, bgHex, accentHex, badgeText, subText, emoji, variant } = preset;
+  const { subStyle, bgHex, accentHex, badgeText, subText, emoji, variant, gifStyle } = preset;
+
+  if (subStyle === 'graphic' && gifStyle) {
+    return (
+      <View style={artStyles.graphicBox}>
+        <GifVectorArtwork gifStyle={gifStyle} accent={accentHex} size={36} />
+      </View>
+    );
+  }
 
   if (subStyle === 'ig_music') {
     return (
@@ -232,6 +313,11 @@ export function StickerPresetPreview({ preset }: { preset: StudioStickerPreset }
 }
 
 const artStyles = StyleSheet.create({
+  graphicBox: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 4,
+  },
   flexOne: { flex: 1 },
   musicCard: {
     flexDirection: 'row',

@@ -296,8 +296,9 @@ function DraggableStickerOverlay({
     inputRange: [0, 1],
     outputRange: st.animation === 'swing' ? ['-5deg', '5deg'] : ['0deg', '0deg'],
   });
+  const isAnimatedSticker = st.variant === 'gif' || st.variant === 'sound';
   const gifFlashOpacity =
-    st.variant === 'gif' && st.animation === 'flash'
+    isAnimatedSticker && st.animation === 'flash'
       ? gifLoopVal.interpolate({ inputRange: [0, 0.5, 1], outputRange: [st.opacity ?? 1, 0.5, st.opacity ?? 1] })
       : (st.opacity ?? 1);
 
@@ -315,7 +316,7 @@ function DraggableStickerOverlay({
           transform: [
             ...dragXY.getTranslateTransform(),
             { scaleX: st.flip_h ? -1 : 1 },
-            ...(st.variant === 'gif'
+            ...(isAnimatedSticker
               ? [{ scale: gifPulseScale }, { translateY: gifFloatY }, { rotate: gifSwingDeg }]
               : [{ scale: safeScale }, ...(isComic ? [{ rotate: '-4deg' }] : [])]),
           ],
@@ -323,7 +324,45 @@ function DraggableStickerOverlay({
         selected && { borderWidth: 1.5, borderColor: primaryColor, borderRadius: RADII.md, padding: 2 },
       ]}
     >
-      {st.svg_url ? (
+      {st.image_uri ? (
+        <View
+          style={{
+            borderRadius:
+              st.photo_shape === 'circle' || st.photo_shape === 'pill'
+                ? 999
+                : st.photo_shape === 'polaroid'
+                  ? 8
+                  : 12,
+            borderWidth: st.border_width ?? (st.border_hex ? 3 : 0),
+            borderColor: st.border_hex || 'transparent',
+            backgroundColor: st.photo_shape === 'polaroid' ? '#f8fafc' : 'transparent',
+            padding: st.photo_shape === 'polaroid' ? 5 : 0,
+            paddingBottom: st.photo_shape === 'polaroid' ? 9 : 0,
+            overflow: 'hidden',
+            alignItems: 'center',
+          }}
+        >
+          <Image
+            source={{ uri: st.image_uri }}
+            style={{
+              width: st.photo_shape === 'pill' ? 92 : 68,
+              height: st.photo_shape === 'pill' ? 58 : 68,
+              borderRadius:
+                st.photo_shape === 'circle' || st.photo_shape === 'pill'
+                  ? 999
+                  : st.photo_shape === 'polaroid'
+                    ? 4
+                    : 10,
+            }}
+            resizeMode="cover"
+          />
+          {st.photo_shape === 'polaroid' && (
+            <Text numberOfLines={1} style={{ color: '#18181b', fontSize: 8.5, fontWeight: '900', marginTop: 4, maxWidth: 64 }}>
+              {st.label}
+            </Text>
+          )}
+        </View>
+      ) : st.svg_url ? (
         <View
           style={{
             padding: 4,
@@ -341,7 +380,7 @@ function DraggableStickerOverlay({
         </View>
       ) : st.variant === 'emoji' ? (
         <Text style={styles.emojiStageText}>{st.emoji || st.label}</Text>
-      ) : st.variant === 'gif' ? (
+      ) : st.variant === 'gif' || st.variant === 'sound' ? (
         <View
           style={[
             styles.gifStageCardInline,
@@ -356,6 +395,9 @@ function DraggableStickerOverlay({
         >
           <GifVectorArtwork gifStyle={gifVecStyle} accent={accent} size={18} />
           <Text style={[styles.gifStageText, { color: accent }]}>{st.label}</Text>
+          {st.sfx_label && (
+            <Text style={{ fontSize: 10, color: accent, fontWeight: '900' }}>🔊</Text>
+          )}
         </View>
       ) : isIgMusic ? (
         <View style={styles.igMusicStageCard}>
@@ -730,20 +772,22 @@ function DraggableTextOverlay({
     fontWeight: (
       fontStyle === 'airy_light'
         ? '400'
-        : fontStyle === 'serif_classic' || fontStyle === 'editorial_clean'
+        : fontStyle === 'serif_classic' || fontStyle === 'editorial_clean' || fontStyle === 'vintage_serif'
           ? '700'
-          : '900'
-    ) as '400' | '700' | '900',
+          : fontStyle === 'rounded_soft'
+            ? '600'
+            : '900'
+    ) as '400' | '600' | '700' | '900',
     fontStyle: (fontStyle === 'handwritten' ? 'italic' : 'normal') as 'italic' | 'normal',
     fontFamily:
-      fontStyle === 'mono_code'
+      fontStyle === 'mono_code' || fontStyle === 'typewriter_mono'
         ? 'monospace'
-        : fontStyle === 'serif_classic'
+        : fontStyle === 'serif_classic' || fontStyle === 'vintage_serif'
           ? 'serif'
           : undefined,
     textTransform: (ov.text_case && ov.text_case !== 'none'
       ? ov.text_case
-      : fontStyle === 'condensed_impact'
+      : fontStyle === 'condensed_impact' || fontStyle === 'condensed_tall'
         ? 'uppercase'
         : 'none') as 'none' | 'uppercase' | 'lowercase',
     letterSpacing: resolvedLetterSpacing,
@@ -3061,6 +3105,10 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   const lastScrollToggleMsRef = useRef(0);
 
   const [applyScopeByTool, setApplyScopeByTool] = useState<Record<string, 'clip' | 'all'>>({});
+  const bottomTabScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const bottomTabScrollXRef = useRef(0);
+  const [showScopeFloatHint, setShowScopeFloatHint] = useState(false);
+  const scopeFloatHintShownRef = useRef(false);
   const applyScope: 'clip' | 'all' = activeTool ? (applyScopeByTool[activeTool] ?? 'clip') : 'clip';
   const setApplyScope = (next: 'clip' | 'all' | ((prev: 'clip' | 'all') => 'clip' | 'all')) => {
     if (!activeTool) return;
@@ -4090,7 +4138,21 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
     }
   }
 
+  useEffect(() => {
+    const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
+    if (activeTool && !scopeFloatHintShownRef.current) {
+      scopeFloatHintShownRef.current = true;
+      setShowScopeFloatHint(true);
+      if (proc?.env?.JEST_WORKER_ID === undefined) {
+        const timer = setTimeout(() => setShowScopeFloatHint(false), 3800);
+        return () => clearTimeout(timer);
+      }
+    }
+    return undefined;
+  }, [activeTool]);
+
   function handleSelectApplyScope(nextScope: 'clip' | 'all') {
+    setShowScopeFloatHint(false);
     setApplyScope(nextScope);
     if (nextScope === 'clip') {
       const idx = blueprint.timeline_segments.findIndex(s => s.segment_id === selectedSegId);
@@ -4127,7 +4189,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
         ...blueprint,
         timeline_segments: blueprint.timeline_segments.map(s => ({
           ...s,
-          crop_mode: selectedSegment.crop_mode ?? 'fill',
+          crop_mode: selectedSegment.crop_mode ?? 'fit',
           crop_focal_point: selectedSegment.crop_focal_point,
           zoom_keyframes: selectedSegment.zoom_keyframes,
         })),
@@ -4166,7 +4228,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
         ...blueprint,
         timeline_segments: blueprint.timeline_segments.map(s => ({
           ...s,
-          crop_mode: selectedSegment.crop_mode ?? 'fill',
+          crop_mode: selectedSegment.crop_mode ?? 'fit',
         })),
       });
       setEditActionHint('✓✓ Canvas Fit/Fill applied to all clips');
@@ -4368,12 +4430,69 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       y_pct: stickerPosY,
       scale: stickerScale,
       animation: item.loopMotion || 'pop',
+      ...(item.sfxId
+        ? {
+            sfx_id: item.sfxId,
+            sfx_label: item.sfxLabel ?? item.label,
+            sfx_volume: 0.9,
+          }
+        : {}),
+    };
+    const nextSfxEvents = item.sfxId
+      ? [
+          ...sfxEvents.filter(e => Math.abs(e.at_sec - start) > 0.2),
+          {
+            event_id: `sfx_stk_${Date.now().toString().slice(-4)}`,
+            sfx_id: item.sfxId,
+            label: item.sfxLabel ?? item.label,
+            at_sec: start,
+            volume: 0.9,
+          },
+        ]
+      : blueprint.sfx_events;
+    commitBlueprint({
+      ...blueprint,
+      stickers: [...stickers, nextSticker],
+      ...(nextSfxEvents ? { sfx_events: nextSfxEvents } : {}),
+    });
+    setRecentStickerIds(prev => [item.id, ...prev.filter(id => id !== item.id)].slice(0, 8));
+    setSelectedStickerId(newId);
+  }
+
+  function handleAddPhotoSticker(opts: {
+    uri: string;
+    label: string;
+    shape: 'rect' | 'circle' | 'pill' | 'polaroid';
+    borderHex?: string;
+    borderWidth?: number;
+  }) {
+    const start = Number(Math.max(0, currentTime).toFixed(2));
+    const end = Number(Math.min(computedTotalDuration, start + stickerDuration).toFixed(2));
+    const newId = `stk_img_${Date.now().toString().slice(-4)}`;
+    const nextSticker: StickerOverlay = {
+      sticker_id: newId,
+      emoji: '🖼️',
+      label: opts.label,
+      variant: 'photo',
+      image_uri: opts.uri,
+      photo_shape: opts.shape,
+      border_hex: opts.borderHex,
+      border_width: opts.borderWidth ?? (opts.borderHex ? 3 : 0),
+      bg_hex: '#0f172a',
+      accent_hex: opts.borderHex ?? '#ffffff',
+      opacity: 1.0,
+      flip_h: false,
+      start_sec: start,
+      end_sec: Math.max(start + 0.8, end),
+      x_pct: 50,
+      y_pct: stickerPosY,
+      scale: stickerScale,
+      animation: 'pop',
     };
     commitBlueprint({
       ...blueprint,
       stickers: [...stickers, nextSticker],
     });
-    setRecentStickerIds(prev => [item.id, ...prev.filter(id => id !== item.id)].slice(0, 8));
     setSelectedStickerId(newId);
   }
 
@@ -4850,11 +4969,46 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   }
 
   function applyStyleToSelectedOverlay(patch: Partial<TextOverlayItem>) {
-    if (!selectedOverlayId) return;
+    const targetId = selectedOverlayId ?? overlays[0]?.overlay_id;
+    if (!targetId) {
+      const start = Number(Math.max(0, currentTime).toFixed(2));
+      const end = Number(Math.min(computedTotalDuration, start + 4.0).toFixed(2));
+      const newId = `ovl_${Date.now().toString().slice(-4)}`;
+      const item: TextOverlayItem = {
+        overlay_id: newId,
+        text: 'CutClip',
+        style: overlayBgStyle,
+        font_style: overlayFontStyle,
+        font_size: overlayFontSize,
+        bg_style: overlayBgStyle,
+        color_hex: overlayColor,
+        opacity: 1.0,
+        letter_spacing: 0,
+        rotation_deg: overlayRotationDeg,
+        shadow: overlayShadow,
+        align: 'center',
+        animation: 'none',
+        start_sec: start,
+        end_sec: Math.max(start + 1.0, end),
+        x_pct: 50,
+        y_pct: overlayPosY,
+        scale: 1.0,
+        ...patch,
+      };
+      commitBlueprint({
+        ...blueprint,
+        overlays: [...overlays, item],
+      });
+      setSelectedOverlayId(newId);
+      return;
+    }
+    if (!selectedOverlayId) {
+      setSelectedOverlayId(targetId);
+    }
     commitBlueprint({
       ...blueprint,
       overlays: overlays.map(ov =>
-        ov.overlay_id === selectedOverlayId ? { ...ov, ...patch } : ov,
+        ov.overlay_id === targetId ? { ...ov, ...patch } : ov,
       ),
     });
   }
@@ -4994,7 +5148,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
   }
 
   const aspect = blueprint.canvas.aspect_ratio;
-  const cropMode = activePlaybackSeg?.crop_mode ?? 'fill';
+  const cropMode = activePlaybackSeg?.crop_mode ?? 'fit';
   const canvasRatioVal = parseAspectRatioValue(aspect);
   const rawStageAspect =
     cropMode && cropMode !== 'fill' && cropMode !== 'fit' && cropMode !== 'free'
@@ -5925,7 +6079,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                     pointerEvents="none"
                     source={videoSource}
                     style={StyleSheet.absoluteFill}
-                    resizeMode={!comparingOriginal && cropMode === 'fit' ? 'contain' : 'cover'}
+                    resizeMode={!comparingOriginal && cropMode === 'fill' ? 'cover' : 'contain'}
                     viewType={Platform.OS === 'android' ? 1 : 0}
                     controls={false}
                     focusable={false}
@@ -6107,7 +6261,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                       sampleThumbUrl,
                   }}
                   style={StyleSheet.absoluteFill}
-                  resizeMode={!comparingOriginal && cropMode === 'fit' ? 'contain' : 'cover'}
+                  resizeMode={!comparingOriginal && cropMode === 'fill' ? 'cover' : 'contain'}
                 />
               ) : null}
               </Animated.View>
@@ -6705,8 +6859,10 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               const capHl = blueprint.captions.highlight_color ?? captionHighlightHex;
               const capTextCol = blueprint.captions.text_color ?? '#ffffff';
               const capFontSize = blueprint.captions.font_size ?? 14;
-              const capUppercase = blueprint.captions.uppercase ?? (capTpl === 'hormozi_punch' || capTpl === 'word_pop');
+              const capUppercase = blueprint.captions.uppercase ?? (capTpl === 'hormozi_punch' || capTpl === 'word_pop' || capTpl === 'beast_punch');
               const capAlign = blueprint.captions.align ?? 'center';
+              const capBox = blueprint.captions.box_style ?? 'none';
+              const capStroke = blueprint.captions.stroke_style ?? 'none';
               const wpl = blueprint.captions.words_per_line ?? 6;
               const activeIdx = previewWords.findIndex(
                 w => currentTime >= w.start_sec - 0.12 && currentTime <= w.end_sec + 0.12,
@@ -6723,16 +6879,22 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   style={[
                     styles.captionOverlay,
                     { bottom: `${Math.max(12, 100 - blueprint.captions.position_y_pct)}%` },
-                    (capTpl === 'high_contrast_fb' || capTpl === 'karaoke_pill' || capTpl === 'box_highlight') &&
+                    (capTpl === 'high_contrast_fb' || capTpl === 'karaoke_pill' || capTpl === 'box_highlight' || capBox === 'dark') &&
                       styles.captionBoxed,
                     (capTpl === 'neon_glow' || capTpl === 'glow_karaoke') && styles.captionNeon,
-                    capTpl === 'glass_sub' && {
+                    (capTpl === 'glass_sub' || capBox === 'glass') && {
                       backgroundColor: 'rgba(255,255,255,0.16)',
                       borderColor: 'rgba(255,255,255,0.38)',
                       borderWidth: 1,
                       borderRadius: 99,
                       paddingHorizontal: 14,
                       paddingVertical: 5,
+                    },
+                    capBox === 'accent' && {
+                      backgroundColor: capHl,
+                      borderRadius: 8,
+                      paddingHorizontal: 12,
+                      paddingVertical: 4,
                     },
                     capTpl === 'tape_callout' && {
                       backgroundColor: '#facc15',
@@ -6771,10 +6933,10 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                             capTpl === 'cream_serif' && { fontFamily: 'serif', fontStyle: 'italic' },
                             capTpl === 'cinema_sub' && { letterSpacing: 1.5, fontWeight: '600' },
                             capTpl === 'mono_type' && { fontFamily: 'monospace', color: '#a7f3d0' },
-                            (capTpl === 'outline_bold' || capTpl === 'impact_slash') && {
+                            (capTpl === 'outline_bold' || capTpl === 'impact_slash' || capStroke !== 'none') && {
                               textShadowColor: '#020617',
-                              textShadowRadius: 2,
-                              textShadowOffset: { width: 1, height: 1 },
+                              textShadowRadius: capStroke === 'bold' ? 4 : 2,
+                              textShadowOffset: { width: capStroke === 'bold' ? 2 : 1, height: capStroke === 'bold' ? 2 : 1 },
                               fontWeight: '900',
                             },
                             isSpeaking && [
@@ -6960,44 +7122,69 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 <StudioIcon name="plus" size={11} color="#ffffff" />
               </Pressable>
             </View>
+            {activeTool === 'text' && (
             <Pressable
+              testID="timeline-label-text"
               onPress={() => setActiveTool('text')}
               style={[
                 styles.parallelRowLabelBox,
                 styles.labelAccentText,
                 {
                   height:
-                    activeTool !== null
-                      ? Math.min(34, Math.max(22, (overlays.length + stickers.length) * 20))
-                      : Math.min(54, Math.max(26, (overlays.length + stickers.length) * 24)),
+                    overlays.length <= 1
+                      ? 22
+                      : Math.min(46, overlays.length * 22 + (overlays.length - 1) * 2),
                 },
-                (activeTool === 'text' || activeTool === 'stickers') && styles.parallelRowLabelActive,
+                styles.parallelRowLabelActive,
               ]}
             >
-              <Text numberOfLines={1} style={[styles.parallelTrackLabel, activeTool === 'text' && styles.miniPillTextActive]}>
+              <Text numberOfLines={1} style={[styles.parallelTrackLabel, styles.miniPillTextActive]}>
                 TEXT
               </Text>
             </Pressable>
-            {pipOverlays.length > 0 && (
+            )}
+            {activeTool === 'stickers' && (
+            <Pressable
+              testID="timeline-label-sticker"
+              onPress={() => setActiveTool('stickers')}
+              style={[
+                styles.parallelRowLabelBox,
+                styles.labelAccentSticker,
+                {
+                  height:
+                    stickers.length <= 1
+                      ? 22
+                      : Math.min(46, stickers.length * 22 + (stickers.length - 1) * 2),
+                },
+                styles.parallelRowLabelActive,
+              ]}
+            >
+              <Text numberOfLines={1} style={[styles.parallelTrackLabel, styles.miniPillTextActive]}>
+                STICKER
+              </Text>
+            </Pressable>
+            )}
+            {activeTool === 'pip' && (
               <Pressable
                 onPress={() => setActiveTool('pip')}
                 style={[
                   styles.parallelRowLabelBox,
                   styles.labelAccentPip,
-                {
-                  height:
-                    activeTool !== null
-                      ? Math.min(48, Math.max(22, pipOverlays.length * 22))
-                      : Math.min(72, Math.max(26, pipOverlays.length * 24)),
-                },
-                  activeTool === 'pip' && styles.parallelRowLabelActive,
+                  {
+                    height:
+                      pipOverlays.length <= 1
+                        ? 22
+                        : Math.min(48, pipOverlays.length * 22 + (pipOverlays.length - 1) * 2),
+                  },
+                  styles.parallelRowLabelActive,
                 ]}
               >
-                <Text numberOfLines={1} style={[styles.parallelTrackLabel, activeTool === 'pip' && styles.miniPillTextActive]}>
+                <Text numberOfLines={1} style={[styles.parallelTrackLabel, styles.miniPillTextActive]}>
                   PIP
                 </Text>
               </Pressable>
             )}
+            {activeTool === 'audio' && (
             <Pressable
               onPress={() => {
                 setActiveTool('audio');
@@ -7006,36 +7193,14 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               style={[
                 styles.parallelRowLabelBox,
                 styles.labelAccentMusic,
-                { height: activeTool !== null ? 22 : 28 },
-                activeTool === 'audio' && styles.parallelRowLabelActive,
+                { height: 22 },
+                styles.parallelRowLabelActive,
               ]}
             >
-              <Text numberOfLines={1} style={[styles.parallelTrackLabel, activeTool === 'audio' && styles.miniPillTextActive]}>
+              <Text numberOfLines={1} style={[styles.parallelTrackLabel, styles.miniPillTextActive]}>
                 MUSIC
               </Text>
             </Pressable>
-            {sfxEvents.length > 0 && (
-              <Pressable
-                onPress={() => {
-                  setActiveTool('audio');
-                  setOpenAudioModalReq({ tab: 'effects', seq: Date.now() });
-                }}
-                style={[
-                  styles.parallelRowLabelBox,
-                  styles.labelAccentPip,
-                {
-                  height:
-                    activeTool !== null
-                      ? Math.min(48, Math.max(22, pipOverlays.length * 22))
-                      : Math.min(72, Math.max(26, pipOverlays.length * 24)),
-                },
-                  activeTool === 'audio' && styles.parallelRowLabelActive,
-                ]}
-              >
-                <Text numberOfLines={1} style={[styles.parallelTrackLabel, activeTool === 'audio' && styles.miniPillTextActive]}>
-                  SFX/VO
-                </Text>
-              </Pressable>
             )}
           </View>
 
@@ -7123,26 +7288,27 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   )}
                 </View>
 
-                {/* Stream 2: TEXT & STICKER OVERLAY STREAM (Parallel, Draggable & Left/Right Resizable) */}
+                {/* Stream 2: DEDICATED TEXT OVERLAY STREAM (Shown only when Text tab is selected) */}
+                {activeTool === 'text' && (
                 <View
                   testID="overlay-timeline-track"
                   style={[
                     styles.parallelOverlayRow,
                     {
-                      minHeight: activeTool !== null ? 22 : 26,
+                      minHeight: 22,
                       height:
-                        activeTool !== null
-                          ? Math.min(34, Math.max(22, (overlays.length + stickers.length) * 20))
-                          : Math.min(54, Math.max(26, (overlays.length + stickers.length) * 24)),
+                        overlays.length <= 1
+                          ? 22
+                          : Math.min(46, overlays.length * 22 + (overlays.length - 1) * 2),
                     },
                   ]}
                 >
-                  {overlays.length === 0 && stickers.length === 0 ? (
+                  {overlays.length === 0 ? (
                     <Pressable onPress={() => setActiveTool('text')} style={styles.emptyLaneTap}>
-                      <Text style={styles.emptyLaneText}>+ Text / Sticker</Text>
+                      <Text style={styles.emptyLaneText}>+ Text</Text>
                     </Pressable>
                   ) : (
-                    <ScrollView nestedScrollEnabled showsVerticalScrollIndicator={overlays.length + stickers.length > 2}>
+                    <ScrollView nestedScrollEnabled showsVerticalScrollIndicator={overlays.length > 3}>
                       <View style={styles.overlayBarsStack}>
                         {overlays.map(ov => (
                           <View key={ov.overlay_id} style={styles.laneRow}>
@@ -7174,6 +7340,34 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                             />
                           </View>
                         ))}
+                      </View>
+                    </ScrollView>
+                  )}
+                </View>
+                )}
+
+                {/* Stream 2B: DEDICATED STICKER STREAM (Shown only when Stickers tab is selected) */}
+                {activeTool === 'stickers' && (
+                <View
+                  testID="sticker-timeline-track"
+                  style={[
+                    styles.parallelOverlayRow,
+                    {
+                      minHeight: 22,
+                      height:
+                        stickers.length <= 1
+                          ? 22
+                          : Math.min(46, stickers.length * 22 + (stickers.length - 1) * 2),
+                    },
+                  ]}
+                >
+                  {stickers.length === 0 ? (
+                    <Pressable onPress={() => setActiveTool('stickers')} style={styles.emptyLaneTap}>
+                      <Text style={styles.emptyLaneText}>+ Sticker</Text>
+                    </Pressable>
+                  ) : (
+                    <ScrollView nestedScrollEnabled showsVerticalScrollIndicator={stickers.length > 3}>
+                      <View style={styles.overlayBarsStack}>
                         {stickers.map(st => (
                           <View key={st.sticker_id} style={styles.laneRow}>
                             <DraggableResizableSpanBar
@@ -7184,12 +7378,13 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                               endSec={st.end_sec}
                               totalDuration={computedTotalDuration}
                               trackWidth={parallelContentWidth}
-                              active={activeTool === 'stickers'}
+                              active={selectedStickerId === st.sticker_id || activeTool === 'stickers'}
                               variant="sticker"
                               accentColor={st.accent_hex || theme.primary}
                               theme={theme}
-                              label={`${st.emoji ? `${st.emoji} ` : ''}${st.label} (${st.start_sec.toFixed(1)}s–${st.end_sec.toFixed(1)}s)`}
+                              label={`${st.sfx_label ? '🔊 ' : ''}${st.emoji ? `${st.emoji} ` : ''}${st.label} (${st.start_sec.toFixed(1)}s–${st.end_sec.toFixed(1)}s)`}
                               onSelect={() => {
+                                setSelectedStickerId(st.sticker_id);
                                 setActiveTool('stickers');
                                 seekTo(st.start_sec);
                               }}
@@ -7204,19 +7399,20 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                     </ScrollView>
                   )}
                 </View>
+                )}
 
-                {/* Stream 3: PIP STREAM (Parallel, Draggable & Left/Right Resizable) */}
-                {pipOverlays.length > 0 && (
+                {/* Stream 3: PIP STREAM (Shown only when PIP tab is selected) */}
+                {activeTool === 'pip' && (
                   <View
                     testID="pip-timeline-track"
                     style={[
                       styles.parallelPipRow,
                       {
-                        minHeight: activeTool !== null ? 22 : 26,
+                        minHeight: 22,
                         height:
-                          activeTool !== null
-                            ? Math.min(48, Math.max(22, pipOverlays.length * 22))
-                            : Math.min(72, Math.max(26, pipOverlays.length * 24)),
+                          pipOverlays.length <= 1
+                            ? 22
+                            : Math.min(48, pipOverlays.length * 22 + (pipOverlays.length - 1) * 2),
                       },
                     ]}
                   >
@@ -7253,8 +7449,9 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   </View>
                 )}
 
-                {/* Stream 4: MUSIC STREAM (Parallel, Draggable & Left/Right Resizable) */}
-                <View testID="music-timeline-track" style={[styles.parallelMusicRow, activeTool !== null && styles.parallelLaneCompact]}>
+                {/* Stream 4: MUSIC STREAM (Shown only when Audio/Music tab is selected) */}
+                {activeTool === 'audio' && (
+                <View testID="music-timeline-track" style={[styles.parallelMusicRow, styles.parallelLaneCompact]}>
                   {blueprint.audio_mix.bg_music.genre === 'None' ? (
                     <Pressable
                       onPress={() => {
@@ -7288,40 +7485,9 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                     />
                   )}
                 </View>
-
-                {/* Stream 5: DRAGGABLE AUDIO SFX & VOICEOVER CUES STREAM */}
-                {sfxEvents.length > 0 && (
-                  <View testID="sfx-timeline-track" style={[styles.parallelPipRow, activeTool !== null && styles.parallelLaneCompact]}>
-                    {sfxEvents.map(ev => {
-                      const evEnd = Math.min(computedTotalDuration, ev.at_sec + (ev.duration_sec ?? 1.2));
-                      return (
-                        <DraggableResizableSpanBar
-                          key={ev.event_id}
-                          testID={`timeline-sfx-${ev.event_id}`}
-                          leftHandleTestID={`sfx-resize-left-${ev.event_id}`}
-                          rightHandleTestID={`sfx-resize-right-${ev.event_id}`}
-                          startSec={ev.at_sec}
-                          endSec={Math.max(ev.at_sec + 0.4, evEnd)}
-                          totalDuration={computedTotalDuration}
-                          trackWidth={parallelContentWidth}
-                          active={activeTool === 'audio'}
-                          variant="sfx"
-                          accentColor={ev.sfx_id === 'voiceover_rec' ? theme.dangerText : theme.primary}
-                          theme={theme}
-                          label={`${ev.sfx_id === 'voiceover_rec' ? '🎙' : '⚡'} ${ev.label} (@${ev.at_sec.toFixed(1)}s)`}
-                          onSelect={() => {
-                            setActiveTool('audio');
-                            seekTo(ev.at_sec);
-                          }}
-                          onCommitTiming={(st, en) => handleMoveSfxEvent(ev.event_id, st, en)}
-                          onDragActiveChange={setParallelDragActive}
-                        />
-                      );
-                    })}
-                  </View>
                 )}
 
-                {/* Continuous Vertical Playhead Across All 3 Parallel Streams */}
+                {/* Continuous Vertical Playhead Across All Parallel Streams */}
                 <View pointerEvents="none" style={[styles.parallelPlayheadLine, { left: playheadX }]}>
                   <View style={styles.parallelPlayheadCap} />
                 </View>
@@ -7397,12 +7563,9 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               >
                 <StudioIcon
                   name="check"
-                  size={10}
+                  size={13}
                   color={applyScope === 'clip' ? theme.onPrimary : theme.textSecondary}
                 />
-                <Text style={[styles.scopeSegText, applyScope === 'clip' && styles.scopeSegTextActive]}>
-                  1
-                </Text>
               </Pressable>
               <Pressable
                 testID="apply-scope-all-btn"
@@ -7413,13 +7576,19 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
               >
                 <StudioIcon
                   name="doubleCheck"
-                  size={10}
+                  size={13}
                   color={applyScope === 'all' ? theme.onPrimary : theme.textSecondary}
                 />
-                <Text style={[styles.scopeSegText, applyScope === 'all' && styles.scopeSegTextActive]}>
-                  All
-                </Text>
               </Pressable>
+              {showScopeFloatHint && (
+                <Pressable
+                  testID="scope-float-hint"
+                  onPress={() => setShowScopeFloatHint(false)}
+                  style={styles.scopeFloatTip}
+                >
+                  <Text style={styles.scopeFloatTipText}>✓ Single clip · ✓✓ All clips</Text>
+                </Pressable>
+              )}
             </View>
             <View style={styles.sheetHandleActions}>
               <Pressable
@@ -7577,7 +7746,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                 onPress={() => setActiveTool(null)}
                 style={styles.sheetDonePill}
               >
-                <Text style={styles.sheetDoneText}>✓ Done</Text>
+                <Text style={styles.sheetDoneText}>Done</Text>
               </Pressable>
             </View>
           </View>
@@ -8050,10 +8219,9 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
         );
       })()}
 
-      {/* TOOL 2B: CANVAS (ASPECT RATIO + FILL/FIT + FRAME BORDERS) */}
+      {/* TOOL 2B: CANVAS (ASPECT RATIO + FRAME BORDERS) */}
       {activeTool === 'canvas' && (
         <View testID="canvas-studio-panel" style={styles.card}>
-
           {/* Aspect Ratio Wireframes */}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackStrip}>
             {CANVAS_ASPECT_PRESETS.map(ca => {
@@ -8074,6 +8242,10 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                         width: ca.width,
                         height: ca.height,
                       },
+                      timeline_segments: blueprint.timeline_segments.map(seg => ({
+                        ...seg,
+                        crop_mode: seg.crop_mode && seg.crop_mode !== 'fill' ? seg.crop_mode : 'fit',
+                      })),
                     })
                   }
                   style={[styles.canvasVisualTile, active && styles.canvasVisualTileActive]}
@@ -8723,7 +8895,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       {/* TOOL 4: CRYSTAL CLARITY FILTERS & VISUAL EFFECTS STUDIO */}
       {activeTool === 'filter' && (
         <View style={styles.card}>
-          <View style={styles.textSubTabTrack}>
+          <View style={styles.filterTabTrack}>
             {(
               [
                 { id: 'filters', label: 'Filters' },
@@ -8736,9 +8908,9 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                   key={vw.id}
                   testID={`filter-view-${vw.id}`}
                   onPress={() => setFilterFxView(vw.id)}
-                  style={[styles.textSubTabBtn, active && styles.textSubTabBtnActive]}
+                  style={[styles.filterTabBtn, active && styles.filterTabBtnActive]}
                 >
-                  <Text style={[styles.textSubTabText, active && styles.textSubTabTextActive]}>
+                  <Text style={[styles.filterTabText, active && styles.filterTabTextActive]}>
                     {vw.label}
                   </Text>
                 </Pressable>
@@ -10233,11 +10405,11 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
             <View style={styles.textLauncherRow}>
               {(
                 [
-                  { id: 'style', icon: 'sparkles', label: 'Styles', sub: 'Fill · Border · 3D' },
-                  { id: 'animate', icon: 'animate', label: 'Motion', sub: 'In · Out · Loop' },
-                  { id: 'captions', icon: 'film', label: 'Captions', sub: 'Auto Subtitles' },
-                  { id: 'settings', icon: 'settings', label: 'Settings', sub: 'Opacity · Size · Tilt' },
-                ] as Array<{ id: TextStudioTabId; icon: StudioIconName; label: string; sub: string }>
+                  { id: 'style', icon: 'sparkles', label: 'Styles' },
+                  { id: 'animate', icon: 'animate', label: 'Motion' },
+                  { id: 'captions', icon: 'film', label: 'Captions' },
+                  { id: 'settings', icon: 'settings', label: 'Settings' },
+                ] as Array<{ id: TextStudioTabId; icon: StudioIconName; label: string }>
               ).map(st => {
                 const locked =
                   (st.id === 'style' || st.id === 'animate') &&
@@ -10261,9 +10433,6 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
                     </View>
                     <Text numberOfLines={1} style={styles.textLauncherTitle}>
                       {st.label}{locked ? ' 🔒' : ''}
-                    </Text>
-                    <Text numberOfLines={1} style={styles.textLauncherSub}>
-                      {st.sub}
                     </Text>
                   </Pressable>
                 );
@@ -10420,6 +10589,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       />
       <StickersScreenModal
         visible={activeTool === 'stickers'}
+        inline
         theme={theme}
         planId={planId}
         currentTime={currentTime}
@@ -10435,6 +10605,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
         onSelectDuration={setStickerDuration}
         onAddSticker={handleAddSticker}
         onAddOpenVector={handleAddOpenVector}
+        onAddPhotoSticker={handleAddPhotoSticker}
         onUpdateSticker={handleUpdateSticker}
         onDuplicateSticker={handleDuplicateSticker}
         onRemoveSticker={handleRemoveSticker}
@@ -10478,8 +10649,21 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
       {!fullscreenPreview && activeTool === null && (
       <View testID="bottom-tab-bar" style={styles.toolRailWrap}>
         <ScrollView
+          ref={bottomTabScrollRef}
           horizontal
           showsHorizontalScrollIndicator={false}
+          scrollEventThrottle={16}
+          onScroll={e => {
+            bottomTabScrollXRef.current = e.nativeEvent.contentOffset.x;
+          }}
+          onLayout={() => {
+            if (bottomTabScrollXRef.current > 0) {
+              bottomTabScrollRef.current?.scrollTo({
+                x: bottomTabScrollXRef.current,
+                animated: false,
+              });
+            }
+          }}
           contentContainerStyle={styles.toolDock}
         >
           {(
@@ -11784,7 +11968,7 @@ const createStyles = (t: ThemePalette) =>
     },
     emptyLaneTap: { paddingVertical: 4, paddingHorizontal: 6 },
     emptyLaneText: { color: t.textMuted, fontSize: 10, fontWeight: '600' },
-    overlayBarsStack: { gap: 4 },
+    overlayBarsStack: { gap: 2 },
     laneRow: { height: 22, width: '100%', position: 'relative' },
     timelineOvlBar: {
       position: 'absolute',
@@ -12109,12 +12293,34 @@ const createStyles = (t: ThemePalette) =>
     scopeSegTrack: {
       flexDirection: 'row',
       alignItems: 'center',
+      position: 'relative',
       backgroundColor: t.surfaceSubtle,
       borderRadius: RADII.pill,
       borderWidth: 1,
       borderColor: t.border,
       padding: 2,
       gap: 2,
+    },
+    scopeFloatTip: {
+      position: 'absolute',
+      top: -30,
+      left: -28,
+      backgroundColor: '#0f172a',
+      borderWidth: 1,
+      borderColor: t.primary,
+      borderRadius: RADII.pill,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      zIndex: 50,
+      shadowColor: '#000000',
+      shadowOpacity: 0.4,
+      shadowRadius: 6,
+      elevation: 6,
+    },
+    scopeFloatTipText: {
+      color: '#f8fafc',
+      fontSize: 10,
+      fontWeight: '800',
     },
     scopeSegBtn: {
       flexDirection: 'row',
@@ -12310,6 +12516,7 @@ const createStyles = (t: ThemePalette) =>
     },
     labelAccentVideo: { borderLeftColor: t.primary },
     labelAccentText: { borderLeftColor: '#f59e0b' },
+    labelAccentSticker: { borderLeftColor: '#ec4899' },
     labelAccentPip: { borderLeftColor: '#22d3ee' },
     labelAccentMusic: { borderLeftColor: t.accent },
     parallelTrackLabel: {
@@ -12399,7 +12606,7 @@ const createStyles = (t: ThemePalette) =>
       zIndex: 20,
     },
     parallelOverlayRow: {
-      minHeight: 26,
+      minHeight: 22,
       position: 'relative',
       backgroundColor: t.surfaceSubtle,
       borderRadius: 6,
@@ -12740,6 +12947,26 @@ const createStyles = (t: ThemePalette) =>
       fontSize: 9,
       fontWeight: '600',
     },
+    // Filter & FX One-Row Two-Tab Track
+    filterTabTrack: {
+      flexDirection: 'row',
+      backgroundColor: t.surfaceSubtle,
+      borderRadius: RADII.md,
+      padding: 3,
+      gap: 4,
+      borderWidth: 1,
+      borderColor: t.border,
+    },
+    filterTabBtn: {
+      flex: 1,
+      paddingVertical: 7,
+      borderRadius: RADII.sm,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    filterTabBtnActive: { backgroundColor: t.primary },
+    filterTabText: { color: t.textMuted, fontSize: 11, fontWeight: '800' },
+    filterTabTextActive: { color: t.onPrimary },
     // Standard Text Studio Tabs
     textSubTabTrack: {
       backgroundColor: t.surfaceSubtle,
