@@ -657,6 +657,10 @@ test('TimelineEditorView supports split, motion, and filter tools', async () => 
   await ReactTestRenderer.act(() => {
     stickersTab.props.onPress();
   });
+  expect(tree.root.findByProps({ testID: 'stickers-main-panel' })).toBeTruthy();
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'sticker-option-stickers' }).props.onPress();
+  });
   const stickerSearch = tree.root.findByProps({ testID: 'sticker-search-input' });
   await ReactTestRenderer.act(() => {
     stickerSearch.props.onChangeText('zzzzz_not_found');
@@ -2185,6 +2189,9 @@ test('Enhanced Mask, PIP, Text, Stickers, Audio, Speed, Adjust, and Rotate tabs 
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-stickers' }).props.onPress();
   });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'sticker-option-stickers' }).props.onPress();
+  });
   expect(tree.root.findByProps({ testID: 'sticker-recent-strip' })).toBeTruthy();
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'sticker-tab-stickers' }).props.onPress();
@@ -2267,6 +2274,9 @@ test('Upgraded Stickers keyword search, Creative Text Styles/Tilt/Typewriter, an
   await closeActiveToolIfOpen(tree);
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-stickers' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'sticker-option-emojis' }).props.onPress();
   });
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'sticker-tab-emojis' }).props.onPress();
@@ -2712,6 +2722,9 @@ test('Creator Interactive Stickers & Vector Animated GIFs work in picker and sta
     edTree.root.findByProps({ testID: 'editor-tool-stickers' }).props.onPress();
   });
   await ReactTestRenderer.act(() => {
+    edTree.root.findByProps({ testID: 'sticker-option-stickers' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
     edTree.root.findByProps({ testID: 'sticker-tab-stickers' }).props.onPress();
   });
   await ReactTestRenderer.act(() => {
@@ -3087,6 +3100,9 @@ test('Sticker Studio supports 2027 collections, custom DIY maker, vectors tint, 
   await closeActiveToolIfOpen(edTree);
   await ReactTestRenderer.act(() => {
     edTree.root.findByProps({ testID: 'editor-tool-stickers' }).props.onPress();
+  });
+  await ReactTestRenderer.act(() => {
+    edTree.root.findByProps({ testID: 'sticker-option-custom' }).props.onPress();
   });
 
   // Switch to Custom DIY Sticker Maker tab
@@ -3468,6 +3484,19 @@ test('Sticker Tab Screen supports icon tabs and all 6 categories (Import Photo, 
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-stickers' }).props.onPress();
   });
+  // Main Sticker Tab Screen shows video stage, sticker timeline, and icon+text category options
+  expect(tree.root.findByProps({ testID: 'stickers-main-panel' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'sticker-option-import' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'sticker-option-gif' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'sticker-option-stickers' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'sticker-option-text' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'sticker-option-emojis' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'sticker-option-sound' })).toBeTruthy();
+
+  // Tapping a category opens the separate Stickers Picker Screen pre-selected to that category
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'sticker-option-stickers' }).props.onPress();
+  });
   expect(tree.root.findByProps({ testID: 'stickers-studio-screen-modal' })).toBeTruthy();
 
   // All 6 requested category tabs are present
@@ -3658,17 +3687,26 @@ test('Timeline renders separate TEXT and STICKER rows with one item per line', a
   await ReactTestRenderer.act(() => {
     tree.root.findByProps({ testID: 'editor-tool-stickers' }).props.onPress();
   });
-  // Video stage, video+sticker timeline, and sticker options all render together inline
+  // Video stage, video+sticker timeline, and Main Sticker Tab category options all render together
   expect(tree.root.findByProps({ testID: 'video-stage-pressable' })).toBeTruthy();
   expect(tree.root.findByProps({ testID: 'horizontal-video-stream' })).toBeTruthy();
-  expect(tree.root.findByProps({ testID: 'stickers-studio-screen-modal' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'stickers-main-panel' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'sticker-option-import' })).toBeTruthy();
   const stickerTrack = tree.root.findByProps({ testID: 'sticker-timeline-track' });
   expect(tree.root.findByProps({ testID: 'timeline-label-sticker' })).toBeTruthy();
   expect(tree.root.findAllByProps({ testID: 'overlay-timeline-track' })).toHaveLength(0);
   expect(stickerTrack.findByProps({ testID: 'timeline-stk-stk_row_1' })).toBeTruthy();
   expect(stickerTrack.findByProps({ testID: 'timeline-stk-stk_row_2' })).toBeTruthy();
   expect(stickerTrack.findAllByProps({ testID: 'timeline-ovl-ov_line_1' }).length).toBe(0);
+
+  // Clicking a sticker on the sticker stream reveals the icon-only Delete action bar
+  expect(tree.root.findAllByProps({ testID: 'sticker-stream-delete-btn' })).toHaveLength(0);
   await ReactTestRenderer.act(() => {
-    tree.root.findByProps({ testID: 'close-stickers-screen-btn' }).props.onPress();
+    stickerTrack.findByProps({ testID: 'timeline-stk-stk_row_1' }).props.onSelect();
+  });
+  expect(tree.root.findByProps({ testID: 'sticker-stream-actions' })).toBeTruthy();
+  expect(tree.root.findByProps({ testID: 'sticker-stream-delete-btn' })).toBeTruthy();
+  await ReactTestRenderer.act(() => {
+    tree.root.findByProps({ testID: 'panel-back-btn' }).props.onPress();
   });
 });

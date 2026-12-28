@@ -1125,7 +1125,16 @@ export type GifVectorStyle =
   | 'verified_tick'
   | 'sun_burst'
   | 'crescent_moon'
-  | 'target_ring';
+  | 'target_ring'
+  | 'y2k_butterfly'
+  | 'neon_smile'
+  | 'retro_cassette'
+  | 'film_frame'
+  | 'flower_pop'
+  | 'rainbow_arc'
+  | 'camera_lens'
+  | 'cyber_eye'
+  | 'aura_rings';
 
 export interface StudioStickerPreset {
   id: string;
@@ -1169,6 +1178,15 @@ export const STICKER_PACK: StudioStickerPreset[] = [
   { id: 'gfx_crescent_moon', emoji: '🌙', label: 'Moon', badgeText: '🌙', category: 'Graphics', subStyle: 'graphic', gifStyle: 'crescent_moon', variant: 'neon', bgHex: '#0f172a', accentHex: '#c084fc', keywords: ['moon', 'night', 'dream'] },
   { id: 'gfx_target_ring', emoji: '◎', label: 'Target', badgeText: '◎', category: 'Graphics', subStyle: 'graphic', gifStyle: 'target_ring', variant: 'neon', bgHex: '#090d16', accentHex: '#f43f5e', keywords: ['target', 'focus', 'aim'] },
   { id: 'gfx_vinyl_spin', emoji: '♫', label: 'Vinyl', badgeText: '♫', category: 'Graphics', subStyle: 'graphic', gifStyle: 'vinyl_spin', variant: 'neon', bgHex: '#111827', accentHex: '#34d399', keywords: ['vinyl', 'music', 'disc'] },
+  { id: 'gfx_y2k_butterfly', emoji: '🦋', label: 'Butterfly', badgeText: '🦋', category: 'Graphics', subStyle: 'graphic', gifStyle: 'y2k_butterfly', variant: 'neon', bgHex: '#2e1065', accentHex: '#e879f9', keywords: ['butterfly', 'y2k', 'aesthetic', 'glow'] },
+  { id: 'gfx_neon_smile', emoji: '☺', label: 'Acid Smile', badgeText: '☺', category: 'Graphics', subStyle: 'graphic', gifStyle: 'neon_smile', variant: 'neon', bgHex: '#1c1917', accentHex: '#facc15', keywords: ['smile', 'acid', 'y2k', 'happy', 'retro'] },
+  { id: 'gfx_retro_cassette', emoji: '📼', label: 'Cassette', badgeText: '📼', category: 'Graphics', subStyle: 'graphic', gifStyle: 'retro_cassette', variant: 'neon', bgHex: '#1e1b4b', accentHex: '#38bdf8', keywords: ['cassette', 'retro', 'tape', 'music', '90s'] },
+  { id: 'gfx_film_frame', emoji: '🎞️', label: '35mm Film', badgeText: '🎞️', category: 'Graphics', subStyle: 'graphic', gifStyle: 'film_frame', variant: 'neon', bgHex: '#090d16', accentHex: '#fde68a', keywords: ['film', '35mm', 'cinema', 'aesthetic'] },
+  { id: 'gfx_flower_pop', emoji: '✿', label: 'Daisy Pop', badgeText: '✿', category: 'Graphics', subStyle: 'graphic', gifStyle: 'flower_pop', variant: 'neon', bgHex: '#4c0519', accentHex: '#f472b6', keywords: ['flower', 'daisy', 'cute', 'aesthetic'] },
+  { id: 'gfx_rainbow_arc', emoji: '🌈', label: 'Prism Arc', badgeText: '🌈', category: 'Graphics', subStyle: 'graphic', gifStyle: 'rainbow_arc', variant: 'neon', bgHex: '#0f172a', accentHex: '#38bdf8', keywords: ['rainbow', 'prism', 'pastel', 'vibe'] },
+  { id: 'gfx_camera_lens', emoji: '📷', label: 'Optic Lens', badgeText: '📷', category: 'Graphics', subStyle: 'graphic', gifStyle: 'camera_lens', variant: 'neon', bgHex: '#020617', accentHex: '#22d3ee', keywords: ['camera', 'lens', 'vlog', 'photo'] },
+  { id: 'gfx_cyber_eye', emoji: '👁️', label: 'Cyber Eye', badgeText: '👁️', category: 'Graphics', subStyle: 'graphic', gifStyle: 'cyber_eye', variant: 'neon', bgHex: '#090d16', accentHex: '#a78bfa', keywords: ['eye', 'cyber', 'vision', 'look'] },
+  { id: 'gfx_aura_rings', emoji: '✦', label: 'Aura Ring', badgeText: '✦', category: 'Graphics', subStyle: 'graphic', gifStyle: 'aura_rings', variant: 'neon', bgHex: '#1e1b4b', accentHex: '#38bdf8', keywords: ['aura', 'ring', 'sparkle', 'magic'] },
 
   // Creator Story Interactive-Style Stickers (10)
   { id: 'ig_location_city', emoji: '📍', label: 'LOCATION PIN', badgeText: '📍 GOLDEN HOUR SPOT', subText: 'CREATOR PIN', category: 'IG Stories', subStyle: 'ig_location', variant: 'badge', bgHex: '#ffffff', accentHex: '#7c3aed', keywords: ['reels', 'location', 'pin', 'place', 'travel'] },

@@ -196,7 +196,7 @@ function applyVectorTint(vec: OpenSourceVectorSticker, tint: (typeof VECTOR_TINT
 
 interface Props {
   visible: boolean;
-  inline?: boolean;
+  initialTab?: StickerStudioTab;
   theme: ThemePalette;
   planId: PlanTierId;
   currentTime: number;
@@ -227,7 +227,7 @@ interface Props {
 
 export const StickersScreenModal = React.memo(function StickersScreenModal({
   visible,
-  inline = false,
+  initialTab,
   theme,
   planId,
   currentTime,
@@ -250,7 +250,13 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
   onRequestUpgrade,
 }: Props): React.JSX.Element | null {
   const styles = useMemo(() => createStyles(theme), [theme]);
-  const [subTab, setSubTab] = useState<StickerStudioTab>('stickers');
+  const [subTab, setSubTab] = useState<StickerStudioTab>(initialTab ?? 'stickers');
+  useEffect(() => {
+    if (visible && initialTab) {
+      setSubTab(initialTab);
+      setSearchQuery('');
+    }
+  }, [visible, initialTab]);
   const [searchQuery, setSearchQuery] = useState('');
   const [emojiGroup, setEmojiGroup] = useState<EmojiSubGroup>('All');
   const [badgeCat, setBadgeCat] = useState<'All' | Exclude<StickerCategory, 'Emojis' | 'GIF'>>('All');
@@ -497,11 +503,8 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
           },
         ]}
       >
-        <GifVectorArtwork gifStyle={g.gifStyle} accent={g.accentHex} size={24} />
+        <GifVectorArtwork gifStyle={g.gifStyle} accent={g.accentHex} size={32} />
       </Animated.View>
-      <Text numberOfLines={1} style={[styles.motionCardTitle, { color: g.accentHex }]}>
-        {g.badgeText}
-      </Text>
     </Pressable>
   );
 
@@ -526,19 +529,15 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
             },
           ]}
         >
-          <GifVectorArtwork gifStyle={snd.gifStyle} accent={snd.accentHex} size={22} />
+          <GifVectorArtwork gifStyle={snd.gifStyle} accent={snd.accentHex} size={28} />
         </Animated.View>
         <View style={[styles.sfxBadgePill, { backgroundColor: `${snd.accentHex}28`, borderColor: `${snd.accentHex}66` }]}>
           <StudioIcon name="sound" size={10} color={snd.accentHex} />
-          <Text style={[styles.sfxBadgeText, { color: snd.accentHex }]}>+SFX</Text>
+          <Text style={[styles.sfxBadgeText, { color: snd.accentHex }]}>
+            {snd.sfxDurationSec ?? 0.5}s
+          </Text>
         </View>
       </View>
-      <Text numberOfLines={1} style={[styles.motionCardTitle, { color: snd.accentHex }]}>
-        {snd.label}
-      </Text>
-      <Text numberOfLines={1} style={styles.soundCardSub}>
-        {snd.subText || `${snd.sfxLabel} · ${snd.sfxDurationSec ?? 0.5}s`}
-      </Text>
     </Pressable>
   );
 
@@ -554,29 +553,25 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
           <View style={styles.creatorPreviewStage}>
             <StickerPresetPreview preset={st} />
           </View>
-          <View style={styles.creatorMetaRow}>
-            <Text numberOfLines={1} style={styles.creatorCardLabel}>{st.label}</Text>
-            <Pressable
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              onPress={() => toggleFavorite(st.id)}
-            >
-              <Text style={[styles.favStar, isFav && { color: theme.primary }]}>
-                {isFav ? '★' : '☆'}
-              </Text>
-            </Pressable>
-          </View>
+        </Pressable>
+        <Pressable
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          onPress={() => toggleFavorite(st.id)}
+          style={styles.favStarCorner}
+        >
+          <Text style={[styles.favStar, isFav && { color: theme.primary }]}>
+            {isFav ? '★' : '☆'}
+          </Text>
         </Pressable>
       </View>
     );
   };
 
-  const content = (
-    <View
-      testID="stickers-studio-screen-modal"
-      style={inline ? styles.inlineScreen : styles.screen}
-    >
-      {/* Modern Studio Top Header */}
-      <View style={[styles.topBar, inline && styles.topBarInline]}>
+  return (
+    <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={onClose}>
+      <View testID="stickers-studio-screen-modal" style={styles.screen}>
+        {/* Modern Studio Top Header */}
+        <View style={styles.topBar}>
         <Pressable testID="close-stickers-screen-btn" onPress={onClose} style={styles.doneBtn}>
           <Text style={styles.doneBtnText}>Done</Text>
         </Pressable>
@@ -634,11 +629,13 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
                   key={`rec_${rid}`}
                   testID={`sticker-recent-${rid}`}
                   onPress={() => onAddSticker(preset)}
-                  style={[styles.quickChip, { borderColor: `${preset.accentHex}88` }]}
+                  style={[styles.quickChip, { backgroundColor: preset.bgHex, borderColor: `${preset.accentHex}88` }]}
                 >
-                  <Text style={styles.quickChipText}>
-                    {preset.variant === 'emoji' ? preset.emoji : `${preset.emoji} ${preset.label}`}
-                  </Text>
+                  {preset.gifStyle ? (
+                    <GifVectorArtwork gifStyle={preset.gifStyle} accent={preset.accentHex} size={18} />
+                  ) : (
+                    <Text style={styles.quickChipEmoji}>{preset.emoji}</Text>
+                  )}
                 </Pressable>
               );
             })}
@@ -874,8 +871,8 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
                     ))}
                   </ScrollView>
 
-                  <Text style={styles.fieldLabel}>Die-Cut Sticker Border</Text>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rowStrip}>
+                  <View style={styles.tintRow}>
+                    <Text style={styles.fieldLabel}>Border:</Text>
                     {PHOTO_BORDERS.map(bd => {
                       const active = photoBorderHex === bd.hex;
                       return (
@@ -883,15 +880,21 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
                           key={bd.id}
                           testID={`photo-border-${bd.id}`}
                           onPress={() => setPhotoBorderHex(bd.hex)}
-                          style={[styles.miniPill, active && styles.miniPillActive]}
+                          style={[
+                            styles.swatchDot,
+                            bd.hex
+                              ? { backgroundColor: bd.hex }
+                              : { backgroundColor: theme.surfaceSubtle, borderColor: theme.border, borderWidth: 1.5 },
+                            active && styles.swatchDotActive,
+                          ]}
                         >
-                          <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
-                            {bd.label}
-                          </Text>
+                          {!bd.hex && (
+                            <StudioIcon name="close" size={11} color={theme.textMuted} />
+                          )}
                         </Pressable>
                       );
                     })}
-                  </ScrollView>
+                  </View>
 
                   {importedPhotoUri && (
                     <Pressable
@@ -1462,14 +1465,6 @@ export const StickersScreenModal = React.memo(function StickersScreenModal({
           </View>
         )}
       </View>
-  );
-
-  if (inline) {
-    return content;
-  }
-  return (
-    <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={onClose}>
-      {content}
     </Modal>
   );
 });
@@ -1561,17 +1556,19 @@ function createStyles(t: ThemePalette) {
       alignItems: 'center',
       justifyContent: 'center',
     },
-    recentScroll: { maxHeight: 36, marginTop: 8, paddingHorizontal: 14 },
+    recentScroll: { maxHeight: 40, marginTop: 8, paddingHorizontal: 14 },
     rowStrip: { flexDirection: 'row', alignItems: 'center', gap: 7 },
     rowStripWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
     stripLeadLabel: { color: t.textMuted, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.7 },
     quickChip: {
-      backgroundColor: t.surface,
+      width: 34,
+      height: 34,
       borderWidth: 1,
-      borderRadius: RADII.pill,
-      paddingHorizontal: 10,
-      paddingVertical: 5,
+      borderRadius: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
+    quickChipEmoji: { fontSize: 16 },
     quickChipText: { color: t.textPrimary, fontSize: 10.5, fontWeight: '800' },
     tabsScroll: { maxHeight: 40, marginTop: 10 },
     tabsRow: {
@@ -1644,15 +1641,22 @@ function createStyles(t: ThemePalette) {
       borderColor: t.border,
       borderRadius: RADII.lg,
       overflow: 'hidden',
+      position: 'relative',
     },
-    creatorCardPress: { padding: 11, gap: 8 },
+    creatorCardPress: { padding: 8 },
     creatorPreviewStage: {
-      minHeight: 68,
+      minHeight: 74,
       backgroundColor: t.bg,
       borderRadius: RADII.md,
-      padding: 8,
+      padding: 6,
       alignItems: 'center',
       justifyContent: 'center',
+    },
+    favStarCorner: {
+      position: 'absolute',
+      top: 5,
+      right: 6,
+      zIndex: 4,
     },
     creatorMetaRow: {
       flexDirection: 'row',
@@ -1665,13 +1669,13 @@ function createStyles(t: ThemePalette) {
     creatorCardCat: { color: t.textMuted, fontSize: 9, fontWeight: '700' },
     favStar: { color: t.textMuted, fontSize: 13, fontWeight: '900' },
     motionCard: {
-      width: '48%',
+      width: '31.5%',
+      aspectRatio: 1,
       borderRadius: RADII.lg,
       borderWidth: 1.3,
-      padding: 14,
+      padding: 10,
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 8,
     },
     motionTopRow: {
       flexDirection: 'row',
@@ -1679,9 +1683,9 @@ function createStyles(t: ThemePalette) {
       justifyContent: 'space-between',
     },
     motionIconBadge: {
-      width: 38,
-      height: 38,
-      borderRadius: 11,
+      width: 50,
+      height: 50,
+      borderRadius: 15,
       borderWidth: 1,
       alignItems: 'center',
       justifyContent: 'center',
@@ -1845,14 +1849,17 @@ function createStyles(t: ThemePalette) {
     inspectorTitle: { color: t.textPrimary, fontSize: 11.5, fontWeight: '900' },
     inspectorSecondRow: { maxHeight: 36 },
     soundCard: {
-      width: '48%',
+      width: '31.5%',
+      aspectRatio: 1,
       borderRadius: RADII.lg,
       borderWidth: 1.3,
-      padding: 12,
-      gap: 6,
+      padding: 10,
+      alignItems: 'center',
+      justifyContent: 'space-between',
     },
     soundCardTop: {
-      flexDirection: 'row',
+      flex: 1,
+      width: '100%',
       alignItems: 'center',
       justifyContent: 'space-between',
     },

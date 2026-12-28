@@ -82,7 +82,7 @@ import type {
 import { AudioStudioScreen } from './AudioStudioScreen';
 import { SafeSvgUri } from './SafeGuards';
 import { GifVectorArtwork } from './StickerArtwork';
-import { StickersScreenModal } from './StickersScreenModal';
+import { StickersScreenModal, type StickerStudioTab } from './StickersScreenModal';
 import {
   ClipAnimationGraphic,
   TransitionDiagramGraphic,
@@ -3073,6 +3073,8 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
     blueprint.timeline_segments[0]?.segment_id ?? '',
   );
   const [selectedStickerId, setSelectedStickerId] = useState<string | null>(null);
+  const [stickerPickerOpen, setStickerPickerOpen] = useState(false);
+  const [stickerPickerTab, setStickerPickerTab] = useState<StickerStudioTab>('stickers');
   const [selectedPipId, setSelectedPipId] = useState<string | null>(null);
 
   // Active editing tool dock drawer state
@@ -10587,9 +10589,112 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
           />
         )}
       />
+      {/* TOOL 7: MAIN STICKER TAB SCREEN (Icon + Text Categories -> Opens Sticker Picker Screen) */}
+      {activeTool === 'stickers' && (
+        <View testID="stickers-main-panel" style={styles.stickersMainPanel}>
+          {(() => {
+            const activeStk = stickers.find(s => s.sticker_id === selectedStickerId) ?? null;
+            if (!activeStk) return null;
+            return (
+              <View testID="sticker-stream-actions" style={styles.stickerStreamActionBar}>
+                <Pressable
+                  testID="sticker-stream-delete-btn"
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete selected sticker"
+                  onPress={() => handleRemoveSticker(activeStk.sticker_id)}
+                  style={styles.stickerActionDeleteBtn}
+                >
+                  <StudioIcon name="trash" size={16} color="#f43f5e" />
+                </Pressable>
+                <Pressable
+                  testID="sticker-stream-flip-btn"
+                  accessibilityRole="button"
+                  accessibilityLabel="Flip selected sticker horizontally"
+                  onPress={() => handleUpdateSticker(activeStk.sticker_id, { flip_h: !activeStk.flip_h })}
+                  style={[styles.stickerActionIconBtn, activeStk.flip_h && styles.stickerActionIconBtnActive]}
+                >
+                  <StudioIcon
+                    name="flipH"
+                    size={15}
+                    color={activeStk.flip_h ? theme.primary : theme.textPrimary}
+                  />
+                </Pressable>
+                <Pressable
+                  testID="sticker-stream-duplicate-btn"
+                  accessibilityRole="button"
+                  accessibilityLabel="Duplicate selected sticker"
+                  onPress={() => handleDuplicateSticker(activeStk)}
+                  style={styles.stickerActionIconBtn}
+                >
+                  <StudioIcon name="duplicate" size={15} color={theme.textPrimary} />
+                </Pressable>
+                <Pressable
+                  testID="sticker-stream-deselect-btn"
+                  accessibilityRole="button"
+                  accessibilityLabel="Deselect sticker"
+                  onPress={() => setSelectedStickerId(null)}
+                  style={styles.stickerActionIconBtn}
+                >
+                  <StudioIcon name="close" size={14} color={theme.textSecondary} />
+                </Pressable>
+              </View>
+            );
+          })()}
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.stickersMainRow}
+          >
+            {(
+              [
+                { id: 'import', label: 'Import', icon: 'image' },
+                { id: 'gif', label: 'GIF', icon: 'animate' },
+                { id: 'stickers', label: 'Sticker', icon: 'sticker' },
+                { id: 'text', label: 'Text', icon: 'text' },
+                { id: 'emojis', label: 'Emoji', icon: 'smile' },
+                { id: 'sound', label: 'Sound', icon: 'sound' },
+                { id: 'oss', label: 'Vectors', icon: 'sparkles' },
+                { id: 'custom', label: 'Custom', icon: 'plus' },
+              ] as Array<{ id: StickerStudioTab; label: string; icon: StudioIconName }>
+            ).map(opt => {
+              const locked =
+                (opt.id === 'stickers' || opt.id === 'gif') &&
+                !hasPlanAccess(planId, 'stickers_gif');
+              return (
+                <Pressable
+                  key={opt.id}
+                  testID={`sticker-option-${opt.id}`}
+                  onPress={() => {
+                    if (locked) {
+                      onRequestUpgrade?.(
+                        'stickers_gif',
+                        opt.id === 'gif' ? 'Animated GIFs' : 'Designer Stickers',
+                      );
+                      return;
+                    }
+                    setStickerPickerTab(opt.id);
+                    setStickerPickerOpen(true);
+                  }}
+                  style={styles.stickerMainCatBtn}
+                >
+                  <View style={styles.stickerMainCatIconBox}>
+                    <StudioIcon name={opt.icon} size={18} color={theme.primary} />
+                  </View>
+                  <Text numberOfLines={1} style={styles.stickerMainCatLabel}>
+                    {opt.label}
+                    {locked ? ' 🔒' : ''}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      )}
+
       <StickersScreenModal
-        visible={activeTool === 'stickers'}
-        inline
+        visible={activeTool === 'stickers' && stickerPickerOpen}
+        initialTab={stickerPickerTab}
         theme={theme}
         planId={planId}
         currentTime={currentTime}
@@ -10599,7 +10704,7 @@ export const TimelineEditorView = React.memo(function TimelineEditorView({
         stickerPosY={stickerPosY}
         stickerScale={stickerScale}
         stickerDuration={stickerDuration}
-        onClose={() => setActiveTool(null)}
+        onClose={() => setStickerPickerOpen(false)}
         onSelectPosY={setStickerPosY}
         onSelectScale={setStickerScale}
         onSelectDuration={setStickerDuration}
@@ -12527,6 +12632,64 @@ const createStyles = (t: ThemePalette) =>
     },
     parallelRowLabelActive: {
       backgroundColor: t.primarySoft,
+    },
+    stickerMainCatBtn: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 5,
+      width: 64,
+      height: 62,
+      paddingHorizontal: 6,
+      paddingVertical: 6,
+      borderRadius: 12,
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: t.border,
+    },
+    stickerMainCatIconBox: {
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      backgroundColor: t.primarySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    stickerMainCatLabel: {
+      color: t.textPrimary,
+      fontSize: 10,
+      fontWeight: '800',
+    },
+    stickersMainPanel: { gap: 8, paddingVertical: 4 },
+    stickersMainRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    stickerStreamActionBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingTop: 2,
+    },
+    stickerActionDeleteBtn: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      backgroundColor: 'rgba(244, 63, 94, 0.14)',
+      borderWidth: 1,
+      borderColor: 'rgba(244, 63, 94, 0.45)',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    stickerActionIconBtn: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      backgroundColor: t.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: t.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    stickerActionIconBtnActive: {
+      backgroundColor: t.primarySoft,
+      borderColor: t.primary,
     },
     parallelTracksViewport: { flex: 1, paddingRight: 8 },
     parallelRulerRow: {

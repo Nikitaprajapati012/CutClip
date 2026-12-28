@@ -194,6 +194,84 @@ export function GifVectorArtwork({
           <Circle cx="12" cy="12" r="2.2" fill={accent} />
         </Svg>
       );
+    case 'y2k_butterfly':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path d="M12 12C9 6 3 5 3 9.5C3 12 6 13.5 9.5 13C6.5 14 4.5 16.5 6 18.5C7.8 20.5 10.8 18 12 15C13.2 18 16.2 20.5 18 18.5C19.5 16.5 17.5 14 14.5 13C18 13.5 21 12 21 9.5C21 5 15 6 12 12Z" fill={accent} stroke="#ffffff" strokeWidth="1.2" strokeLinejoin="round" />
+          <Line x1="12" y1="6.5" x2="12" y2="18.5" stroke="#ffffff" strokeWidth="1.6" strokeLinecap="round" />
+        </Svg>
+      );
+    case 'neon_smile':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Circle cx="12" cy="12" r="9.5" fill={accent} stroke="#ffffff" strokeWidth="1.4" />
+          <Path d="M7.8 9.2L9.4 10.6L11 9.2M13 9.2L14.6 10.6L16.2 9.2" stroke="#090d16" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+          <Path d="M7.5 14C8.8 17 15.2 17 16.5 14" stroke="#090d16" strokeWidth="2" strokeLinecap="round" />
+        </Svg>
+      );
+    case 'retro_cassette':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Rect x="2.5" y="5.5" width="19" height="13" rx="2.5" fill={accent} stroke="#ffffff" strokeWidth="1.3" />
+          <Rect x="6" y="8.5" width="12" height="5" rx="1.5" fill="#090d16" />
+          <Circle cx="9" cy="11" r="1.4" fill="#ffffff" />
+          <Circle cx="15" cy="11" r="1.4" fill="#ffffff" />
+          <Path d="M7 18.5L8.5 15.5H15.5L17 18.5" stroke="#090d16" strokeWidth="1.4" strokeLinejoin="round" />
+        </Svg>
+      );
+    case 'film_frame':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Rect x="3" y="4" width="18" height="16" rx="2" stroke={accent} strokeWidth="2" />
+          <Line x1="7" y1="4" x2="7" y2="20" stroke={accent} strokeWidth="1.5" />
+          <Line x1="17" y1="4" x2="17" y2="20" stroke={accent} strokeWidth="1.5" />
+          <Rect x="9.5" y="7.5" width="5" height="9" rx="1" fill="#ffffff" fillOpacity="0.85" />
+        </Svg>
+      );
+    case 'flower_pop':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Circle cx="12" cy="6.2" r="3.2" fill={accent} />
+          <Circle cx="17.5" cy="10.2" r="3.2" fill={accent} />
+          <Circle cx="15.4" cy="16.8" r="3.2" fill={accent} />
+          <Circle cx="8.6" cy="16.8" r="3.2" fill={accent} />
+          <Circle cx="6.5" cy="10.2" r="3.2" fill={accent} />
+          <Circle cx="12" cy="12" r="3.4" fill="#fde047" stroke="#ffffff" strokeWidth="1.2" />
+        </Svg>
+      );
+    case 'rainbow_arc':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path d="M3 17A9 9 0 0 1 21 17" stroke="#f472b6" strokeWidth="2.4" strokeLinecap="round" />
+          <Path d="M6 17A6 6 0 0 1 18 17" stroke="#fde047" strokeWidth="2.4" strokeLinecap="round" />
+          <Path d="M9 17A3 3 0 0 1 15 17" stroke={accent} strokeWidth="2.4" strokeLinecap="round" />
+        </Svg>
+      );
+    case 'camera_lens':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Circle cx="12" cy="12" r="9.5" stroke={accent} strokeWidth="2" />
+          <Circle cx="12" cy="12" r="5.5" stroke="#ffffff" strokeWidth="1.6" />
+          <Circle cx="12" cy="12" r="2.3" fill={accent} />
+          <Circle cx="14.5" cy="9.5" r="1.1" fill="#ffffff" />
+        </Svg>
+      );
+    case 'cyber_eye':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path d="M2.5 12C5 7.2 8.2 5.2 12 5.2C15.8 5.2 19 7.2 21.5 12C19 16.8 15.8 18.8 12 18.8C8.2 18.8 5 16.8 2.5 12Z" stroke={accent} strokeWidth="2" strokeLinejoin="round" />
+          <Circle cx="12" cy="12" r="3.5" fill={accent} />
+          <Circle cx="13.2" cy="10.8" r="1.1" fill="#ffffff" />
+        </Svg>
+      );
+    case 'aura_rings':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Circle cx="12" cy="12" r="9.5" stroke={accent} strokeWidth="1.6" strokeDasharray="3 3" />
+          <Circle cx="12" cy="12" r="6" stroke="#f472b6" strokeWidth="2" />
+          <Path d="M12 8.5L13 11L15.5 12L13 13L12 15.5L11 13L8.5 12L11 11L12 8.5Z" fill="#ffffff" />
+        </Svg>
+      );
     case 'swipe_hand':
     default:
       return (
@@ -218,7 +296,9 @@ export function StickerPresetPreview({ preset }: { preset: StudioStickerPreset }
   if (subStyle === 'graphic' && gifStyle) {
     return (
       <View style={artStyles.graphicBox}>
-        <GifVectorArtwork gifStyle={gifStyle} accent={accentHex} size={36} />
+        <View style={[artStyles.graphicGlow, { backgroundColor: `${accentHex}1c`, borderColor: `${accentHex}55` }]}>
+          <GifVectorArtwork gifStyle={gifStyle} accent={accentHex} size={38} />
+        </View>
       </View>
     );
   }
@@ -316,7 +396,15 @@ const artStyles = StyleSheet.create({
   graphicBox: {
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 4,
+    padding: 2,
+  },
+  graphicGlow: {
+    width: 56,
+    height: 56,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   flexOne: { flex: 1 },
   musicCard: {
